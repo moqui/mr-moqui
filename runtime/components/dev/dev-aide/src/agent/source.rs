@@ -115,6 +115,7 @@ impl AgentTool for SourceTool {
             mime,
             version,
             bytes,
+            ..Default::default()
         })
     }
 

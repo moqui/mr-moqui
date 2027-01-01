@@ -30,8 +30,6 @@ const ids = {
 }
 const users = {manage: "SPEC_CONN_MANAGE", view: "SPEC_CONN_VIEW", none: "SPEC_CONN_NONE", access: "SPEC_CONN_ACCESS"}
 const groups = {manage: "SPEC_CONN_MANAGERS", view: "SPEC_CONN_VIEWERS", access: "SPEC_CONN_ACCESSORS"}
-const accessPassword = "Spec-conn-access-5!"
-const managePassword = "Spec-conn-manage-5!"
 const secret = "spec-conn-secret-7q2x"
 const shared = "spec-conn-shared-4m9d"
 
@@ -44,13 +42,11 @@ const make = (entityName, fields) => {
     row.create()
 }
 // signed in as userId by an internal login: a session with no recent sign-in; with `recent`, one that confirmed who it is
-// by its password (SEC-ADM-87: a connection's endpoint or secret changes only after one)
+// just now (SEC-ADM-87: a connection's endpoint or secret changes only after one)
 function as(userId, action, recent = false) {
     ec.user.internalLoginUser(userId.toLowerCase().replace(/_/g, "."))
     if (recent) {
-        ec.service.sync().name("org.moqui.sso.RecentAuthServices.reauthenticate#User")
-            .parameters({password: managePassword}).disableAuthz().call()
-        ec.message.clearErrors()
+        signedInAgo()
     }
     ec.artifactExecution.enableAuthz()
     try {
@@ -111,14 +107,6 @@ spec({
         grant(groups.view, ["ADMIN_CONNECTION_VIEW"])
         grant(groups.access, ["ADMIN_CONNECTION_VIEW", "ADMIN_CONNECTION_MANAGE", "ADMIN_ACCESS_MANAGE"])
         make("moqui.security.UserGroupMember", {userGroupId: groups.access, userId: users.access, fromDate: 0})
-        const accessAccount = ec.entity.find("moqui.security.UserAccount").condition("userId", users.access).one()
-        accessAccount.setFields({currentPassword: ec.user.hashPassword(accessPassword), passwordHashType: "argon2",
-            passwordSalt: "", passwordBase64: "N", disabled: "N", requirePasswordChange: "N"}, true, null, null)
-        accessAccount.update()
-        const manageAccount = ec.entity.find("moqui.security.UserAccount").condition("userId", users.manage).one()
-        manageAccount.setFields({currentPassword: ec.user.hashPassword(managePassword), passwordHashType: "argon2",
-            passwordSalt: "", passwordBase64: "N", disabled: "N", requirePasswordChange: "N"}, true, null, null)
-        manageAccount.update()
         make("moqui.security.UserGroupMember", {userGroupId: groups.manage, userId: users.manage, fromDate: 0})
         make("moqui.security.UserGroupMember", {userGroupId: groups.view, userId: users.view, fromDate: 0})
         // a remote as an instance administrator left it: live, with its password and its shared secret
@@ -547,9 +535,7 @@ feature("the relay the sign-in mail goes through is read only without ADMIN_ACCE
             // signed in by an internal login: a session, not a recent sign-in
             out.stale = store("relay", "SYSTEM", {smtpHost: "taker.example.net"})
             out.staleTest = test("relay", "SYSTEM")
-            ec.service.sync().name("org.moqui.sso.RecentAuthServices.reauthenticate#User")
-                .parameters({password: accessPassword}).disableAuthz().call()
-            ec.message.clearErrors()
+            signedInAgo()
             out.confirmed = store("relay", "SYSTEM", {})
         })
         out.after = smtpHost()

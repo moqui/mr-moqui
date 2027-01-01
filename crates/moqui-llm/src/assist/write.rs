@@ -521,6 +521,9 @@ pub(super) fn turn(caller: &Caller, params: &Params) -> Answer {
     if let Some(id) = &conversation_id {
         tail.push_str(&taken_back(caller, id));
     }
+    if let Some(row) = &conversation {
+        tail.push_str(&super::spoken::tail(&caller.facade, row));
+    }
     let request = StartRequest {
         user_id: caller.user_id.clone(),
         agent_id: agent.agent_id.clone(),

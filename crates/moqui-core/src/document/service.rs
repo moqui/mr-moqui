@@ -22,11 +22,27 @@ use std::collections::BTreeMap;
 
 type Map = BTreeMap<String, Value>;
 /// A snapshot whose authorization lasts only for this read.
+#[derive(Default)]
 pub struct Source {
     pub name: String,
     pub mime: String,
     pub version: String,
     pub bytes: Vec<u8>,
+    /// It is a film, with no `bytes` here: its frames and words are read of the source.
+    pub film: Option<super::film::Film>,
+}
+
+impl Source {
+    /// Read it as [`super::read`] does, or as a film.
+    ///
+    /// # Errors
+    /// A public reason code, never the content or where it is.
+    pub fn read(&self, request: &Json, stop: crate::screen::PdfStop) -> super::Result<super::ResultPage> {
+        match &self.film {
+            Some(film) => super::film::read(film, &self.version, request, stop),
+            None => read(&self.name, &self.mime, &self.bytes, request, stop),
+        }
+    }
 }
 
 /// Whether Assist may open the file that a page of the current user was opened with (its `fileSource` parameter, typed keys
@@ -49,6 +65,24 @@ pub fn assist_may_open(file_source: &str) -> bool {
             tracing::error!("whether Assist may open the file of a page could not be told: {error}");
             false
         }
+    }
+}
+
+/// Make a film ready to be read ([`super::film`]), as its user sends it to an agent; nothing for any other document. The
+/// caller is under no read fence: this writes to the media helper's cache.
+pub fn prepare(source: &Source) {
+    let Some(film) = &source.film else { return };
+    let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::require_authz);
+    let input = BTreeMap::from([("source".into(), from_json(&film.source))]);
+    let asked = crate::screen::agent_tools::within_agent("assist", || {
+        crate::service::call::sync_apart(
+            "org.moqui.resource.DocumentSourceServices.prepare#Film",
+            input,
+            &Default::default(),
+        )
+    });
+    if let Err(error) = asked {
+        tracing::warn!("a film sent to an agent was not made ready: {error}");
     }
 }
 
@@ -79,6 +113,18 @@ pub fn resolve(source: &Json) -> super::Result<Source> {
     let name = field("fileName");
     let mime = field("contentType");
     let revision = field("version");
+    if let Ok(size) = field("filmBytes").parse::<usize>() {
+        return Ok(Source {
+            name,
+            mime,
+            version: blob_id(format!("film:{revision}").as_bytes()),
+            bytes: Vec::new(),
+            film: Some(super::film::Film {
+                bytes: size,
+                source: source.clone(),
+            }),
+        });
+    }
     let bytes = match out.remove("contentBytes") {
         Some(Value::Bytes(data)) => data,
         _ => match out.remove("text") {
@@ -99,6 +145,7 @@ pub fn resolve(source: &Json) -> super::Result<Source> {
         mime,
         version,
         bytes,
+        film: None,
     })
 }
 
@@ -147,7 +194,7 @@ fn call(params: &Map, op: &str) -> Map {
         return refused("changed");
     }
     request["revision"] = Json::from(file.version.clone());
-    match read(&file.name, &file.mime, &file.bytes, &request, Arc::new(|| false)) {
+    match file.read(&request, Arc::new(|| false)) {
         Err(e) => refused(e),
         Ok(mut page) => {
             match resolve(&source) {

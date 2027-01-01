@@ -648,6 +648,22 @@ fn the_notice_says_when_the_text_is_kept() {
         (Some(true), Some(7))
     );
     let not_kept = notice_of(&options, false, &property);
+    assert!(not_kept.get("assistLive").is_none(), "{not_kept}");
+    let talks = StartOptions {
+        assist: true,
+        assist_live: true,
+        ..options.clone()
+    };
+    assert_eq!(notice_of(&talks, false, &property)["assistLive"], json!(true));
+    assert!(notice_of(&talks, false, &property).get("assistWatch").is_none());
+    // everyone is told that it may watch, and nobody whom
+    let watches = StartOptions {
+        watch: Some(vec!["L1".to_string()]),
+        ..talks
+    };
+    let notice = notice_of(&watches, false, &property);
+    assert_eq!(notice["assistWatch"], json!(true));
+    assert!(!notice.to_string().contains("L1"), "{notice}");
     assert!(not_kept.get("stored").is_none(), "{not_kept}");
     // a host keeps a transcript (plans/archive/Machine-Learning.md §2.9): the text is kept, and the notice says who
     // keeps it

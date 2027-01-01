@@ -364,84 +364,67 @@ feature("a setting of the instance asks, whatever stores or removes it, and a pe
 // another transition is no transition of the screen, and the form posts to nothing.
 const CONFIRM = "confirmSignIn", SECTION = "ConfirmSignIn", OWN = "component://tools/template/ConfirmSignIn.xml"
 const below = node => node.depthFirst(() => true)
+// the section of another screen that a section-include names, read once for each: {asks, shows}, null when there is none
+const places = new Map()
+function placeOf(location, name) {
+    if (!location) return null
+    const key = location + "#" + name
+    if (!places.has(key)) {
+        // null while it is read: a section that takes itself in adds nothing
+        places.set(key, null)
+        const section = MNode.parse(location)?.descendants("section").find(found => found.attribute("name") === name)
+        if (section) places.set(key, {asks: asks(section), shows: shows(section)})
+    }
+    return places.get(key)
+}
 // whether the element, or what a section-include below it takes in from another screen, asks (a form that has the password in
 // it answers for itself)
-function asks(node, seen = []) {
-    return [node].concat(below(node)).some(item => {
-        if (item.name === "section-include") {
-            const place = item.attribute("location") + "#" + item.attribute("name")
-            if (item.attribute("location") === OWN) return true
-            if (seen.includes(place) || !item.attribute("location")) return false
-            const section = MNode.parse(item.attribute("location"))?.descendants("section").find(found => found.attribute("name") === item.attribute("name"))
-            return !!section && asks(section, seen.concat(place))
-        }
+const asks = node =>
+    [node].concat(below(node)).some(item => {
+        if (item.name === "section-include")
+            return item.attribute("location") === OWN || !!placeOf(item.attribute("location"), item.attribute("name"))?.asks
         const value = item.attribute("recent-auth")
         return !!value && value !== "false" && !(item.children("field").some(field => field.attribute("name") === "password"))
     })
-}
 // whether the section is there: in the screen, or in one of the sections it takes in from others
-const shows = (node, seen = []) =>
-    node.descendants("section-include").some(item => {
-        const place = item.attribute("location") + "#" + item.attribute("name")
-        if (item.attribute("location") === OWN && item.attribute("name") === SECTION) return true
-        const section = seen.includes(place) ? null
-            : MNode.parse(item.attribute("location"))?.descendants("section").find(found => found.attribute("name") === item.attribute("name"))
-        return !!section && shows(section, seen.concat(place))
-    })
+const shows = node =>
+    node.descendants("section-include").some(item =>
+        item.attribute("location") === OWN && item.attribute("name") === SECTION
+            || !!placeOf(item.attribute("location"), item.attribute("name"))?.shows)
 function unanswered(root) {
     if (!asks(root)) return null
     const taken = root.children("transition-include").concat(root.children("transition")).some(item => item.attribute("name") === CONFIRM)
     return taken && shows(root) ? "" : taken ? "no section" : "no transition"
 }
-feature("each screen that asks has the terminal's Confirm it is you, with its transition where a post finds it", {
-    when() {
-        const problems = []
-        let read = 0
-        const walk = (directory, path) => {
-            for (const child of Array.from(directory.getDirectoryEntries())) {
-                const name = path + "/" + child.getFileName()
-                if (child.isDirectory()) {
-                    if (!/\/(?:css|js|libs)$/.test(name)) walk(child, name)
-                } else if (name.endsWith(".xml") && /recent-auth=|section-include/.test(child.getText())) {
-                    const root = MNode.parseText(name, child.getText())
-                    const problem = root?.name === "screen" ? unanswered(root) : null
-                    if (problem != null) read++
-                    if (problem) problems.push(name + ": " + problem)
-                }
-            }
-        }
-        for (const component of Object.keys(ec.factory.getComponentBaseLocations())) {
-            const top = ec.resource.getLocationReference("component://" + component + "/screen")
-            if (top.getExists()) walk(top, component)
-        }
-        const include = `<transition-include name="confirmSignIn" location="${OWN}"/>`
-        const section = `<section-include name="ConfirmSignIn" location="${OWN}"/>`
-        const made = (inside, screen, widgets, field = "a") => unanswered(MNode.parseText(null, `<screen><transition name="save">${inside}</transition>${screen}
-            <widgets>${widgets}<form-single name="F" transition="save" recent-auth="true"><field name="${field}"/></form-single></widgets></screen>`))
-        return {problems: problems.join("\n"), read, made: [made("", include, section), made(include, "", section), made("", include, ""), made("", "", "", "password")]}
-    },
-    then({problems, read, made}) {
-        problems == ""
-        read > 15
-        // the controls: whole, taken in inside a transition, no section, and the password in the form itself
-        made == ["", "no transition", "no section", null]
-    }
-})
+// what a screen's file lacks, by the file's own text first: most include sections that ask nothing, and are not parsed
+const included = text => Array.from(text.matchAll(/<section-include\s[^>]*>/g), ([tag]) =>
+    ["location", "name"].map(name => tag.match(new RegExp("\\s" + name + '="([^"]*)"'))?.[1]))
+const mayAsk = text => text.includes("recent-auth=")
+    || included(text).some(([location, name]) => location === OWN || placeOf(location, name)?.asks)
 
-// The other side of the rule above: a page that sends what asks says so (recent-auth), found from the sources by
+// The other side of the rule: a page that sends what asks says so (recent-auth), found from the sources by
 // test/RecentAuthPages.js, in every component that is loaded. What sends the same transition and is not asked, with why:
 const NOT_ASKED = {
     "component://mr-boss/screen/Accounting/Settings/PaymentMethods.xml#NewMethod sends save": "makes a method that is no bank account",
     "component://mr-boss/screen/People/Payroll/PayAdjustments.xml#RefuseAdjustment sends decideAdjustment": "refuses",
     "component://mr-boss/screen/People/Payroll/PayRunDetail.xml#ReturnRun sends decideRun": "returns the run"
 }
-feature("each page that sends an operation that asks for a recent sign-in says so, and so does each notification that approves by one", {
+// One pass over the sources of every component for both rules: each file is read once.
+feature("each page that sends an operation that asks for a recent sign-in says so, as each notification that approves by one, and has the terminal's Confirm it is you, with its transition where a post finds it", {
     when() {
         const Pages = ec.resource.script("component://framework/test/RecentAuthPages.js")
-        const asks = Pages.asksOf()
-        const problems = Pages.silentPages(asks).filter(problem => !NOT_ASKED[problem])
+        const asked = Pages.asksOf()
+        const unanswerable = []
+        let read = 0
+        const problems = Pages.pageProblems(asked, (location, text) => {
+            const root = mayAsk(text) ? MNode.parseText(location, text) : null
+            const problem = root?.name === "screen" ? unanswered(root) : null
+            if (problem != null) read++
+            if (problem) unanswerable.push(location + ": " + problem)
+            return []
+        }).filter(problem => !NOT_ASKED[problem])
         const topics = sys(() => Array.from(ec.entity.find("moqui.security.user.NotificationTopic").condition("approveServiceName", "is-not-null", null).list())
-            .filter(topic => asks.has(topic.approveServiceName) !== (topic.approveRecentAuth === "Y")).map(topic => topic.topic))
+            .filter(topic => asked.has(topic.approveServiceName) !== (topic.approveRecentAuth === "Y")).map(topic => topic.topic))
         // the controls: a service that asks, one that calls it, a form that sends either without saying so and one that says so
         const made = Pages.asking(Pages.servicesOf("component://spec/service/spec/Ask.xml", `<services>
             <service verb="do" noun="Asked"><actions><script>UserSecurityChecks.assertRecentAuth()</script></actions></service>
@@ -449,12 +432,23 @@ feature("each page that sends an operation that asks for a recent sign-in says s
             <service verb="do" noun="Other"><actions><script>note("assertRecentAuth")</script></actions></service></services>`))
         const page = (service, attribute) => Pages.silent("spec", `<screen><transition name="save"><service-call name="${service}"/></transition>
             <widgets><form-single name="F" transition="save" ${attribute}><field name="a"/></form-single></widgets></screen>`, made).length
-        return {problems, topics, controls: [page("spec.Ask.do#Asked", ""), page("spec.Ask.do#Caller", ""), page("spec.Ask.do#Caller", 'recent-auth="true"'),
-            page("spec.Ask.do#Other", "")]}
+        // and the terminal's: whole, taken in inside a transition, no section, and the password in the form itself
+        const include = `<transition-include name="confirmSignIn" location="${OWN}"/>`
+        const section = `<section-include name="ConfirmSignIn" location="${OWN}"/>`
+        const terminal = (inside, screen, widgets, field = "a") => unanswered(MNode.parseText(null, `<screen><transition name="save">${inside}</transition>${screen}
+            <widgets>${widgets}<form-single name="F" transition="save" recent-auth="true"><field name="${field}"/></form-single></widgets></screen>`))
+        return {problems, topics, unanswerable: unanswerable.join("\n"), read, pages: [page("spec.Ask.do#Asked", ""), page("spec.Ask.do#Caller", ""),
+            page("spec.Ask.do#Caller", 'recent-auth="true"'), page("spec.Ask.do#Other", "")],
+            terminals: [terminal("", include, section), terminal(include, "", section), terminal("", include, ""), terminal("", "", "", "password")],
+            includes: [mayAsk(section), mayAsk("<widgets/>")]}
     },
-    then({problems, topics, controls}) {
+    then({problems, topics, unanswerable, read, pages, terminals, includes}) {
         problems.join("\n") == ""
         topics.join(", ") == ""
-        controls == [1, 1, 0, 0]
+        unanswerable == ""
+        read > 15
+        pages == [1, 1, 0, 0]
+        terminals == ["", "no transition", "no section", null]
+        includes == [true, false]
     }
 })

@@ -22,6 +22,8 @@ pub const BYTES_PER_WATCH: u64 = 48;
 /// The least that the lists of an instance may take together. One of two equalities takes about 3,000 bytes; a page of lists
 /// of work for one whose filter names 50 projects takes 700,000 with all that the filter reads.
 pub(super) const LEAST_LIST_BYTES: usize = 16 * 1_024 * 1_024;
+/// The shortest `unheld-look-seconds`: each look is a whole request.
+pub(super) const LEAST_LOOK_SECONDS: u64 = 30;
 /// The bounds of a limit that is worked out (`max-records` empty).
 pub const LEAST_RECORDS: usize = 50_000;
 pub const MOST_RECORDS: usize = 2_000_000;
@@ -48,6 +50,9 @@ pub struct Settings {
     pub max_turn_asks: usize,
     /// Those of one tab.
     pub max_tab_asks: usize,
+    /// How often, in seconds, a page in use looks by itself at a part with a list that is not held ([`super::Watches::unheld`]); 0
+    /// for never.
+    pub unheld_look_seconds: u64,
     /// Whether forms are edited together.
     pub co_edit: bool,
 }
@@ -66,6 +71,7 @@ impl Default for Settings {
             max_entity_lists: 1_000,
             max_turn_asks: 100,
             max_tab_asks: 10,
+            unheld_look_seconds: 120,
             co_edit: true,
         }
     }
@@ -109,6 +115,10 @@ impl Settings {
             max_entity_lists: limit("max-entity-lists", standard.max_entity_lists),
             max_turn_asks: limit("max-turn-asks", standard.max_turn_asks),
             max_tab_asks: limit("max-tab-asks", standard.max_tab_asks),
+            unheld_look_seconds: match limit("unheld-look-seconds", 120) as u64 {
+                0 => 0,
+                seconds => seconds.max(LEAST_LOOK_SECONDS),
+            },
             co_edit: switch("co-edit", standard.co_edit),
         }
     }

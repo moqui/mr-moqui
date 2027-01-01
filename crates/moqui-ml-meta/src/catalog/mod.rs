@@ -106,10 +106,12 @@ pub enum Mode {
     Chat,
     Image,
     Video,
+    /// A conversation that hears while it speaks or writes.
+    Live,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 8] = [
+    pub const ALL: [Mode; 9] = [
         Mode::Embed,
         Mode::Classify,
         Mode::Stt,
@@ -118,6 +120,7 @@ impl Mode {
         Mode::Chat,
         Mode::Image,
         Mode::Video,
+        Mode::Live,
     ];
 
     pub fn name(self) -> &'static str {
@@ -130,6 +133,7 @@ impl Mode {
             Mode::Chat => "chat",
             Mode::Image => "image",
             Mode::Video => "video",
+            Mode::Live => "live",
         }
     }
 
@@ -148,6 +152,21 @@ impl fmt::Display for Mode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
     }
+}
+
+/// What a live conversation with a model has beside its ears and its words.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveTraits {
+    /// Its replies are said in its own voice; those of a model without are to be spoken by another.
+    pub speaks: bool,
+    /// It takes pictures of what it is to see.
+    pub sees: bool,
+}
+
+/// Whether a chat model's `settings` say that it holds live conversations too: `"live": {"speaks": true, "sees": true}`.
+pub fn live_beside(settings: &serde_json::Value) -> bool {
+    settings.get("live").is_some_and(serde_json::Value::is_object)
 }
 
 /// A file of a model, at its pinned revision.
@@ -406,6 +425,21 @@ impl CatalogEntry {
             vision: None,
             ..self.clone()
         })
+    }
+
+    /// What a live conversation with it has; `None` for a model that holds none.
+    pub fn live(&self) -> Option<LiveTraits> {
+        let said = self.settings.get("live");
+        match self.mode {
+            Mode::Live => Some(LiveTraits::default()),
+            Mode::Chat if live_beside(&self.settings) => said.and_then(|t| serde_json::from_value(t.clone()).ok()),
+            _ => None,
+        }
+    }
+
+    /// Whether it takes calls of `mode`: its own, and a chat model that holds live conversations takes those too.
+    pub fn takes(&self, mode: Mode) -> bool {
+        self.mode == mode || (mode == Mode::Live && self.live().is_some())
     }
 
     /// The bytes of all its files, its vision tower not among them.

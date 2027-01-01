@@ -30,16 +30,22 @@ use crate::transaction::TransactionAttribute;
 
 #[path = "lists_away_tests.rs"]
 mod away;
+#[path = "lists_clock_tests.rs"]
+mod clock;
 #[path = "lists_elsewhere_tests.rs"]
 mod elsewhere;
 #[path = "lists_grounds_tests.rs"]
 mod grounds;
+#[path = "lists_groups_tests.rs"]
+mod groups;
 #[path = "lists_limits_tests.rs"]
 mod limits;
 #[path = "lists_random_tests.rs"]
 mod random;
 #[path = "lists_rows_tests.rs"]
 mod rows;
+#[path = "lists_setup_tests.rs"]
+mod setup;
 #[path = "lists_standing_tests.rs"]
 mod standing;
 #[path = "lists_times_tests.rs"]
@@ -49,7 +55,7 @@ mod waits;
 
 const TASK: &str = "moqui.test.WatchTask";
 const TASK_THING: &str = "moqui.test.WatchTaskThing";
-/// How many tasks there are of each status: groups, and no records.
+/// How many tasks there are of each status.
 const TASK_COUNT: &str = "moqui.test.WatchTaskCount";
 
 /// What `user` reads as the page of a tab.
@@ -151,6 +157,7 @@ fn filtered(facade: &EntityFacade, name: &str, own: Option<Condition>, filter: O
         filter,
         order: vec!["label"],
         distinct: None,
+        members: None,
         behind: false,
     };
     read::show_list(read::list(facade, listed));
@@ -624,7 +631,8 @@ fn a_distinct_find_keeps_to_the_filter() {
                 own: None,
                 filter: Some(through_thing(&facade, "ann")),
                 order: Vec::new(),
-                distinct: Some(vec!["label"]),
+                distinct: Some(vec!["label".to_string()]),
+                members: None,
                 behind: false,
             };
             read::show_list(read::list(&facade, listed));
@@ -659,12 +667,14 @@ fn a_list_read_without_the_authorization_of_the_user_is_not_watched_but_counted(
             find(&facade, TASK).eq("taskId", text("K1")).one().unwrap();
             find(&facade, THING).list().unwrap();
         });
-        groups();
     });
     let watches = facade.watches();
     assert_eq!((watches.stats().lists, watches.stats().of_lists.left_out), (0, 0));
     let counted = watches.lists_without_authz();
-    assert_eq!(counted, [(Arc::from(TASK), 2), (Arc::from(THING), 1)]);
+    assert_eq!(
+        counted,
+        [(Arc::from(TASK), 2), (Arc::from(TASK_COUNT), 1), (Arc::from(THING), 1)]
+    );
     task(&facade, "K2", "Open");
     assert_eq!(told(&facade), nobody(), "a new row is not told");
     change_task(&facade, "K1", "label", text("two"));
@@ -692,8 +702,8 @@ fn past_the_limits_a_list_is_left_out_or_told_by_one_equality() {
     // what is no list, or is one of the page already, is not left out
     page(&facade, "ann", || {
         ["a", "b", "a"].into_iter().for_each(by_label);
-        let groups = find(&facade, TASK_COUNT).use_cache(false);
-        groups.list().unwrap();
+        find(&facade, TASK_COUNT).use_cache(false).one().unwrap();
+        find(&facade, TASK).use_cache(false).count().unwrap();
     });
     assert_eq!((watches.stats().lists, left_out()), (2, 1));
     // the entity is full: the status is all that counts for these
@@ -771,6 +781,7 @@ fn a_view_is_judged_by_the_member_that_is_written() {
             filter,
             order: vec!["taskId"],
             distinct: None,
+            members: None,
             behind: false,
         };
         page(&facade, "ann", || read::show_list(read::list(&facade, listed)));
@@ -840,6 +851,7 @@ fn a_list_read_from_a_replica_is_told_of_what_that_may_not_have() {
             filter,
             order: Vec::new(),
             distinct: None,
+            members: None,
             behind: true,
         };
         page(&facade, "ann", || read::show_list(read::list(&facade, listed)));

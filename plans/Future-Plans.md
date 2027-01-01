@@ -935,9 +935,13 @@ member working ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.
 
 From [Entity-Watch](archive/Entity-Watch.md) (archived 2026-12-27); guide [Entity-Watch](../docs/logic/Entity-Watch.md).
 
-- **New rows in lists.** A new row that a list's find would match now is told to nobody; only one whose owner the page shows is. A way is
-  one more hashed key for "a list of this entity", kept for each list a tab shows and noted by each create. Open: which finds
-  count, and the load of an entity that many list and many add to.
+- **New rows in lists: the rest.** A list read with the user's own authorization tells of a new row at once, any other up to two minutes
+  later ([Lists](../docs/logic/Entity-Watch.md#lists), [Looks by the clock](../docs/logic/Entity-Watch.md#looks-by-the-clock)). Left:
+  - **Lists told by the clock** because their filter would hide rows they show today: those whose view has Party as a member (invoices, bills),
+    those of a parent organization's records (chart of accounts, periods), and Sales' orders and quotes. Each needs a filter of its own first.
+  - **Fewer looks.** Nearly every page of mr-boss is looked at, as its apps' `get#SharedContext` read the user's organizations without
+    authorization. Followed as a `setup` service's reads are, about a quarter of the parts would be left.
+  - **In a cluster** a look answered by another server than the one with the tab's socket counts for the tarpit, one in two minutes.
 - **A webhook and streams for MCP Events.** `events/list` and `events/poll` are built, and an agent's own endpoint is woken by a POST.
 - **The terminal:** where the others are in a text (their carets), formatted editing, adding files to a page, moving a page and
   asking for a review.

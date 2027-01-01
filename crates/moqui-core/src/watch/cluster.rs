@@ -349,7 +349,7 @@ pub(super) fn send_part(
             .map(|focus| json!([&*focus.entity, &*focus.id, focus.key, focus.viewers, focus.read]))
             .collect::<Vec<Json>>(),
         "forms": seen.forms().iter().map(|form| form_json(form)).collect::<Vec<Json>>(),
-        "from": cluster::member_id(facade), "holds": holds,
+        "from": cluster::member_id(facade), "holds": holds, "unheld": seen.is_unheld(),
     });
     send(facade, member, body)
 }
@@ -730,7 +730,8 @@ fn take_part(watches: &Watches, body: &Json, renderer: Option<Renderer>) {
     let forms = list(body, "forms").iter().filter_map(form_of).map(Arc::new).collect();
     let seen = watches
         .seen_elsewhere(records, focus.collect(), number("age").unwrap_or_default())
-        .with_forms(forms);
+        .with_forms(forms)
+        .or_unheld(body.get("unheld").and_then(Json::as_bool).unwrap_or_default());
     let part = Part {
         key: TabKey { user, tab },
         credential,

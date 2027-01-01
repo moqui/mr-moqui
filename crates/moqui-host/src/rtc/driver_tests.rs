@@ -442,6 +442,38 @@ fn a_leg_node_has_the_calls_media_node_number_its_hands() {
     assert_eq!(to(&sent, 2, "mute")[0]["from"], "O");
 }
 
+/// Assist is on the call's media node: a leg node sends it the picture its leg's page was asked for, and nobody else in the
+/// call gets one.
+#[test]
+fn a_picture_for_assist_goes_to_the_calls_media_node_alone() {
+    let ctx = ExecutionContextFactory::test_context();
+    let picture = json!({"rtc":"assistPicture","what":"camera","jpeg":"/9j/","more":"x"});
+    let mut d = driver(ctx.factory());
+    d.origins.insert(ROOM.to_string(), "node-0".to_string());
+    add_leg(&mut d, "A", 1, true, false);
+    add_leg(&mut d, "B", 2, true, false);
+    take_sent_nodes();
+    take_sent();
+    d.frame(route(1), ROOM, "A", 1, "", &picture);
+    let sent = take_sent_nodes();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let relay = json!({"rtc":"assistPicture","from":"A","what":"camera","jpeg":"/9j/"});
+    assert_eq!((sent[0].0.as_str(), &sent[0].1["frame"]), ("node-0", &relay));
+
+    let mut origin = driver(ctx.factory());
+    add_leg(&mut origin, "O", 7, true, false);
+    take_sent_nodes();
+    take_sent();
+    origin.command(Command::RoomFrame {
+        room: ROOM.to_string(),
+        from: OWN.to_string(),
+        except: None,
+        frame: relay,
+        notice: None,
+    });
+    assert!(take_sent().is_empty() && take_sent_nodes().is_empty());
+}
+
 /// A leg node keeps what another node's leg said only while it hears of that leg: a hand that goes down while its link is
 /// down, or while that leg's connection is gone, is not told to one who joins later. What it knows of its own leg stands
 /// against an older word of the call's node.

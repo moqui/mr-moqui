@@ -350,7 +350,7 @@ const activities = {
                 return true
             })
         }
-        page.getByRole("button", { name: "History", exact: true }).click()
+        // the page is drawn in place, and History stays open with the versions of now
         page.locator(".q-dialog").getByRole("link", { name: published.shortName, exact: true }).waitFor()
         assert(page.locator(".q-dialog").getByRole("link", { name: published.shortName, exact: true }).evaluate(element => {
             const row = element.closest("tr, .tr")

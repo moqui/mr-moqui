@@ -112,6 +112,7 @@ pub(super) fn finish(doc: &mut Document, request: &Json, version: &str) -> Resul
     let mut selected = Vec::new();
     let mut next = None;
     let mut images = Vec::new();
+    let mut sounds = Vec::new();
     let query = doc.query.as_ref().map(|q| {
         if doc.case_sensitive {
             q.clone()
@@ -185,6 +186,14 @@ pub(super) fn finish(doc: &mut Document, request: &Json, version: &str) -> Resul
             images.push(image.clone());
             part["image"] = json!(images.len());
         }
+        if let Some(sound) = part["sound"]
+            .as_u64()
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| doc.sounds.get(i))
+        {
+            sounds.push(sound.clone());
+            part["sound"] = json!(sounds.len());
+        }
         left = left.saturating_sub(chars(&part) + 1);
         selected.push(part);
         offset = 0;
@@ -198,5 +207,5 @@ pub(super) fn finish(doc: &mut Document, request: &Json, version: &str) -> Resul
     if chars(&result) > cap {
         return Err("limit");
     }
-    Ok(ResultPage { result, images })
+    Ok(ResultPage { result, images, sounds })
 }

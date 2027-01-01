@@ -96,8 +96,24 @@ fn a_chat_request_is_read_for_the_engine() {
     assert!(!ask.parallel && ask.forced());
 
     let user = |content: Json| json!({"model": "x", "messages": [{"role": "user", "content": content}]});
-    let audio = user(json!([{"type": "input_audio", "input_audio": {"data": "AA"}}]));
-    assert_eq!(chat_refused(audio)["error"]["code"], "unsupported_content");
+    let sound =
+        |sound: Json| user(json!([{"type": "text", "text": "Hear:"}, {"type": "input_audio", "input_audio": sound}]));
+    let heard = read_chat(sound(json!({"data": "UklG", "format": "wav"})).as_object().unwrap()).unwrap();
+    assert_eq!((heard.images, heard.sounds), (vec![b"RIF".to_vec()], 1));
+    let parts = json!([{"type": "text", "text": "Hear:"}, {"type": "audio", "audio": 0}]);
+    assert_eq!(heard.messages[0]["content"], parts);
+    // its file is no text of the prompt
+    let long = "UklG".repeat(MAX_PROMPT_CHARS / 4 + 1);
+    assert!(read_chat(sound(json!({"data": long, "format": "wav"})).as_object().unwrap()).is_ok());
+    for (given, code) in [
+        (json!({"data": "UklG", "format": "mp3"}), "unsupported_audio"),
+        (json!({"format": "wav"}), "invalid_value"),
+        (json!({"data": "?", "format": "wav"}), "invalid_audio"),
+    ] {
+        assert_eq!(chat_refused(sound(given))["error"]["code"], code);
+    }
+    let file = user(json!([{"type": "file", "file": {"file_id": "f"}}]));
+    assert_eq!(chat_refused(file)["error"]["code"], "unsupported_content");
     let mut logprobs = user(json!("hi"));
     logprobs["logprobs"] = json!(true);
     assert_eq!(chat_refused(logprobs)["error"]["param"], "logprobs");

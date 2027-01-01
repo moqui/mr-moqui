@@ -158,6 +158,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="assistLookOff" type="text-indicator"><description>Y: this person turned off Assist's looking at what they
             share in the call (change#CallStage assistLook): for each of their shares, devices and pages, until they turn it
             on again</description></field>
+        <field name="assistWatchOff" type="text-indicator"><description>Y: this person does not let Assist watch their camera or
+            what they share in the call (allow#CallAssistWatch), on any device, until they let it again. No host changes it</description></field>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="CallIdentityKind" related="moqui.basic.Enumeration" short-alias="identityKind">
@@ -727,9 +729,15 @@ along with this software (see the LICENSE.md file). If not, see
             (hear#CallAssist, call_assist.rs route): taken by the first hearing, and by another member when that one is
             not live; what another member is given is sent there, so one node keeps the call's "Yes?" turns and
             speaking order. Cleared when Assist goes off</description></field>
+        <field name="assistLive" type="text-indicator"><description>Y: Assist talks in the call (start#CallAssist live): a
+            director's name for their assistant opens a live conversation with their leg, in which they need no name.
+            Cleared when Assist goes off</description></field>
         <field name="assistLookOn" type="text-indicator"><description>Y: a host lets Assist look at a shared screen when
             someone who may ask it asks (set#CallAssistLook): one picture a request, from the sharer's own page, who may
             turn it off for their share (the stage's assistLook). Off when Assist goes off</description></field>
+        <field name="assistWatchOn" type="text-indicator"><description>Y: a host lets Assist watch (set#CallAssistWatch): while it
+            talks with someone it is shown about a picture a second of the shared screen, else of the camera of who speaks, from
+            their own page. Each person may refuse (assistWatchOff). Off when Assist goes off</description></field>
         <field name="transcriptOn" type="text-indicator"><description>Y: a host keeps a transcript of the call
             (start#CallTranscript, or the room's keepCallTranscript when its call starts; plans/archive/Machine-Learning.md §2.9):
             the captions are kept as CallTranscript rows while every current leg allows it. Off with the captions.</description></field>
@@ -878,7 +886,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== end W6 ========== -->
 
     <entity entity-name="CallFileTranscript" package="moqui.call" use="transactional" cache="never">
-        <description>A transcript of an audio or video file in Files being made, or made and not yet saved
+        <description>A transcript of an audio or video file in Files (driveId, path) or of a video of Media (mediaItemId) being made, or made and not yet saved
             (CallTranscriptServices transcribe#File, plans/archive/Machine-Learning.md §2.9): a job of the files' transcripts' drain,
             run as its requester (userId), at most one waiting or running for a user. statusId uses the recording's
             transcript states: CrxPending (waiting for the drain), CrxRunning (progress 0 to 1, the part of its sound
@@ -892,6 +900,7 @@ along with this software (see the LICENSE.md file). If not, see
             only they see or save it</description></field>
         <field name="driveId" type="id"/>
         <field name="path" type="text-medium"/>
+        <field name="mediaItemId" type="id"><description>The video of Media (mr-mantle) instead of a drive's file</description></field>
         <field name="sourceTag" type="text-medium"><description>Strong content tag of the file when the transcript was made.
             Null for a job without a verifiable source. Assist rechecks it and current access before every read.</description></field>
         <field name="fileName" type="text-medium"/>

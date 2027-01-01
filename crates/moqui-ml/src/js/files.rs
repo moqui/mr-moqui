@@ -18,19 +18,21 @@
 //! tokenizer are read. Held to the model's directory as `load` and `tokenizer` are (symlinks followed), at most
 //! [`MAX_BYTES`], UTF-8 only. And `read_image(bytes, {max_area, multiple})`, the pixels of an image a request came with,
 //! which is no file of the model's: through the decoder of the vision models, with its limits and its permit for memory
-//! (ops/qwen4/vision).
+//! (ops/qwen4/vision); `image_size(bytes)`, its upright size; and `sha256(...parts)`, what tells one such file from
+//! another.
 
 use std::io::Read;
 use std::rc::Rc;
 
 use quickjs_oxide::engine::api::core::{Context, JsResult, ObjectRef, Scope, Value};
+use sha2::{Digest, Sha256};
 
 use super::convert::{arg_string, dtype_device, get_num, json_to_js, opts_at};
 use super::qwen4::bytes_at;
 use super::tensor::{reserve_elems, wrap};
 use super::weights::{inside, resolve, root_of};
 use super::{func, string, Fail, Ml, Res};
-use crate::ops::qwen4::vision::prepare::{fitted, ImageLimits};
+use crate::ops::qwen4::vision::prepare::{fitted, resized, size_of, ImageLimits};
 use crate::tensor::{DType, Tensor};
 
 /// The largest file read: the catalog's own bound on a JSON or text file is 64 MiB, but a script's settings files are
@@ -72,7 +74,33 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         json_to_js(s, &json)
     })?;
     func(context, ml, target, "read_image", 2, read_image)?;
+    func(context, ml, target, "image_size", 1, |s, _| {
+        let bytes = bytes_at(s, 0, "image_size")?;
+        let (width, height) = size_of(&bytes).map_err(refused)?;
+        json_to_js(s, &serde_json::json!({"width": width, "height": height}))
+    })?;
+    func(context, ml, target, "sha256", 1, |s, _| {
+        let mut hasher = Sha256::new();
+        for i in 0..s.args().len() {
+            let part = match s.arg(i) {
+                Value::Object(_) => bytes_at(s, i, "sha256")?,
+                _ => arg_string(s, i, "sha256")?.into_bytes(),
+            };
+            // its length first, so that no two lists of parts read the same
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(&part);
+        }
+        string(&hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>())
+    })?;
     Ok(())
+}
+
+/// What is wrong with an image, where it is the request's fault, said so that it is answered as that.
+fn refused(e: crate::Error) -> Fail {
+    match e {
+        crate::Error::Invalid { message, .. } => Fail::Range(format!("{}{message}", moqui_ml_proto::image::REFUSED)),
+        other => Fail::Ml(other),
+    }
 }
 
 /// A PNG, JPEG, GIF or WebP as `(1, 3, h, w)` of -1 to 1.
@@ -99,12 +127,26 @@ fn read_image(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
             "{WHAT}: a side of {multiple} is over max_area {area}"
         )));
     }
+    // an exact size, its shape with it
+    let size = match (
+        get_num(s, opts.as_ref(), "width")?,
+        get_num(s, opts.as_ref(), "height")?,
+    ) {
+        (None, None) => None,
+        (width, height) => {
+            let (width, height) = (whole(width, 0.0, "width")?, whole(height, 0.0, "height")?);
+            let side = limits.side as usize;
+            if width > side || height > side || width * height > limits.pixels as usize {
+                return Err(Fail::Range(format!("{WHAT}: {width} by {height} is too large")));
+            }
+            Some((width, height))
+        }
+    };
     let bytes = bytes_at(s, 0, WHAT)?;
-    let (rgb, width, height) = fitted(&bytes, &limits, area, multiple).map_err(|e| match e {
-        // the request's fault, said so that it is answered as that
-        crate::Error::Invalid { message, .. } => Fail::Range(format!("{}{message}", moqui_ml_proto::image::REFUSED)),
-        other => Fail::Ml(other),
-    })?;
+    let (rgb, width, height) = match size {
+        Some((width, height)) => (resized(&bytes, &limits, width, height).map_err(refused)?, width, height),
+        None => fitted(&bytes, &limits, area, multiple).map_err(refused)?,
+    };
     let dtype = dtype.unwrap_or(DType::F32);
     reserve_elems(s, WHAT, &[3, height, width], 4 + dtype.size_in_bytes())?;
     let t = Tensor::from_vec(rgb, (height, width, 3), &device.host())

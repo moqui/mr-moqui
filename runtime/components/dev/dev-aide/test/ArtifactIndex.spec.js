@@ -1,7 +1,7 @@
 // The artifact index on a dev instance (plans/archive/design-dev-aide.md P3, 7.1): built from every component's files into the
 // moqui.devtools rows, found by name with segment and camel case matching, its references both ways, and the
-// extensions with whether their targets are there. The per-file update after a reload, the restart that keeps the rows
-// and a broken anchor are in the host's integration test (crates/moqui-host/tests/it/devaide.rs).
+// extensions with whether their targets are there. The per-file update after a reload, an unchanged file not read again,
+// the restart that keeps the rows and a broken anchor are in the host's integration test (crates/moqui-host/tests/it/devaide.rs).
 // Run: ./moq test dev-aide --spec ArtifactIndex
 const svc = (name) => ec.service.sync().name("org.moqui.dev.DevToolsServices." + name)
 
@@ -31,17 +31,6 @@ feature("the index builds from the components' files", {
         users.some((ref) => ref.refType == "entity-find-one" && ref.from.startsWith("screen:component://example/"))
         users.some((ref) => ref.refType == "data" && ref.other.kind == "data")
         uses.some((ref) => ref.toId == "entity:moqui.example.Example")
-    },
-})
-
-feature("an unchanged file is not read again", {
-    expect() {
-        // the index reads the component files every spec shares: on workers another spec may write some between two
-        // features, so one update takes those first, and the next reads none
-        svc("rebuild#ArtifactIndex").call()
-        const report = svc("rebuild#ArtifactIndex").call().report
-        report.read == 0
-        report.unchanged > 500
     },
 })
 

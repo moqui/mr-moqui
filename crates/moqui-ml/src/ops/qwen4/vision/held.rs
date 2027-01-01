@@ -265,7 +265,7 @@ fn on_host(image: EncodedImage) -> Result<EncodedImage> {
         .embeds
         .to_device(&Device::Cpu)
         .op(OP, &[("embeds", &image.embeds)])?;
-    EncodedImage::new(image.hash, image.grid, embeds)
+    EncodedImage::laid_out(image.hash, image.layout, embeds)
 }
 
 fn open(device: &str) -> Result<Device> {

@@ -19,6 +19,7 @@ fn printing_is_local_node_or_current_signed_in_app_window_only() {
     let node = "http://127.0.0.1:8080";
     for origin in [node, crate::node::scheme::NODE_ORIGIN] {
         assert!(permitted("main", origin, Some(origin), None));
+        assert!(permitted("page-3", origin, Some(origin), None));
         assert!(!permitted("web-5", origin, Some(origin), None));
     }
     assert!(!permitted("main", "http://127.0.0.1:8081", Some(node), None));

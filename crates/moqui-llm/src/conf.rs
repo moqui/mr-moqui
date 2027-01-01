@@ -485,8 +485,9 @@ pub struct BindConf {
 /// ([`crate::imagine`]) and `image-edit` changes them, by `image`'s model when unbound; `video`
 /// makes videos ([`crate::video`]). `auto-approve` judges the
 /// writes of an agent in Auto-approve ([`crate::approval::auto::judge`]), by the agent's own model when unbound.
+/// `live` holds a spoken conversation, with a built-in model alone ([`crate::local::live`]).
 /// `outside-answer` answers accounts from outside from published articles ([`crate::outside`]), by no model when unbound.
-pub const FEATURES: [&str; 15] = [
+pub const FEATURES: [&str; 16] = [
     "assist",
     "title",
     "summarize",
@@ -499,6 +500,7 @@ pub const FEATURES: [&str; 15] = [
     "image",
     "image-edit",
     "video",
+    "live",
     "text-action",
     "auto-approve",
     "outside-answer",
@@ -624,6 +626,10 @@ pub struct AssistConf {
     pub max_text_action_chars: u32,
     /// The `ASSIST_MEMORY` preference of a user who has not set it.
     pub memory_default: bool,
+    /// The live conversations at once on a node; 0 offers none.
+    pub live_limit: u32,
+    /// A live conversation with no voice for this long ends.
+    pub live_quiet_minutes: u32,
 }
 
 impl Default for AssistConf {
@@ -652,6 +658,8 @@ impl Default for AssistConf {
             browser_dictation: false,
             max_text_action_chars: 8000,
             memory_default: true,
+            live_limit: 2,
+            live_quiet_minutes: 5,
         }
     }
 }
@@ -1180,6 +1188,8 @@ impl LlmConf {
                 browser_dictation: flag(&element, "browser-dictation", false),
                 max_text_action_chars: number(&element, "max-text-action-chars").unwrap_or(base.max_text_action_chars),
                 memory_default: flag(&element, "memory-default", true),
+                live_limit: number(&element, "live-limit").unwrap_or(base.live_limit),
+                live_quiet_minutes: number(&element, "live-quiet-minutes").unwrap_or(base.live_quiet_minutes),
             }
         });
         Self {

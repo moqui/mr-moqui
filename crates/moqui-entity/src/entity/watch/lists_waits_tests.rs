@@ -28,7 +28,7 @@ fn world() -> EntityFacade {
 }
 
 /// A row that is nobody's comes and goes, and the write says only its key: it may be of every find of a map.
-fn strike(facade: &EntityFacade) {
+pub(super) fn strike(facade: &EntityFacade) {
     thing(facade, "nobody's", "nobody");
     let mut value = facade.make_value(THING).unwrap();
     value.set("thingId", text("nobody's"));

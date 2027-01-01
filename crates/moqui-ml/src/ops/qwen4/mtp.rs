@@ -33,7 +33,7 @@
 //!    more is drawn from the main model. Both models' states step back to the kept tokens ([`Qwen4::rollback`]; the
 //!    block's cache drops its drafts' rows).
 
-use super::hyper::{combine, HyperConnection};
+use super::hyper::HyperConnection;
 use super::model::{Layer, Mixer, Qwen4};
 use super::positions::{write_embeds, Images, Turns};
 use super::vision::ImageSpan;
@@ -204,10 +204,10 @@ impl Qwen4 {
         if cache_only {
             return Ok(Vec::new());
         }
-        res = combine(&res, &join(outs)?, injection(&mix.inject)?)?;
+        res = layer.mixer_hc.add(&res, &join(outs)?, &mix)?;
         let mix = layer.ffn_hc.mix(&res)?;
         let out = layer.moe.forward(&mix.mixed)?;
-        res = combine(&res, &out, injection(&mix.inject)?)?;
+        res = layer.ffn_hc.add(&res, &out, &mix)?;
         let mut last = Vec::with_capacity(n);
         for i in 0..n {
             last.push(res.narrow(0, starts[i] + lens[i] - 1, 1).op(OP, &[("res", &res)])?);
@@ -270,10 +270,4 @@ impl Qwen4 {
         out.truncate(n);
         Ok((out, context.stats()))
     }
-}
-
-fn injection(inject: &Option<Tensor>) -> Result<&Tensor> {
-    inject
-        .as_ref()
-        .ok_or_else(|| Error::op(OP, &[], "the MTP layer's mix has no injection weights"))
 }

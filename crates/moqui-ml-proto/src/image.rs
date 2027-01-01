@@ -16,7 +16,8 @@
 //! sends them, the helper's API, the frame's reader, and the engine as it decodes one), and how many tokens it makes.
 //!
 //! A message's content names an image by its place in the request's list ([`part`]); the bytes cross beside the JSON, as
-//! the frame's payload.
+//! the frame's payload. A sound's file, for a model that hears, is one of the same list, and a video is frames and a
+//! sound of it ([`check_parts`]).
 
 use serde_json::{json, Value};
 
@@ -153,23 +154,53 @@ pub fn part(index: usize) -> Value {
     json!({"type": "image", "image": index})
 }
 
+/// Whether a message of `messages` has a sound or a video, which few models take.
+pub fn has_sound(messages: &Value) -> bool {
+    parts(messages).any(|(_, part)| part["type"] == "audio" || part["type"] == "video")
+}
+
+/// The content parts of `messages`, each with its message's place.
+fn parts(messages: &Value) -> impl Iterator<Item = (usize, &Value)> {
+    let messages = messages.as_array().into_iter().flatten().enumerate();
+    messages.flat_map(|(at, message)| {
+        message["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(move |p| (at, p))
+    })
+}
+
 /// Checks the content parts of `messages`, which are a caller's JSON by the time a script has them: one that is an
-/// image, or names one, names one of the request's `count` files by its place and is nothing else.
+/// image, or names one, names one of the request's `count` files by its place and is nothing else. So does a sound
+/// (`{type: "audio", audio}`), and a video (`{type: "video", frames, audio, every}`) by each of its frames and its
+/// sound, if it has one; `every` is the whole seconds between two frames, one by default.
 ///
 /// # Errors
 ///
 /// What the first wrong one is.
 pub fn check_parts(messages: &Value, count: usize) -> Result<(), String> {
-    for (at, message) in messages.as_array().into_iter().flatten().enumerate() {
-        for part in message["content"].as_array().into_iter().flatten() {
-            let is_image = part["type"] == "image" || part.get("image").is_some();
-            let named = part["image"].as_u64().is_some_and(|index| index < count as u64);
-            if is_image && !(part["type"] == "image" && named) {
-                return Err(format!(
-                    "{REFUSED}message {} has an image part that names none of the request's {count} images",
-                    at + 1
-                ));
+    let names = |value: &Value| value.as_u64().is_some_and(|index| index < count as u64);
+    let maybe = |value: &Value| value.is_null() || names(value);
+    for (at, part) in parts(messages) {
+        let is_image = part["type"] == "image" || part.get("image").is_some();
+        let (what, files, right) = match part["type"].as_str() {
+            _ if is_image => ("an image", "images", part["type"] == "image" && names(&part["image"])),
+            Some("audio") => ("a sound", "files", names(&part["audio"])),
+            Some("video") => {
+                let frames = part["frames"].as_array().filter(|frames| !frames.is_empty());
+                let every = &part["every"];
+                let paced = every.is_null() || every.as_u64().is_some_and(|n| (1..=3600).contains(&n));
+                let right = frames.is_some_and(|frames| frames.iter().all(names)) && maybe(&part["audio"]) && paced;
+                ("a video", "files", right)
             }
+            _ => continue,
+        };
+        if !right {
+            return Err(format!(
+                "{REFUSED}message {} has {what} part that names none of the request's {count} {files}",
+                at + 1
+            ));
         }
     }
     Ok(())
@@ -301,6 +332,33 @@ mod tests {
                 "{wrong}"
             );
         }
+    }
+
+    #[test]
+    fn a_sound_and_a_video_name_files_of_the_request() {
+        let messages = |part: Value| json!([{"role": "user", "content": [text_part("so"), part]}]);
+        let said = |part: Value| check_parts(&messages(part), 3).is_ok();
+        assert!(said(json!({"type": "audio", "audio": 2})));
+        assert!(said(json!({"type": "video", "frames": [0, 1], "audio": 2, "every": 2})));
+        assert!(said(json!({"type": "video", "frames": [0]})), "with no sound");
+        for wrong in [
+            json!({"type": "audio"}),
+            json!({"type": "audio", "audio": 3}),
+            json!({"type": "audio", "audio": 0, "image": 0}),
+            json!({"type": "video", "frames": []}),
+            json!({"type": "video", "frames": 1}),
+            json!({"type": "video", "frames": [0, 3]}),
+            json!({"type": "video", "frames": [0], "audio": 9}),
+            json!({"type": "video", "frames": [0], "every": 0}),
+            json!({"type": "video", "frames": [0], "every": 0.5}),
+        ] {
+            let error = check_parts(&messages(wrong.clone()), 3).unwrap_err();
+            assert!(refusal(&error).is_some(), "{wrong}: {error}");
+        }
+        assert!(has_sound(&messages(json!({"type": "audio", "audio": 0}))));
+        assert!(has_sound(&messages(json!({"type": "video", "frames": [0]}))));
+        assert!(!has_sound(&messages(part(0))));
+        assert!(!has_sound(&json!([{"role": "user", "content": "audio"}])));
     }
 
     #[test]

@@ -636,7 +636,8 @@ fn chat_call(state: &State, model: &Offered, request: &api_request::Request, cal
     };
     let field = chat::messages_field(request.kind);
     if !ask.images.is_empty() {
-        if !model.sees {
+        // a sound is the model's own to hear or refuse
+        if !model.sees && ask.images.len() > ask.sounds {
             return reply.refuse(&ApiError::invalid(
                 Some(field),
                 "unsupported_content",

@@ -19,6 +19,8 @@
 
 #![allow(dead_code)]
 
+pub mod js;
+
 use moqui_ml::device::DeviceKind;
 use serde_json::{json, Value};
 

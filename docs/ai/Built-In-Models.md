@@ -60,7 +60,7 @@ downloaded (D6, D15). An operator may name a mirror ([below](#a-mirror)).
 | --- | --- |
 | `format` | 1. A file of another format is refused whole. |
 | `id` | Lower case letters, digits, `.`, `_` and `-`, at most 64: the model's directory in the store. Unique across all catalogs. |
-| `mode` | `embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image` or `video`: the contract its script implements (below). |
+| `mode` | `embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image`, `video` or `live`: the contract its script implements (below). |
 | `name`, `description` | For System; `name` defaults to the id. |
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
@@ -87,7 +87,7 @@ is logged and skipped, and the others are kept. A file that is not JSON, or has 
 
 ## The framework's models
 
-`runtime/components/base/framework/ml/catalog.json` lists the Qwen, TinyASR, Phonon, Pocket TTS, Z-Image, FLUX.2 klein, FastWan, Glimmer and Mistral 5 Nano models. Each entry pins
+`runtime/components/base/framework/ml/catalog.json` lists the Qwen, TinyASR, Phonon, Pocket TTS, Z-Image, FLUX.2 klein, FastWan, AmphionLive, Glimmer and Mistral 5 Nano models. Each entry pins
 a revision and names the files its script reads.
 
 | Id | Mode | Script | Settings |
@@ -101,6 +101,8 @@ a revision and names the files its script reads.
 | `tinyasr-en-es-it-pt` | `stt` | `tinyasr.js` | [TinyASR](#small-speech-models) for English, Spanish, Italian and Portuguese: `language` (none: told from the speech), `beam` (4) and `live_beam` (1), `phrases` (names it should prefer), `low_cpu` (true), `detect_ms` (2000) |
 | `phonon-31m-en` | `tts` | `phonon.js` | [Phonon 31M](#small-speech-models), English, twelve voices: `voice` (easton), `quantize` (none; q8_0 halves its memory and doubles its time) |
 | `pocket-tts-en`, `-fr`, `-de`, `-es`, `-it`, `-pt` | `tts` | `pocket_tts.js` | [Pocket TTS](#small-speech-models), a model for each language: `voice`, `model_language`, `quantize` (as Phonon's) |
+| `amphionlive-1.0-4b` | `live` | `amphionlive.js` | [AmphionLive 1.0 4B](#live-conversation), for a GPU: `quantize_gpu` (q8_0; q4_k for a smaller card), `slots` (16384, about 20 minutes), `reply_after` (1.6 seconds), `encoder_dtype` (float16 on a GPU) |
+| `amphionlive-1.0-9b` | `live` | `amphionlive.js` | [AmphionLive 1.0 9B](#live-conversation), for a GPU of 16 GB: the same settings |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
 | `z-image-turbo-q4_k_m` | `image` | `z_image.js` | [Z-Image-Turbo](#making-images) for a GPU of 8 GB: `transformer_file`, `encoder_file` (Qwen3-4B's Q4_K_M, the file of `qwen3-4b-q4_k_m`), `encoder_device` (cpu; gpu), `vae_tile` (512: a larger image is decoded in parts of this size), `max_side` (1536), `steps` (8), `width` and `height` (1024), `max_text_tokens` (512), `vae_dtype` (float16 on a GPU) |
@@ -113,6 +115,7 @@ a revision and names the files its script reads.
 | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `chat` | `glimmer.js` | [ISTA-DASLab IQ3_XXS](#muse-glimmer-15-30b) with the same settings, a Q4_K drafter and optional BF16 projector |
 | `nemochonk-nano-95b-a7b-concise-v2-q3_k` | `chat` | `nemochonk.js` | Mistral 5 Nano Concise v2, a preview: measured on Vulkan only, and it sees no images. `max_tokens` 65536, `contexts` 1, `mtp_drafts` 0, `second_device` (none; a second Vulkan GPU takes more of its experts, the rest run on the CPU), `parked_mb` 2048 and `reasoning_effort` high: `detectivevoke/Mistral-5-Nano-Concise-GGUF`'s Q3_K, two files of 45.7 GB, so it wants 64 GB of memory |
 | `nemochonk-nano-95b-a7b-preview-mxfp4_moe` | `chat` | `nemochonk.js` | the same for the original NemoChonk Nano Preview, `lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF`'s with MXFP4 experts, two files of 55.2 GB |
+| `minicpm-o-5.5-q4_k_m` | `chat` | `minicpm_o.js` | [MiniCPM-o 5.5](#a-model-that-hears-too), which sees, hears and [speaks](#live-conversation): `places_itself`, `max_tokens` (32768), `kv_cache` (auto), `second_device` (auto), `slices` (9), `hears` (sounds in a message; false for none), `encoder_device` (auto; cpu) and Qwen4's sampling settings: its makers' Q4_K_M (21.2 GB) audio encoder (0.6 GB) and voice (1.8 GB), and its vision file (1.1 GB) on request |
 | `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (3), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
 | `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048, and `contexts` 1 (its GPU's memory is the system's RAM, so the plan chooses no more): Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal (`keeps_up_on` `["metal"]`) |
 | `qwen4-35b-a3b-ud-q3_k_xl` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's: Unsloth's UD-Q3_K_XL (a body of 19.4 GB and the same engram), in 2 GB less memory at the same speed |
@@ -463,6 +466,31 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
   them, within the working area the plan keeps; they are let go when the prompt has run.
 - **A model added from disk** sees with an `mmproj*.gguf` beside its files.
 
+### A model that hears too
+
+MiniCPM-o 5.5 (`ml/minicpm_o.js`, on `ml/qwen4.js` and `ml/lib/minicpm_o.js`) takes images, sounds and the frames of a video
+in a message, and answers in text. It also [holds live conversations](#live-conversation), in its own voice. What is above of
+images holds, but for these:
+
+- **Images.** A token is 56 by 56 pixels, not 32 by 32. An image is seen whole at about 448 by 448 and, when it is larger,
+  also in up to 9 slices of about that size, so small text is read: 60 tokens for the whole of a 1000 by 620 page and 60 for
+  each of its 4 slices. The setting `slices` at 1 sees every image whole only.
+- **Sounds.** WAV or Ogg Opus, up to 10 minutes, 10 tokens a second. The encoder hears in pieces of 30 seconds. A question
+  may be spoken, with no text beside it. Beside pictures, put them in the order of time, a line that says
+  what a sound is right before it, and after them all a line such as "Say what is heard in the sounds above, not what the pictures
+  suggest". Without that the model often says that there is no speech, or names sounds that fit the pictures and are not there.
+- **Video.** Frames, about 64 tokens each, one a second or slower, each followed by its stretch of the sound. The caller
+  takes the frames from the file.
+- **How to send them.** To a helper's own API, a sound is an `input_audio` part
+  ([Ml-Helper](../interfaces/Ml-Helper.md)). Assist gives it the sound of a video it reads
+  ([Reading documents](Assist.md#reading-documents)), as the model's setting `hears` says that it may. `ec.llm` and the gateway send
+  it images and no sound.
+- **Where it goes.** The two encoders are on the first GPU, 1.6 GiB at half precision, and the model is placed in what they
+  leave. On two GPUs of 16 GB all of it is on them; on one, the experts of 18 of its 40 layers are in RAM (8.2 GiB).
+  `encoder_device` cpu leaves the GPU to the model: a sliced page then takes about 5 seconds, a frame 1.
+- **How fast** (an RTX 5070 Ti with CUDA): a frame 26 ms, a page of 5 parts 0.11 s, 30 seconds of sound 0.12 s. The first
+  word came after 0.3 to 0.4 seconds with an image, 0.1 with a short sound, and 0.5 with a video of 9 frames and its sound.
+
 ## Making images
 
 A model of mode `image` makes an image from a prompt, or changes images it is given, on the built-in engine or on an OpenAI-compatible endpoint, once it
@@ -588,6 +616,69 @@ smears and an object that turns may change its shape, so do not use it to show a
   needs 3.7 GB of memory there. No CPU is meant for the rest.
 - **Beside speech and chat** it behaves as an image does: speech goes first between its steps, which take up to 8 seconds each
   on CUDA and 20 on Vulkan, and chat on the same card slows down. Where that matters, give it another GPU (its `device`).
+
+## Live conversation
+
+A model of mode `live` hears while it answers, and decides itself when to speak, stop or say nothing. So does a chat model whose
+settings say `live`. Bind one to the feature `live`, and people can [talk with Assist](Assist.md#talking) in its drawer and
+[in a call](Assist.md#talking-in-a-call). One without a voice of its own needs a model bound to `speak` as well, and so does a
+call. Try it on the Built-in page answers a recording, for a model of mode `live`.
+
+**AmphionLive** 1.0 4B and 9B take a step for each 80 ms of sound. They write text and make no sound, so a
+text to speech model says their words. They can call a tool, and are told the result as text. The 9B is the better one at
+what to ask for: the makers measured 52% of a benchmark's tool calls right, and 38% for the 4B.
+
+- **It needs a GPU.** At 8 bits the 4B holds about 7 GB at first and 10 GB when the conversation has filled its 16,384 slots
+  (about 20 minutes, less what its instructions, calls and results take). At 4 bits it holds about 2 GB less, but it
+  made calls with no words in them and asked for something nobody said.
+- **The 9B needs a GPU of 16 GB.** At 8 bits it holds about 10 GB at first and 11.5 GB when the conversation is full, and
+  2 GB of main memory for its token embeddings, which are only looked up. On Vulkan more is kept for reuse, and given back
+  when something needs it. The engine keeps 14.3 GiB for it, so other large models go to another card. 4 bits is far less
+  exact: another token is the most likely one in 12% of a text's places, for 2% at 8 bits.
+- **On an RTX 5070 Ti** a step takes 16 ms of its 80 at 8 bits on CUDA and 21 ms on Vulkan. One that writes a whole tool
+  call takes about 330 and 460 ms, which it then catches up. The 9B takes 20 and 21 ms, and about 500 for such a step.
+- **A CPU does not keep up:** 490 ms a step on a Ryzen 9 9900X.
+- **It does not speak first**, and calls its tool once for each thing said, typed or answered: left alone, it answers a
+  silence and repeats its calls (`unasked` lets it, as the makers' own code does).
+- **Whether somebody speaks** is told by Silero's detector, one of its files.
+
+**MiniCPM-o 5.5** (`minicpm-o-5.5-q4_k_m`, [a chat model](#a-model-that-hears-too)) takes a step for each second of sound. It
+speaks in its own voice, and sees a picture a second of a camera or a screen (`ml/lib/minicpm_live.js`, `lib/minicpm_voice.js`,
+ported from its makers' code and checked against it).
+
+- **One model for both.** Chats and conversations share its weights. A conversation takes one of its contexts until it ends. The
+  plan has at least two where they fit, and one is always left for the chats; with two, a second person who wants to talk is told
+  that the model is in use (`contexts` 3 or more takes more). With `contexts` 1 the chats wait until the talk is over. While it
+  works on a second of sound the chats' replies wait. The voice (1.8 GB of files) is loaded at the first conversation. Where
+  the GPU is full, the experts of some layers go to RAM for it.
+- **It waits for an answer.** While a request it made has none, it speaks only when something was said, typed or told. Left to
+  itself it said an answer it had made up in 2 of 10 tries of one recording, and in none of 10 with this. Asked again before
+  the answer is there it could still make one up: the instructions tell it not to, and no more than that holds it back.
+- **It ends its own turn** when it is talked over, so there is no `stop`: up to a second of what it had said is still heard.
+- **How long.** A second takes about 20 tokens, and about 90 with a picture, of its 32,768: more than 20 minutes of talk, or
+  about 6 with the camera on. A screen that changed takes up to 700 once.
+- **Small print.** Each second has the picture whole, at about 448 by 448, which says what is there and not its small print.
+  The first picture, and later one that differs from the last seen so once two in a row are alike, is seen for one second in
+  up to 9 slices too, as in a chat, at most one each 5 seconds. A blinking cursor or a clock is no difference. On two lists
+  of 12 orders in small print (12 pixels on a screen of 1600 by 900) it read none of 4 numbers right without that, and 4 with
+  it. Seeing each second in slices read no better there and took 620 tokens a second. `slices` 1 turns it off, and it is off
+  where the vision tower is on the CPU.
+- **On an RTX 5070 Ti and a 5060 Ti** a silent second takes 40 ms, one with a picture 80 and one in which it speaks up to
+  440 on CUDA. On Vulkan it is 70, and 340 when it speaks, after a first few that take 2 seconds.
+- **Its voice** is the one its makers ship. It speaks English and Chinese.
+
+**In Rust** it is `LocalEngine::open_live` (`crates/moqui-llm/src/local/live.rs`). `hear` takes sound of any length with what
+happened since (typed text, a tool's result, a reply played to its end) and gives back what the model did: a reply
+begins, its text, its last word, its speech where it has a voice, stop speaking, a tool call. `see` shows a picture to one that
+sees, and `LocalEngine::live` says what a model has without loading it. A reply counts as being spoken until `Heard` says otherwise, so
+that a voice over it stops it. A conversation holds a session, and so one of `ml@max-concurrent`, until it is dropped.
+
+**How it keeps up** is on the Built-in page beside a loaded model: the part of the time it works, how far it fell behind
+the sound, and how full it is.
+
+A script for this has `open(model, {instructions, tools, silent})`, which gives `hear(pcm16k, notes)`, `finish()` and, where it
+sees, `see(file)`
+([JS-ML](../dev/JS-ML.md)). It needs a helper of protocol version 8.
 
 ## Performance
 
@@ -1430,7 +1521,8 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
   (WAV or Ogg Opus); text to speech a sentence, which plays on the page (the last one per user, under the runtime's
   `tmp/ml-try/`, named by a hash of the user id; a Try removes the user's last file and any file there older than a
   day); a chat model a message, which it answers (128 tokens at most, no thinking) with the time to its first token and
-  its tokens a second. The rate (texts a second, times real time, or tokens a second) is kept per model and device
+  its tokens a second; a live model a recording, which it answers as a conversation with the text as its instructions.
+  The rate (texts a second, times real time, or tokens a second) is kept per model and device
   (`LlmLocalModelSpeed`) and shown in Installed. A model named `fake` or `fake:<mode>` is tried on the fake engine.
 - **Bind** writes the `LlmFeatureBinding` the Models page edits, to the `LlmModel` on the local endpoint that names the
   model, made with the model's id (else `local-<id>`) when there is none.

@@ -628,6 +628,10 @@ check "a dmg keeps its app on macOS" 0 '^app,dmg$' -- mac_fn desktop_bundles dmg
 check "bundles with the app stay as they are" 0 '^dmg,app$' -- mac_fn desktop_bundles dmg,app
 check "no bundles named stay none" 0 '^$' -- mac_fn desktop_bundles ''
 check "a deb is no macOS bundle" 0 '^deb$' -- mac_fn desktop_bundles deb
+# a Flatpak is packed from the .deb's tree, so Tauri is asked for that one, once
+check "Tauri makes a deb for a Flatpak" 0 '^deb$' -- mac_fn desktop_tauri_bundles flatpak
+check "a deb asked for too is made once" 0 '^deb,appimage$' -- mac_fn desktop_tauri_bundles flatpak,deb,appimage
+check "a Flatpak is made on Linux only" 1 'a Flatpak is made on Linux' -- mac_fn need_flatpak_tools
 check "the macOS app is signed ad hoc by default" 0 '"signingIdentity":"-"' -- mac_fn desktop_adhoc_config
 MAC_ENV=APPLE_SIGNING_IDENTITY=me
 lacks "an identity given is the one that signs" 'signingIdentity' -- mac_fn desktop_adhoc_config
@@ -2752,7 +2756,7 @@ lacks "a dry run prints no directory" '^/' -- win_tool MOQ_DRY_RUN=1 "$BASH" "$R
 A=$FIX/archives
 mkdir -p "$A" "$R/docs"
 for name in mr-moqui-9.9.9-source.tar.gz mr-moqui-9.9.9.cdx.json mr-moqui-9.9.9-linux-x86_64.tar.gz moqui-ml-helper-9.9.9-linux-x86_64-vulkan.tar.gz \
-    mr-moqui-desktop_9.9.9_amd64.deb mr-moqui-mobile-9.9.9-android.apk mr-moqui-9.9.9-macos-aarch64.tar.gz \
+    mr-moqui-desktop-9.9.9-linux-x86_64.flatpak mr-moqui-mobile-9.9.9-android.apk mr-moqui-9.9.9-macos-aarch64.tar.gz \
     mr-moqui-desktop-9.9.9-macos-aarch64.dmg; do
     echo "$name" >"$A/$name"
     (cd "$A" && { sha256sum "$name" 2>/dev/null || shasum -a 256 "$name"; } >"$name.sha256")

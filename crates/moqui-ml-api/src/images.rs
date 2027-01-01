@@ -16,6 +16,8 @@
 //! (Responses) with the file itself in a `data:` URL. Nothing is fetched and no file is read: any other URL is refused,
 //! as is a `file_id`. The bytes go beside the messages ([`Images::bytes`]), each named by its place there; whoever sends
 //! them on holds them to the protocol's limits (moqui-ml-proto's `image`), and the engine alone decodes them.
+//!
+//! A sound (Chat Completions' `input_audio`), for a model that hears, is one more file of the same list.
 
 use base64::Engine as _;
 use serde_json::{json, Value as Json};
@@ -26,6 +28,8 @@ use crate::ApiError;
 #[derive(Default)]
 pub(crate) struct Images {
     pub bytes: Vec<Vec<u8>>,
+    /// How many of them are sounds.
+    pub sounds: usize,
 }
 
 fn refused(at: &str, code: &str, why: &str) -> ApiError {
@@ -47,6 +51,28 @@ impl Images {
         let bytes = decoded(url.trim()).map_err(|(code, why)| refused(at, code, &why))?;
         self.bytes.push(bytes);
         Ok(json!({"type": "image", "image": self.bytes.len() - 1}))
+    }
+
+    /// The content part, of type `input_audio`, as the local protocol has it, its bytes taken: a WAV or Ogg Opus file in
+    /// base64.
+    pub fn take_sound(&mut self, part: &Json, at: &str) -> Result<Json, ApiError> {
+        let refused = |code: &str, why: &str| {
+            let message = format!("{at} has a sound {why}");
+            ApiError::invalid(Some("messages"), code, &message)
+        };
+        let given = &part["input_audio"];
+        let format = given["format"].as_str().unwrap_or("wav");
+        if !matches!(format, "wav" | "ogg" | "opus") {
+            let why = "of a format the engine does not read: it reads wav and Ogg Opus (opus)";
+            return Err(refused("unsupported_audio", why));
+        }
+        let data = given["data"].as_str().filter(|data| !data.trim().is_empty());
+        let data = data.ok_or_else(|| refused("invalid_value", "with no data: give its file in base64"))?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim());
+        self.bytes
+            .push(bytes.map_err(|_| refused("invalid_audio", "whose data is not base64"))?);
+        self.sounds += 1;
+        Ok(json!({"type": "audio", "audio": self.bytes.len() - 1}))
     }
 }
 

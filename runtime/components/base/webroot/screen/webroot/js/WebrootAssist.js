@@ -498,6 +498,8 @@
                 mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, modeSeq: 0, runMode: {}, plan: null, plans: {},
                 // whether it is private: as the server has it, and as chosen before the first message (js/WebrootAssistPrivate.js)
                 privacy: null, privateNew: false, privatePosting: false,
+                // what was said aloud besides the messages: as the server has it, and since it was read (js/WebrootAssistLive.js)
+                spoken: [], saidNow: [],
                 // this very conversation: what answers after another took its place is not for it
                 key: {} };
         },
@@ -549,11 +551,13 @@
         // A conversation as GET conversation answers it (docs/ai/Assist.md), merged into the state: the server's items, runs,
         // cards and follow owner, the messages of this tab not answered yet kept at the end. ctx {clientId}. A run first seen
         // here replays from its start (the reducer is idempotent) with its ui.* events at or below its lastEventSeq never applied
-        // (a reload never replays a page action); a run the tab streams keeps its place.
+        // (a reload never replays a page action); a run the tab streams keeps its place, and its cards that an event later than the
+        // answer brought or changed (a read that was under way meanwhile).
         snapshot(state, json, ctx) {
             const data = json || {};
             const conversation = data.conversation || {};
             if (state.conversationId && conversation.conversationId && state.conversationId !== conversation.conversationId) Object.assign(state, assist.emptyState());
+            const liveId = state.activeRunId;
             const keepLocal = state.items.filter((item) => !item.messageId);
             const keepLive = state.items.filter((item) => item.messageId && state.activeRunId && item.runId === state.activeRunId);
             state.conversationId = conversation.conversationId || state.conversationId;
@@ -610,13 +614,22 @@
                 (list || []).forEach((card) => { if (card && card[key]) out[card[key]] = Object.assign({ status }, card); });
                 return out;
             };
-            state.approvals = byId(pending.approvals, "approvalId", "pending");
+            const withLater = (cards, before) => {
+                if (!activeId || activeId !== liveId) return cards;
+                const told = Number(active.lastEventSeq) || 0;
+                Object.keys(before).forEach((key) => {
+                    const by = before[key].cameBy;
+                    if (by && by.runId === activeId && by.seq > told) cards[key] = before[key];
+                });
+                return cards;
+            };
+            state.approvals = withLater(byId(pending.approvals, "approvalId", "pending"), state.approvals);
             // a decided approval comes on its tool call: drawn collapsed into its status
             items.forEach((item) => item.parts.forEach((part) => {
                 const decided = part.kind === "tool-call" && part.approval && part.approval.approvalId ? part.approval : null;
                 if (decided && !state.approvals[decided.approvalId]) state.approvals[decided.approvalId] = Object.assign({ toolCallId: part.toolCallId }, decided);
             }));
-            state.questions = byId(pending.questions, "questionId", "open");
+            state.questions = withLater(byId(pending.questions, "questionId", "open"), state.questions);
             // a watch keeps what its handoff.started gave (the page, the form, the values, the tab) beside the server's
             const handoffs = byId(pending.handoffs, "handoffId", "watching");
             Object.keys(handoffs).forEach((key) => {
@@ -624,7 +637,7 @@
                 if (!before) return;
                 Object.keys(before).forEach((field) => { if (handoffs[key][field] === null || handoffs[key][field] === undefined) handoffs[key][field] = before[field]; });
             });
-            state.handoffs = handoffs;
+            state.handoffs = withLater(handoffs, state.handoffs);
             assist.takeCanvas(state, data.canvas);
             if (data.follow) {
                 state.follow = { clientId: data.follow.clientId || null, contextVersion: Number(data.follow.contextVersion) || 0,
@@ -634,6 +647,7 @@
             if (assist.modes) assist.modes.snapshot(state, data, ctx);
             if (assist.privacy) assist.privacy.snapshot(state, data);
             if (assist.workers) assist.workers.snapshot(state, data);
+            if (assist.talk) assist.talk.snapshot(state, data);
             state.status = assist.statusOf(state);
             return state;
         },
@@ -697,6 +711,8 @@
             const p = event.payload || {};
             const run = assist.runOf(state, id);
             const type = event.type;
+            // the event that a card is as of, for a snapshot from before it
+            const came = (card) => { if (card && seq !== null) card.cameBy = { runId: id, seq }; };
             switch (type) {
                 // what a worker of this run does now, live
                 case "worker.step": if (assist.workers) assist.workers.stepped(state, p); break;
@@ -854,6 +870,7 @@
                     if (!p.approvalId) break;
                     const before = state.approvals[p.approvalId];
                     state.approvals[p.approvalId] = Object.assign({}, before, p, { status: p.status || "pending" });
+                    came(state.approvals[p.approvalId]);
                     break;
                 }
                 case "approval.decided": {
@@ -863,6 +880,7 @@
                         decisionChannel: p.channel || card.decisionChannel || null, local: null });
                     else state.approvals[p.approvalId] = { approvalId: p.approvalId, toolCallId: p.toolCallId, status, decision: p.decision, runId: id,
                         decisionChannel: p.channel || null, targetKind: p.targetKind || null, targetName: p.targetName || null };
+                    came(state.approvals[p.approvalId]);
                     break;
                 }
                 // a call of a screen's tool that kept what undoes it
@@ -875,24 +893,27 @@
                     if (!p.questionId) break;
                     state.questions[p.questionId] = Object.assign({ runId: id, status: "open" }, state.questions[p.questionId], p,
                         p.kind === "budget" && !p.options ? { options: (p.choices || ["continue", "stop"]).map((label) => ({ label })) } : {}, { status: "open" });
+                    came(state.questions[p.questionId]);
                     break;
                 }
                 case "question.answered": {
                     Object.keys(state.questions).forEach((key) => {
                         const card = state.questions[key];
-                        if ((p.questionId && key === p.questionId) || (p.toolCallId && card.toolCallId === p.toolCallId)) { card.status = "answered"; card.answer = p.answer !== undefined ? p.answer : p.continue; }
+                        if ((p.questionId && key === p.questionId) || (p.toolCallId && card.toolCallId === p.toolCallId)) { card.status = "answered"; card.answer = p.answer !== undefined ? p.answer : p.continue; came(card); }
                     });
                     break;
                 }
                 case "handoff.started": {
                     if (!p.handoffId) break;
                     state.handoffs[p.handoffId] = Object.assign({ runId: id }, state.handoffs[p.handoffId], p, { status: "watching" });
+                    came(state.handoffs[p.handoffId]);
                     if (assist.follow.applies(state, id, event, ctx)) effects.push({ kind: "follow", runId: id, event });
                     break;
                 }
                 case "handoff.done": {
                     const card = state.handoffs[p.handoffId];
                     if (card) Object.assign(card, { status: p.outcome || "saved", outcome: p.outcome, messages: p.messages || null, savedValues: p.values || null });
+                    came(card);
                     break;
                 }
                 case "canvas.delta": {
@@ -1029,7 +1050,9 @@
                     errorCode: run.errorCode || (run.done && run.done.errorCode) || null, errorText: run.errorText || null,
                     woken: !!run.woken, failed: run.state === "TASK_STATE_FAILED", completed: run.state === "TASK_STATE_COMPLETED" });
             };
+            const said = assist.talk ? assist.talk.rowsOf(state) : [];
             state.items.forEach((item, index) => {
+                while (said.length && said[0].before <= index) rows.push(said.shift());
                 const key = item.messageId || "local:" + item.clientMessageId;
                 // a turn with no message of the user's says what began it
                 if (item.runId && !woken[item.runId] && state.runs[item.runId] && state.runs[item.runId].woken) {
@@ -1066,6 +1089,7 @@
                 }
                 if (item.runId && lastOfRun[item.runId] === index) doneRow(item.runId);
             });
+            rows.push(...said);
             state.queued.forEach((entry) => rows.push({ key: "queued:" + entry.inputId, kind: "queued", text: entry.text, inputId: entry.inputId }));
             state.items.filter((item) => item.role === "user" && item.local === "queued").forEach((item) => rows.push({ key: "queued:" + item.clientMessageId, kind: "queued",
                 text: item.parts.filter((part) => part.kind === "text").map((part) => part.text || "").join("\n"), clientMessageId: item.clientMessageId }));
@@ -1723,6 +1747,8 @@
         attachments: [], driveSearch: null, workerDrafts: {}, prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
         // listening for the assistant's name on this device (on, and its state: waiting, transcribing, following, speaking)
         listen: { on: false, state: "off", followUntil: 0 },
+        // talking with the voice (js/WebrootAssistLive.js)
+        talk: { on: false, state: "off", muted: false, showing: "" },
         // a web page the desktop app handed over (plans/archive/Autofill-Tools.md §3.11): {url, title, text}, sent with the next turn
         webContext: null,
         memoryPane: { memories: [], lessons: [], loading: false, error: "" }, skillsPane: { list: [], loading: false, error: "" }, skillEditor: null,
@@ -2087,6 +2113,7 @@
         },
         newConversation() {
             assist.closeStream();
+            if (assist.talk) assist.talk.stop();
             Object.assign(S().convo, assist.emptyState());
             S().pane = "chat";
             S().driveSearch = null;
@@ -3175,6 +3202,7 @@
             if (source.kind === "drive") return base + "/Commons/Files?drive=" + encodeURIComponent(source.driveId) +
                 "&file=" + encodeURIComponent(source.path) + "&path=" + encodeURIComponent(source.path.split("/").slice(0, -1).join("/"));
             if (source.kind === "wiki" || source.kind === "board") return base + "/Commons/Knowledge?wikiPageId=" + encodeURIComponent(source.wikiPageId);
+            if (source.kind === "media") return base + "/Media/Videos/VideoDetail?mediaItemId=" + encodeURIComponent(source.mediaItemId);
             return null;
         },
         openDocument(ref, locator) {
@@ -4320,6 +4348,8 @@
                             '<template v-if="row.inputId && queuedOn && editing !== row.key"><q-btn flat dense no-caps size="sm" :label="labels.edit" data-assist-action="queued-edit" @click="editQueued(row)"></q-btn>' +
                                 '<q-btn flat dense no-caps size="sm" :label="labels.cancel" :loading="busyQueued(row)" data-assist-action="queued-cancel" @click="cancelQueued(row)"></q-btn></template></div>' +
                     '</div>' +
+                    '<div v-else-if="row.kind === \'spoken\'" class="m-assist-spoken text-caption m-muted q-mb-sm row no-wrap" data-assist-item="spoken" :data-by="row.by">' +
+                        '<q-icon :name="row.by === \'user\' ? \'sym_o_mic\' : \'sym_o_graphic_eq\'" size="xs" class="q-mr-xs q-mt-xs" :aria-label="row.by === \'user\' ? labels.saidYou : labels.saidVoice"></q-icon><span class="col">{{row.text}}</span></div>' +
                     '<div v-else-if="row.kind === \'note\' && row.memoryId" class="m-assist-note text-caption q-mb-sm row items-center no-wrap" data-assist-item="note" :data-assist-remembered="row.memoryId">' +
                         '<span class="col">{{row.forgotten ? labels.forgotten : labels.remembered}}: {{row.remembered}}</span>' +
                         '<q-btn v-if="!row.forgotten" flat dense no-caps size="sm" color="primary" :label="labels.forget" data-assist-action="remembered-forget" @click="forgetRemembered(row)"></q-btn></div>' +
@@ -4793,6 +4823,8 @@
             dictation() { return assist.dictationNow(); },
             // listening for the name, where this device transcribes (the desktop app's shell)
             listenOn() { this.dictation; return assist.listenAvailable(); },
+            // talking with the voice (js/WebrootAssistLive.js)
+            talkOn() { return !!(assist.talk && assist.talk.offered()); },
             listenLabel() { return this.labels.listen.replace("{name}", assist.wakeName()); },
             listenText() {
                 const state = st().listen.state;
@@ -4873,6 +4905,7 @@
                 assist.send(text, true);
             },
             stop() { assist.stop(); },
+            talk() { assist.talk.toggle(); },
             choosePrompt(prompt) { assist.choosePrompt(prompt); },
             shareTab() { if (assist.share) assist.share.start(); },
             searchDrive(text) { assist.searchDrive(text); },
@@ -4926,6 +4959,7 @@
                 '<div v-if="commandHint" class="text-caption m-muted q-mb-xs">{{commandHint}}</div>' +
                 '<div v-if="s.listen.on" class="text-caption text-positive q-mb-xs row items-center no-gutter" id="m-assist-listening" role="status" :data-listen="s.listen.state">' +
                     '<q-icon name="sym_o_graphic_eq" class="q-mr-xs"></q-icon>{{listenText}}</div>' +
+                '<m-assist-talk v-if="talkOn && s.talk.on"></m-assist-talk>' +
                 '<q-list v-if="mention && mentionRows.length" dense bordered class="m-assist-mentions q-mb-xs" id="m-assist-mentions">' +
                     '<q-item v-for="(row, index) in mentionRows" :key="row.key || (row.recordEntity + row.recordId)" clickable dense :active="index === selected" @click="pick(row)">' +
                         '<q-item-section><q-item-label lines="1">{{row.title}}</q-item-label><q-item-label v-if="row.subtitle" caption lines="1">{{row.subtitle}}</q-item-label></q-item-section></q-item>' +
@@ -4945,6 +4979,8 @@
                     '<q-btn v-if="listenOn" flat round dense :icon="s.listen.on ? \'sym_o_hearing\' : \'sym_o_hearing_disabled\'" :color="s.listen.on ? \'positive\' : undefined"' +
                         ' id="m-assist-listen" :data-listen="s.listen.state" :aria-pressed="s.listen.on ? \'true\' : \'false\'" :aria-label="s.listen.on ? labels.stopListening : listenLabel" @click="toggleListening">' +
                         '<q-tooltip>{{s.listen.on ? labels.stopListening : listenLabel}}</q-tooltip></q-btn>' +
+                    '<q-btn v-if="talkOn" flat round dense :icon="s.talk.on ? \'sym_o_voice_over_off\' : \'sym_o_record_voice_over\'" :color="s.talk.on ? \'negative\' : undefined" id="m-assist-talk"' +
+                        ' :data-talk="s.talk.state" :aria-pressed="s.talk.on ? \'true\' : \'false\'" :aria-label="s.talk.on ? labels.talkStop : labels.talk" @click="talk"><q-tooltip>{{s.talk.on ? labels.talkStop : labels.talk}}</q-tooltip></q-btn>' +
                     '<q-input v-model="draft" type="textarea" autogrow dense outlined class="col m-assist-input" input-class="m-assist-textarea" :placeholder="labels.placeholder" for="m-assist-input" name="assistText" @keydown="onKey" @update:model-value="onInput"></q-input>' +
                     '<q-btn v-if="running" unelevated round dense color="negative" icon="sym_o_stop" id="m-assist-stop" :aria-label="labels.stop" @click="stop"><q-tooltip>{{labels.stop}}</q-tooltip></q-btn>' +
                     '<q-btn unelevated round dense color="primary" icon="sym_o_send" id="m-assist-send" :aria-label="labels.send" :disable="!draft.trim() || uploading" @click="send"></q-btn>' +

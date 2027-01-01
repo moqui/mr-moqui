@@ -14,8 +14,9 @@
 
 //! Speech models small enough for a weak CPU with no GPU, each whole in Rust on its authors' own CPU runtime rather than
 //! on candle ([ML-Helper-Initial](../../../../plans/ML-Helper-Initial.md)): [`recognizer`] is TinyASR (speech to text),
-//! [`phonon`] and [`pocket`] are Phonon and Pocket TTS (text to speech). They compute on the CPU whatever the session's
-//! device is. `ec.ml.TinyAsr`, `ec.ml.Phonon` and `ec.ml.PocketTts` (src/js/speech.rs) are their bindings.
+//! [`phonon`] and [`pocket`] are Phonon and Pocket TTS (text to speech), and [`voice`] is Silero's voice activity
+//! detector alone, for a model that hears live. They compute on the CPU whatever the session's
+//! device is. `ec.ml.TinyAsr`, `ec.ml.Phonon`, `ec.ml.PocketTts` and `ec.ml.VoiceDetector` (src/js/speech.rs) are their bindings.
 //!
 //! They are behind the `small-speech` feature. A catalog entry that needs them names it in its `requires`
 //! ([`provides`]).
@@ -26,6 +27,8 @@ pub mod phonon;
 pub mod pocket;
 #[cfg(feature = "small-speech")]
 pub mod recognizer;
+#[cfg(feature = "small-speech")]
+pub mod voice;
 
 /// Whether this build has everything `requires` names (a catalog entry's `requires`).
 pub fn provides(requires: &[String]) -> bool {

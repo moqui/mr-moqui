@@ -234,6 +234,104 @@ fn fake_transcripts_name_the_audio_or_the_configured_text() {
 }
 
 #[test]
+fn a_fake_conversation_answers_is_stopped_and_calls_its_tool() {
+    use super::live::{now, LiveEvent, LiveNote, LiveOptions, LiveRole};
+    let fake = model("fake:live-test", None);
+    let mut live = FakeEngine.open_live(&fake, &LiveOptions::default(), &NONE).unwrap();
+    let (voice, quiet) = (vec![0.1; 1280 * 4], vec![0.0; 1280 * 5]);
+    let said = |events: &[LiveEvent]| -> String {
+        let deltas = events.iter().filter_map(|event| match event {
+            LiveEvent::Text { delta, .. } => Some(delta.as_str()),
+            _ => None,
+        });
+        deltas.collect()
+    };
+    assert_eq!(live.hear(&voice, &[], &NONE).unwrap(), []);
+    let events = live.hear(&quiet, &[], &NONE).unwrap();
+    assert_eq!(events[0], LiveEvent::Reply { reply: 1 });
+    assert_eq!(said(&events), "320 ms of a voice");
+    assert_eq!(events.last(), Some(&LiveEvent::Written { reply: 1 }));
+    // a voice while it is being spoken stops it; once it was heard to its end the voice is the next question
+    assert_eq!(live.hear(&voice, &[], &NONE).unwrap(), [LiveEvent::Stop { reply: 1 }]);
+    live.hear(&quiet, &[], &NONE).unwrap();
+    let heard = [LiveNote::Heard { heard: 2 }];
+    assert_eq!(live.hear(&voice, &heard, &NONE).unwrap(), []);
+    assert!((live.pace().heard.as_secs_f64() - 1.76).abs() < 1e-6);
+    assert!(now().iter().any(|(model, _)| model == "fake:live-test"));
+    drop(live);
+    assert!(!now().iter().any(|(model, _)| model == "fake:live-test"));
+
+    let options = LiveOptions {
+        tools: vec![json!({"type": "function", "function": {"name": "ask"}})],
+        ..LiveOptions::default()
+    };
+    let mut live = FakeEngine.open_live(&fake, &options, &NONE).unwrap();
+    live.hear(&voice, &[], &NONE).unwrap();
+    let events = live.hear(&quiet, &[], &NONE).unwrap();
+    assert!(
+        matches!(&events[..], [LiveEvent::ToolCall { name, .. }] if name == "ask"),
+        "{events:?}"
+    );
+    let tell = |text: &str| LiveNote::Message {
+        from: LiveRole::Tool,
+        text: text.to_string(),
+    };
+    assert_eq!(live.hear(&[], &[tell("progress\nLooking")], &NONE).unwrap(), []);
+    let events = live.hear(&[], &[tell("result done\nIt is four")], &NONE).unwrap();
+    assert_eq!(said(&events), "It is four");
+}
+
+/// The notes as a script reads them, the events as it gives them, and how far behind the sound a conversation is.
+#[test]
+fn a_conversation_s_notes_events_and_pace() {
+    use super::live::{LiveEvent, LiveNote, LiveRole, Pace};
+    use std::time::Duration;
+    let notes = [
+        LiveNote::Message {
+            from: LiveRole::User,
+            text: "Hi".to_string(),
+        },
+        LiveNote::Heard { heard: 3 },
+        LiveNote::See { see: false },
+    ];
+    assert_eq!(
+        serde_json::to_value(notes).unwrap(),
+        json!([{"tell": "user", "text": "Hi"}, {"heard": 3}, {"see": false}])
+    );
+    let events: Vec<LiveEvent> =
+        serde_json::from_value(json!([{"type": "bad_tool_call", "reason": "cut short"}, {"type": "later", "x": 1}]))
+            .unwrap();
+    let bad = LiveEvent::BadToolCall {
+        reason: "cut short".to_string(),
+    };
+    assert_eq!(events, [bad, LiveEvent::Other]);
+    // a model's own voice: each piece its part of the sound
+    let said = json!([{"type": "speech", "reply": 1, "samples": 2}, {"type": "written", "reply": 1},
+        {"type": "speech", "reply": 2, "samples": 1}]);
+    let mut events: Vec<LiveEvent> = serde_json::from_value(said).unwrap();
+    super::live::give_sound(&mut events, &[0.1, 0.2, 0.3]).unwrap();
+    let sounds = events.iter().filter_map(|event| match event {
+        LiveEvent::Speech { reply, pcm, .. } => Some((*reply, pcm.clone())),
+        _ => None,
+    });
+    assert_eq!(sounds.collect::<Vec<_>>(), [(1, vec![0.1, 0.2]), (2, vec![0.3])]);
+    assert!(super::live::give_sound(&mut events, &[0.1, 0.2]).is_err());
+
+    let ms = Duration::from_millis;
+    let mut pace = Pace::default();
+    pace.count(1280, ms(500));
+    assert_eq!(pace.behind, ms(420));
+    for _ in 0..7 {
+        pace.count(1280, ms(20));
+    }
+    assert_eq!(
+        (pace.behind, pace.furthest_behind, pace.slowest),
+        (ms(0), ms(420), ms(500))
+    );
+    assert!((pace.load() - 1.0).abs() < 1e-6);
+}
+
+#[test]
 fn fake_speech_is_a_tone_in_frames_of_80_ms_that_stops_when_refused() {
     let fake = model("fake:tts", None);
     let text = "Hello there, this is the fake voice.";

@@ -127,3 +127,12 @@ fn the_environment_leaves_out_the_confs_names_and_sets_the_terminals() {
     assert_eq!(get("MOQUI_TERMINAL_TOKEN"), Some("token"));
     assert_eq!(get("MOQUI_TERMINAL_URL"), Some("http://127.0.0.1:8080"));
 }
+
+/// A program outside a Flatpak's sandbox cannot be given a name of its own (`-bash`), so its login shell is asked for.
+#[test]
+fn a_login_shell_is_asked_for_by_an_argument_its_shell_knows() {
+    use crate::term::exec::login_flag;
+    assert_eq!(login_flag("/usr/bin/zsh"), "--login");
+    assert_eq!(login_flag("bash"), "--login");
+    assert_eq!(login_flag("/bin/sh"), "-l");
+}

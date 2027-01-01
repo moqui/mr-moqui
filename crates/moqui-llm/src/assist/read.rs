@@ -180,6 +180,15 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 .iter()
                 .map(|tier| (tier.as_str().to_string(), json!(sees(Some(*tier)))))
                 .collect();
+            // whether that model is on a server that is not this one's, so the composer says what leaves with a video
+            let outside = |tier| {
+                crate::run::model::of_agent(&registry, agent, tier)
+                    .is_ok_and(|target| !target.endpoint.local && !crate::local::is_local(&target))
+            };
+            let outside_by_tier: serde_json::Map<String, Json> = usable
+                .iter()
+                .map(|tier| (tier.as_str().to_string(), json!(outside(Some(*tier)))))
+                .collect();
             let results = results
                 .as_ref()
                 .filter(|_| crate::approval::mode::offered(agent).contains(&crate::approval::mode::Mode::Auto));
@@ -207,6 +216,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 "tiers": tiers,
                 "sees": sees(None),
                 "seesByTier": sees_by_tier,
+                "outside": outside(None),
+                "outsideByTier": outside_by_tier,
                 // the canvas dialects the drawer offers this agent (built here, with the drawer's capability, and the agent's)
                 "dialects": dialects_of(agent),
                 "startPath": agent.start_path,
@@ -227,6 +238,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let transcribe = registry.bindings.contains_key("transcribe") && registry.resolve_feature("transcribe").is_ok();
     let speak = registry.bindings.contains_key(crate::speak::FEATURE)
         && registry.resolve_feature(crate::speak::FEATURE).is_ok();
+    let live = super::live::offered(&registry, conf.assist.live_limit);
     let username = moqui_core::user::current_username().ok().flatten();
     // the user's choice, else the browser's, else the server's (instance@default-locale), as every screen
     let locale = Some(moqui_core::l10n::locale());
@@ -255,6 +267,10 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "browserDictation": !transcribe && conf.assist.browser_dictation,
             // reading answers aloud through the model bound to speak (POST speak)
             "speak": speak,
+            // talking with a voice that hears all the time (GET /assist/live)
+            "live": live.is_some(),
+            // and shows it their camera or screen
+            "liveSees": live.is_some_and(|live| live.sees),
             "textActions": registry.resolve(&crate::registry::Want {
                 feature: Some("text-action"),
                 tier: Some(crate::conf::Tier::Fast),
@@ -989,6 +1005,8 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
         "activeRun": active,
         "runs": runs,
         "items": items,
+        // what was said aloud with the voice, besides the requests (POST live)
+        "spoken": super::spoken::shown(facade, &conversation_id),
         "hasEarlier": has_earlier,
         "pending": {
             "approvals": approvals,

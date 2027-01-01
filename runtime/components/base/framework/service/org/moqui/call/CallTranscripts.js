@@ -111,9 +111,13 @@ function recordingSource(callRecordingId) {
   return { recording, session }
 }
 
-/** A file of a drive the user may view: its location and name, or a refusal. */
-function fileSource(driveId, path, claimedJob = null) {
+/**
+ * A file of a drive the user may view, or a video of Media that they may give to a model (Mantle's get#VideoForAssist: never
+ * through a share): its location and name, or a refusal.
+ */
+function fileSource({ driveId, path, mediaItemId }, claimedJob = null) {
   if (!ec.user.userId) return { refusal: refuse('notSignedIn', 'Sign in first') }
+  if (mediaItemId) return mediaSource(String(mediaItemId), claimedJob)
   const clean = String(path || '').split('/').filter((part) => part && part !== '.').join('/')
   if (!driveId || !clean || String(path).split('/').includes('..')) return { refusal: refuse('notFound', 'File not found') }
   const accessCall = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({ driveId, path: clean })
@@ -131,6 +135,26 @@ function fileSource(driveId, path, claimedJob = null) {
   const ref = ec.resource.getLocationReference(location)
   if (!ref.getExists() || ref.isDirectory()) return { refusal: refuse('notFound', 'File not found') }
   return { location, path: clean, name: clean.split('/').pop() }
+}
+
+/** A video of Media, asked of Mantle as the signed-in user, by a claimed job too, as fileSource does of a drive. */
+function mediaSource(mediaItemId, claimedJob) {
+  const parameters = { mediaItemId }
+  const isClaimed = claimedJob && claimedJob.userId === ec.user.userId && claimedJob.mediaItemId === mediaItemId &&
+    claimedJob.statusId === 'CrxRunning' && ec.artifactExecution.authzDisabled()
+  const service = ec.service.sync().name('mantle.media.MediaVideoServices.get#VideoForAssist').parameters(parameters)
+  if (isClaimed) service.disableAuthz()
+  let got = {}
+  try {
+    got = service.call() || {}
+  } catch (err) {
+    // a server without Mantle has no Media
+    ec.logger.warn(`The video ${mediaItemId} was not opened for its transcript: ${err && err.message ? err.message : err}`)
+  }
+  const isRefused = ec.message.hasError() || !got.location
+  ec.message.clearErrors()
+  if (isRefused || !ec.resource.getLocationReference(got.location).getExists()) return { refusal: refuse('notFound', 'File not found') }
+  return { location: got.location, name: got.title || got.fileName, fileName: got.fileName, mediaItemId }
 }
 
 // ---------- names, dates and the document ----------
@@ -468,7 +492,7 @@ function fileJobView(row) {
   if (!row) return { state: null }
   return {
     canAskAssist: !!row.sourceTag, fileTranscriptId: row.fileTranscriptId, state: JOB_CODES[row.statusId] || 'failed', progress: Number(row.progress || 0),
-    driveId: row.driveId, path: row.path, fileName: row.fileName, title: row.title || null, baseName: row.baseName || null,
+    driveId: row.driveId, path: row.path, mediaItemId: row.mediaItemId || null, fileName: row.fileName, title: row.title || null, baseName: row.baseName || null,
     turnCount: row.turnCount == null ? null : Number(row.turnCount), failedCount: Number(row.failedCount || 0),
     durationMs: row.durationMs == null ? null : Number(row.durationMs), reasonCode: row.reasonCode || null,
     errorText: row.errorText || null, requestedDate: ms(row.requestedDate), endedDate: ms(row.endedDate),
@@ -492,12 +516,12 @@ function fileJobDays() {
 }
 
 /**
- * transcribe#File: asks for an audio or video file's transcript, by whoever may view it: a job the files' transcripts'
- * drain makes later as the requester (runFile). One waiting or running at a time for a user (transcribeRunning), held
+ * transcribe#File: asks for the transcript of an audio or video file, by whoever may view it, or of a video of Media
+ * (mediaItemId), by whoever may give it to a model: a job the files' transcripts' drain makes later as the requester (runFile). One waiting or running at a time for a user (transcribeRunning), held
  * on the user's account row so two requests at once cannot both start one.
  */
-function transcribeFile({ driveId, path }) {
-  const got = fileSource(driveId, path)
+function transcribeFile({ driveId, path, mediaItemId }) {
+  const got = fileSource({ driveId, path, mediaItemId })
   if (got.refusal) return got.refusal
   const provider = ec.service.sync().name('org.moqui.call.SpeechServices.get#SpeechProvider').parameter('feature', 'transcribe')
     .disableAuthz().call() || {}
@@ -511,7 +535,8 @@ function transcribeFile({ driveId, path }) {
   }
   const row = ec.entity.makeValue(FILE_JOB)
   row.setSequencedIdPrimary()
-  row.setFields({ userId: me, driveId, path: got.path, fileName: got.name, statusId: 'CrxPending', requestedDate: ec.user.nowTimestamp,
+  const from = got.mediaItemId ? { mediaItemId: got.mediaItemId } : { driveId, path: got.path }
+  row.setFields({ userId: me, ...from, fileName: got.name, statusId: 'CrxPending', requestedDate: ec.user.nowTimestamp,
     progress: 0 }, true, null, null)
   row.create()
   ec.service.special().name('org.moqui.call.CallTranscriptServices.wake#FileTranscript')
@@ -519,15 +544,17 @@ function transcribeFile({ driveId, path }) {
   return { fileTranscript: fileJobView(row) }
 }
 
-/** get#FileTranscript: a job by its id, or the user's latest not yet saved or discarded. */
-function fileJob({ fileTranscriptId }) {
+/** get#FileTranscript: a job by its id, or the user's latest not yet saved or discarded, of one video with mediaItemId. */
+function fileJob({ fileTranscriptId, mediaItemId }) {
   if (fileTranscriptId) {
     const got = ownFileJob(fileTranscriptId)
     if (got.refusal) return got.refusal
     return { fileTranscript: fileJobView(got.row) }
   }
   if (!ec.user.userId) return refuse('notSignedIn', 'Sign in first')
-  const latest = find(FILE_JOB).condition('userId', ec.user.userId).orderBy('-requestedDate').orderBy('-fileTranscriptId').limit(1).list()
+  const mine = find(FILE_JOB).condition('userId', ec.user.userId)
+  if (mediaItemId) mine.condition('mediaItemId', mediaItemId)
+  const latest = mine.orderBy('-requestedDate').orderBy('-fileTranscriptId').limit(1).list()
   return { fileTranscript: fileJobView(latest.length ? latest[0] : null) }
 }
 
@@ -605,7 +632,7 @@ function runFile({ fileTranscriptId }) {
   if (!row || row.statusId !== 'CrxRunning') return {}
   try {
     if (row.userId !== ec.user.userId) return fileJobFailed(fileTranscriptId, 'notFound', 'The requester is unavailable')
-    const got = fileSource(row.driveId, row.path, row)
+    const got = fileSource(row, row)
     ec.message.clearErrors()
     if (got.refusal) return fileJobFailed(fileTranscriptId, 'notFound', 'The one who asked may no longer view the file')
     return makeFileTranscript(fileTranscriptId, got)
@@ -618,7 +645,7 @@ function makeFileTranscript(fileTranscriptId, got) {
   const sourceTag = ec.resource.getContentAddress(got.location)?.tag || null
   // only the first bytes are read to tell its type; one over calls/transcript@max-file-mb is cut to fit by the helper
   const prepared = ec.service.sync().name('org.moqui.call.SpeechServices.prepare#SpeechAudio')
-    .parameters({ location: got.location, fileName: got.name, maxSeconds: FILE_MAX_SECONDS }).disableAuthz().call() || {}
+    .parameters({ location: got.location, fileName: got.fileName || got.name, maxSeconds: FILE_MAX_SECONDS }).disableAuthz().call() || {}
   ec.message.clearErrors()
   if (prepared.reasonCode === 'busy') {
     // every helper is busy: back to waiting, and the drain tries again a little later
@@ -654,7 +681,7 @@ function makeFileTranscript(fileTranscriptId, got) {
   // done, though nothing was said: the document then says so, and saves
   fileJobUpdate(fileTranscriptId, { statusId: 'CrxDone', endedDate: ec.user.nowTimestamp, expireDate: fileExpiry(), progress: 1,
     sourceTag: sourceTag && ec.resource.getContentAddress(got.location)?.tag === sourceTag ? sourceTag : null,
-    document: documentOf(source, turns, null), title: source.title, baseName: cleanName(got.name.replace(/\.[^.]+$/, '')),
+    document: documentOf(source, turns, null), title: source.title, baseName: cleanName(got.mediaItemId ? got.name : got.name.replace(/\.[^.]+$/, '')),
     turnCount: turns.length, failedCount: made.failedCount, durationMs: made.durationMs })
   return {}
 }
@@ -783,7 +810,7 @@ function options(p) {
     base = got.row.baseName || cleanName(String(got.row.fileName || '').replace(/\.[^.]+$/, ''))
     turnCount = got.row.turnCount == null ? null : Number(got.row.turnCount)
   } else if (p.driveId) {
-    const got = fileSource(p.driveId, p.path)
+    const got = fileSource(p)
     if (got.refusal) return got.refusal
     base = cleanName(got.name.replace(/\.[^.]+$/, ''))
   } else {

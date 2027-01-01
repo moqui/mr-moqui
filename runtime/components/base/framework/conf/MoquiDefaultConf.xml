@@ -453,8 +453,11 @@
             tones (three rising): calls/assist@prompt-audio, a WAV file (any resource location); calls/assist@prompt-text,
             its text, localized (a LocalizedMessage in the server's default locale, as the browser's notice is in the
             user's) and spoken by the model bound to speak when prompt-audio is empty (empty too, or nothing bound to
-            speak: the tones alone). The default is the browser notice's own words. -->
-        <assist prompt-audio="" prompt-text="Assist is listening: the hosts, and the members they choose, can ask it by name"/>
+            speak: the tones alone). The default is the browser notice's own words.
+            follow-seconds: where Assist talks in the call (a host picks it, with a model bound to live), how long after the
+            last word it goes on listening to who called it by name, who needs no name until then. -->
+        <assist prompt-audio="" prompt-text="Assist is listening: the hosts, and the members they choose, can ask it by name"
+                follow-seconds="20"/>
     </calls>
     <media-server enabled="false" port="10000" host="127.0.0.1" tcp-port="" public-address="" cascade-enabled="false"
             leg-packets-per-second="5000">
@@ -1562,10 +1565,11 @@
         <gateway enabled="false" require-client="true" timeout-seconds="300"/>
         <!-- The Assist drawer's composer extras and memory (docs/ai/Assist.md "The calls of 13.14"): the files a message may
             carry, the audio of a dictation (through a model bound to the transcribe feature), the browser's speech API
-            when no model is bound (off: it sends the audio to the browser's vendor), the longest inline text action, and
-            whether a user who never chose lets the agent make memories. -->
+            when no model is bound (off: it sends the audio to the browser's vendor), the longest inline text action,
+            whether a user who never chose lets the agent make memories, and talking with a model bound to the live
+            feature: how many people may at once on a node (0 for none), and how long after the last voice it ends. -->
         <assist max-attachment-bytes="10485760" max-attachments="5" max-audio-bytes="10485760" browser-dictation="false"
-                max-text-action-chars="8000" memory-default="true"/>
+                max-text-action-chars="8000" memory-default="true" live-limit="2" live-quiet-minutes="5"/>
 
         <!-- Examples, not active. Copy an endpoint and model into a runtime conf, set its api-key by its environment name
             in runtime/.env (moqui_conf__llm_facade__endpoint__ANTHROPIC__api_key for the anthropic endpoint, and so on),
@@ -2569,10 +2573,12 @@
             max-entity-lists: the different conditions of one entity judged whole, any more by one equality alone.
             max-turn-asks, max-tab-asks: how many times each half second the database is asked whether a user may see a row
             that came into their list, in all and for one tab; what is left waits for the next, as much again for each user.
+            unheld-look-seconds: how often a page in use looks by itself at a part with a list that is not watched by its
+            condition (read without the user's own authorization, not followed, or past a limit); 0 for never, 30 at least.
             co-edit false turns off editing one form together; pages, boards and sheets go on being edited together -->
         <entity-watch enabled="true" expire-minutes="15" max-records="" max-user-percent="10" max-tab-records="2000"
                 max-user-tabs="50" max-find-rows="250" max-tab-lists="100" max-entity-lists="1000" max-turn-asks="100"
-                max-tab-asks="10" co-edit="true"/>
+                max-tab-asks="10" unheld-look-seconds="120" co-edit="true"/>
 
         <!-- How the vectors of the entities' type="vector" fields are made and stored (docs/data/Vector-Search.md). A
             field names a profile with embed-profile. With no profile named default, the default is 1024 dimensions as

@@ -49,6 +49,21 @@ const STT: &str = r"
 ";
 
 /// `text` frames of 1920 samples each its frame's number; `0` until stopped.
+const LIVE: &str = r"
+({
+  load() { return {}; },
+  open(model, opts) {
+    let shown = 0;
+    return {
+      see(picture) { shown = picture.length; },
+      hear(pcm, notes) {
+        return {events: [opts.instructions, ...notes, shown], used: pcm.length, pcm: new Float32Array(480).fill(0.5)};
+      },
+      finish() { return []; },
+    };
+  },
+})";
+
 const TTS: &str = r"
 ;({
   load() { return {}; },
@@ -156,6 +171,7 @@ impl Bed {
         let dir = dir.canonicalize().unwrap();
         for (id, script) in [
             ("stt", STT),
+            ("live", LIVE),
             ("tts", TTS),
             ("embed", EMBED),
             ("chat", CHAT),
@@ -251,6 +267,24 @@ fn the_built_helper_serves_every_mode_cancels_and_is_started_again_after_a_kill(
     assert_eq!(push(Pcm::F32(Vec::new())), "partial at 4800");
     assert_eq!(text_of(stt.call(Request::Finish).unwrap()), "heard 4800");
     drop(stt);
+
+    // a live conversation: a picture, the sound and its notes in, the events and its own voice out
+    let live = bed.open("live", Mode::Live);
+    let options = json!({"instructions": "be brief"});
+    assert_eq!(
+        live.call(Request::OpenStream { options }).unwrap(),
+        Response::StreamOpened
+    );
+    let picture = vec![7; 3000];
+    live.call(Request::See { picture }).unwrap();
+    let heard = live.call(Request::Hear {
+        pcm: Pcm::F32(vec![0.1; 1280]),
+        notes: json!([{"heard": 1}]),
+    });
+    let said = json!({"events": ["be brief", {"heard": 1}, 3000], "used": 1280});
+    let pcm = vec![0.5; 480];
+    assert_eq!(heard.unwrap(), Response::Heard { said, pcm });
+    drop(live);
 
     // speech: its frames' samples crossed as they are
     let tts = bed.open("tts", Mode::Tts);

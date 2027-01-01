@@ -18,7 +18,8 @@
 // The contract is chat.js's (its header), with these differences:
 //
 // - **load(weights, conf)**: the weights are the body's GGUF (`-00001-of-00002.gguf`, or the `body` setting) and the
-//   engram's (`-00002-of-00002.gguf`, or `engram`). The tokenizer and the chat template are the body's (`chat_template`
+//   engram's (`-00002-of-00002.gguf`, or `engram`), or the one GGUF of a Qwen3.5 MoE (`qwen35moe`: MiniCPM-o 5.5's language
+//   model), which has neither an engram nor a block that drafts. The tokenizer and the chat template are the body's (`chat_template`
 //   replaces it). The context is `max_tokens` (an admin's `contextLength`), 8192 when not set; the attention cache is
 //   allocated for all of it at load, so the plan refuses a context that does not fit. The placement settings:
 //   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto` for another CUDA or discrete Vulkan GPU,
@@ -108,10 +109,24 @@ function file_of(weights, setting, pattern, what) {
     return weights.files[name]
 }
 
-function load(weights, conf) {
+// `senses`: what makes prompt of pictures and sounds for a model that has no tower of the engine's (`ml/minicpm_o.js`):
+//   token               the text of the token that stands for an embedding
+//   ready(tok)          told the tokenizer, before anything else
+//   silent              the texts of the tokens a reply may have that are no part of its text
+//   parts(messages)     the parts there are to read, in order
+//   read(part, files)   one of them read: `{spans, run(ms), ...}`, each span `{tokens, layout, hash, rows}`, its `rows`
+//                       there once `run` says it is done
+//   mark(messages), expand(text, read)   the messages with a mark for each part, and the rendered text with what they are
+//   place(ids, read)    where the spans are in the prompt's tokens, `[{start, span, read}]`
+//   seconds(tokens)     about how long a span of so many takes to encode where that is on a CPU, or null
+//   vision, bytes, device   where they are in words, and what they hold on the GPU
+function load(weights, conf, senses) {
     const c = conf || {}
-    const body = file_of(weights, c.body, /-00001-of-00002\.gguf$/, "body")
-    const engram = file_of(weights, c.engram, /-00002-of-00002\.gguf$/, "engram")
+    const names = Object.keys(weights.files || {}).filter(n => n.endsWith(".gguf") && !MMPROJ.test(n))
+    // Qwen3.5's MoE is one file, with no engram
+    const one = names.length === 1 && !c.body && !c.engram
+    const body = one ? weights.files[names[0]] : file_of(weights, c.body, /-00001-of-00002\.gguf$/, "body")
+    const engram = one ? null : file_of(weights, c.engram, /-00002-of-00002\.gguf$/, "engram")
     const context = pick("max_tokens", {}, c, 8192)
     const drafts = pick("mtp_drafts", {}, c, 3)
     const asked = pick("contexts", {}, c, null)
@@ -122,6 +137,7 @@ function load(weights, conf) {
         second_device: c.second_device,
         context,
         contexts: given(asked) ? Math.max(1, Math.floor(asked)) : undefined,
+        contexts_least: c.contexts_least,
         kv_cache: c.kv_cache,
         mtp: drafts > 0,
         prefill_chunk: c.prefill_chunk,
@@ -129,7 +145,8 @@ function load(weights, conf) {
         engram_cache_mb: c.engram_cache_mb,
         reserve_mb: c.reserve_mb,
         reserve_others_mb: c.reserve_others_mb,
-        decode_threads: c.decode_threads
+        decode_threads: c.decode_threads,
+        image_token: senses ? senses.token : undefined
     })
     const tok = q.tokenizer()
     const template = c.chat_template || q.meta("tokenizer.chat_template") || null
@@ -139,6 +156,7 @@ function load(weights, conf) {
         const id = tok.token_to_id(text)
         if (id !== null) eos.add(id)
     }
+    if (senses) senses.ready(tok)
     const slots = []
     // every conversation is a snapshot of a slot's context, or resumed into its caches: the caches allocated once, for
     // as many contexts as the plan made room for
@@ -150,6 +168,8 @@ function load(weights, conf) {
         contexts: slots.length,
         eos,
         media: MEDIA,
+        senses: senses || null,
+        silent: new Set(((senses && senses.silent) || []).map(text => tok.token_to_id(text)).filter(given)),
         // a `Qwen4Image` of an image's file; null for a model with no vision tower
         encode: q.vision ? bytes => q.encode(bytes) : null,
         context,
@@ -177,6 +197,9 @@ function held(model) {
     if (!model.q.held) return {}
     const out = model.q.held()
     out.parked = model.parked_bytes
+    const s = model.senses
+    const gpu = s && s.bytes ? out.gpus.find(g => g.device === s.device) : null
+    if (gpu) gpu.bytes += s.bytes
     const r = model.rates
     if (r.now !== null && r.least !== null && out.aside.layers > r.least) {
         out.aside.rate = r.now
@@ -216,7 +239,7 @@ function info(model) {
         architecture: model.architecture,
         vocab: model.tok.vocab_size,
         plan: model.q.plan,
-        vision: model.q.vision || null,
+        vision: (model.senses ? model.senses.vision : model.q.vision) || null,
         caches: {
             conversations: model.conversations.size,
             resident: model.slots.filter(slot => slot.key !== null).length,
@@ -318,6 +341,7 @@ function refused(why) {
 // The image parts of `messages`, in order. The messages may be a caller's JSON, so nothing is an image by its shape: a
 // part is a `Qwen4Image` (`is_image`), or names one of the request's files by its place.
 function image_parts(model, messages) {
+    if (model.senses) return model.senses.parts(messages)
     const parts = []
     for (const m of messages) {
         if (!m || !Array.isArray(m.content)) continue
@@ -332,6 +356,7 @@ function image_parts(model, messages) {
 
 // The image of a part: itself, or its file's among `files` named by the tower.
 function image_of(model, part, files) {
+    if (model.senses) return model.senses.read(part, files)
     if (model.q.is_image(part.image)) return part.image
     const bytes = Number.isInteger(part.image) && Array.isArray(files) ? files[part.image] : null
     if (!bytes) throw refused(`the request has no image ${part.image}`)
@@ -357,6 +382,31 @@ function bare_images(messages) {
 // A rendered prompt's `ids`, each image token among them as many times as its image has tokens: `{ids, images, at}`,
 // `images` where each is (`[{start, image}]`) and `at(i)` the place of what was at `i`.
 function place_images(model, ids, images) {
+    if (model.senses) {
+        // already as many tokens as they have; an image of the engine's for each span, given its rows once encoded
+        const spans = model.senses.place(ids, images).map(({start, span, read}) => ({
+            start,
+            image: model.q.image(null, Object.assign({hash: span.hash}, span.layout)),
+            span,
+            read
+        }))
+        // what one part of a message has (a video's frames and sounds) is encoded as one, and filled in at its end
+        const sources = new Map()
+        for (const {read} of spans) {
+            if (sources.has(read)) continue
+            const own = spans.filter(s => s.read === read)
+            const source = {done: false}
+            source.run = ms => {
+                if (!source.done && read.run(ms)) {
+                    for (const {image, span} of own) image.fill(span.rows)
+                    source.done = true
+                }
+                return source.done
+            }
+            sources.set(read, source)
+        }
+        return {ids, images: spans.map(({start, image, read}) => ({start, image, source: sources.get(read)})), at: i => i}
+    }
     const token = given(model.q.image_token) ? model.q.image_token : null
     const from = []
     for (let i = ids.indexOf(token); token !== null && i >= 0; i = ids.indexOf(token, i + 1)) from.push(i)
@@ -547,8 +597,12 @@ function lay_out(model, job) {
     const effort = pick("reasoning_effort", o, c, null)
     const thinking = given(effort) ? effort !== "off" : pick("enable_thinking", o, c, false)
     const extra = given(effort) ? {reasoning_effort: effort} : {}
-    const messages = bare_images(job.messages)
-    const prompt = C.prompt_of(model, messages, tools, thinking, o.neutral_assistant === true, true, extra)
+    const senses = model.senses && job.read.length ? model.senses : null
+    const marked = senses ? senses.mark(job.messages) : null
+    const messages = marked ? marked.messages : bare_images(job.messages)
+    const read = job.read
+    const expand = marked ? text => senses.expand(text, marked, read) : undefined
+    const prompt = C.prompt_of(model, messages, tools, thinking, o.neutral_assistant === true, true, extra, expand)
     // past the context before an image is placed (a text past the template's limit has none of their tokens)
     const over = prompt.ids.length >= model.context
     const {ids, images, at: placed} = over
@@ -648,7 +702,8 @@ function in_time(model, job) {
     if (!model.q.vision_seconds || !given(job.o.time_ms)) return
     const ahead = job.images.filter(i => i.start >= job.common)
     if (ahead.length < 2) return
-    const takes = ahead.reduce((sum, i) => sum + (model.q.vision_seconds(i.image.tokens) || 0), 0)
+    const seconds = model.senses ? model.senses.seconds : n => model.q.vision_seconds(n)
+    const takes = ahead.reduce((sum, i) => sum + (seconds(i.image.tokens) || 0), 0)
     const left = (job.o.time_ms - (Date.now() - job.started)) / 1000
     if (takes > Math.max(0, left))
         throw refused(
@@ -662,9 +717,9 @@ function in_time(model, job) {
 function feed(job, from, to) {
     const images = job.images
         .filter(i => i.start >= from && i.start < to)
-        .map(i => ({start: i.start - from, image: i.image}))
+        .map(i => ({start: i.start - from, image: i.image, source: i.source || i.image}))
     job.next = {from, to, images}
-    job.unseen = images.map(i => i.image).filter(image => image.run)
+    job.unseen = Array.from(new Set(images.map(i => i.source))).filter(source => source.run && !source.done)
     if (!job.unseen.length) queue(job)
 }
 
@@ -882,10 +937,31 @@ function generate(model, messages, opts, onToken) {
     }
 }
 
+// A context for a use of its own (a live conversation), as a call takes one: empty, its place no other's until `back()`. One
+// is kept for the calls, where the model has more than one.
+function lend(model) {
+    const lending = model.lent || 0
+    if (model.slots.length > 1 && lending + 1 >= model.slots.length)
+        throw new Error(`request refused: the model holds ${lending} other conversation${lending === 1 ? "" : "s"}, as many as it can beside its chats`)
+    const slot = model.slots[free_slot(model, {})]
+    slot.running = true
+    const ctx = slot.root.snapshot()
+    model.lent = lending + 1
+    let lent = true
+    const back = () => {
+        if (!lent) return
+        lent = false
+        model.lent--
+        free(ctx)
+        slot.running = false
+    }
+    return {ctx, back}
+}
+
 // The next caller gets the model with the conversations it keeps.
 function reset(model) {
     return model
 }
 
-return {load, info, generate, start, step, reset, held, make_room, move_back}
+return {load, info, generate, start, step, reset, held, make_room, move_back, lend}
 })()

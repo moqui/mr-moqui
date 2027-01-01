@@ -39,7 +39,7 @@
 //! token about every chunk's time, and a context alone runs its prompt in the chunks [`Context::prefill`] would.
 //!
 //! **Images.** A prompt's images come with it ([`Context::prefill_images`], [`Context::queue_images`]) and their
-//! embeddings go once they have run; what is kept of one is its place, its grid and its hash ([`Context::images`]). What
+//! embeddings go once they have run; what is kept of one is its place, its layout and its hash ([`Context::images`]). What
 //! a context holds is its tokens and those, so whether a prompt goes on from it is asked of it
 //! ([`Context::common`]), never of its tokens alone. A piece may end inside an image, and nothing else may: a context
 //! whose prompt was dropped there ([`Context::inside_image`]) goes no further and shares nothing.
@@ -95,7 +95,7 @@ pub struct Context {
     d: usize,
     /// The next token's logits `(1, vocab)` on the device, once worked out: after a prompt, or the pending token run.
     logits: Option<Tensor>,
-    /// The residual `(1, hc, d)` of the last token run, with the block.
+    /// The residual `(1, hc, d)` of the last token run.
     last_h: Option<Tensor>,
     pend_h: Vec<Tensor>,
     pend_t: Vec<u32>,
@@ -159,6 +159,19 @@ fn before(model: &Qwen4, last: &Option<Tensor>) -> Result<Tensor> {
 }
 
 impl Qwen4 {
+    /// Sets the token that stands for an embedding ([`Self::image_token`]), for a file that does not name one.
+    ///
+    /// # Errors
+    ///
+    /// The file has no sections for an image's positions.
+    pub fn set_image_token(&mut self, token: u32) -> Result<()> {
+        if !self.turns_images {
+            return Err(Error::op(OP, &[], NO_IMAGES));
+        }
+        self.image_token = Some(token);
+        Ok(())
+    }
+
     /// A context before any token, for at most `max_len` positions, its draws seeded by `seed`.
     pub fn context(&self, max_len: usize, seed: u64) -> Result<Context> {
         let mtp = match &self.mtp {
@@ -258,7 +271,7 @@ impl Context {
         // said here, not by a step that runs others' tokens too
         for image in images {
             let embeds = &image.image.embeds;
-            if embeds.dims() != [image.image.tokens(), self.d] {
+            if embeds.dims() != [image.image.layout.embedded(), self.d] {
                 let message = format!("an image's embeddings do not fit the decoder's {}", self.d);
                 return Err(Error::op(OP, &[("embeds", embeds)], message));
             }
@@ -441,10 +454,13 @@ impl Context {
         let (piece, mut pending) = self.take_piece(model.prefill_chunk.saturating_mul(4));
         self.full(piece.len())?;
         let (state, mut pairs) = self.prompt_parts();
+        let mut last = None;
         let logits = match model.pipeline_with(&piece, state, split, |tokens, h, held| {
             if let Some(pairs) = pairs.as_mut() {
                 pairs.append(model, tokens, pending, h, held)?;
                 pending = false;
+            } else {
+                last = Some(last_row(h)?);
             }
             Ok(())
         }) {
@@ -455,6 +471,9 @@ impl Context {
             }
         };
         self.pending = None;
+        if last.is_some() {
+            self.last_h = last;
+        }
         self.tokens.extend_from_slice(&piece);
         self.logits = Some(logits);
         if self.queued.is_empty() {
@@ -479,8 +498,9 @@ impl Context {
         if pending {
             self.pending = None;
         }
-        if let (state, Some(mut pairs)) = self.prompt_parts() {
-            pairs.append(model, piece, pending, h, &state.images)?;
+        match self.prompt_parts() {
+            (state, Some(mut pairs)) => pairs.append(model, piece, pending, h, &state.images)?,
+            _ => self.last_h = Some(last_row(h)?),
         }
         self.tokens.extend_from_slice(piece);
         // an image run whole needs its embeddings no more
@@ -495,6 +515,15 @@ impl Context {
         row(&self.next_logits(model)?, 0)
     }
 
+    /// The state `(1, d)` of the last token run, as the output head reads it: after the last norm (or mix).
+    pub fn hidden(&self, model: &Qwen4) -> Result<Tensor> {
+        let last = self
+            .last_h
+            .as_ref()
+            .ok_or_else(|| Error::op(OP, &[], "no token yet: run a prompt first"))?;
+        Ok(model.head_hc.mix(last)?.mixed)
+    }
+
     /// The next token's logits `(1, vocab)` on the device, the pending token run first.
     fn next_logits(&mut self, model: &Qwen4) -> Result<Tensor> {
         if !self.queued.is_empty() {
@@ -506,9 +535,7 @@ impl Context {
             let (h, logits) = model.forward_hidden(&[token], &[], &mut self.state)?;
             self.pending = None;
             self.tokens.push(token);
-            if self.mtp.is_some() {
-                self.last_h = Some(h);
-            }
+            self.last_h = Some(h);
             self.logits = Some(logits);
         }
         self.logits
@@ -767,9 +794,7 @@ impl Context {
                 if let (Call::Pending(token), Some((h, logits))) = (&call, pass) {
                     self.pending = None;
                     self.tokens.push(*token);
-                    if self.mtp.is_some() {
-                        self.last_h = Some(h);
-                    }
+                    self.last_h = Some(h);
                     self.logits = Some(logits);
                 }
                 let logits = self
@@ -835,6 +860,11 @@ impl Context {
         self.logits = None;
         Ok(out)
     }
+}
+
+/// The last of the rows, in memory of its own: a view would hold all of a piece's.
+fn last_row(h: &Tensor) -> Result<Tensor> {
+    (|| h.narrow(0, h.dim(0)? - 1, 1)?.copy())().op(OP, &[("h", h)])
 }
 
 /// A drafting context's part of a batched draft ([`Context::draft`]).

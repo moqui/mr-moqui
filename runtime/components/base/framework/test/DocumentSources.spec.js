@@ -211,6 +211,73 @@ feature("a completed transcript is available only for the same source content", 
     }
 })
 
+// With no media helper: no pictures of a film, and what is said is told where that is in a file. The pictures and the parts of
+// an answer are tested in crates/moqui-core/src/document/film_tests.rs and crates/moqui-host/src/media/tests.rs
+feature("a film is read by its words, of its own transcript or of subtitles beside it", {
+    when() {
+        const film = {kind: "drive", driveId: DRIVE, path: "pump.mp4"}
+        const file = name => ec.resource.getLocationReference(ROOT + "/" + name)
+        const ask = (op, more) => withConf("media@enabled", "false", () =>
+            call("org.moqui.resource.DocumentServices." + op, {source: film, ...more}))
+        const stranger = DRIVE + "_STRANGER"
+        try {
+            admin(() => {
+                file("pump.mp4").putText("no film, and of no matter here")
+                make("moqui.security.UserAccount", {userId: stranger, username: stranger, userFullName: "Spec stranger"})
+                make("moqui.security.UserGroup", {userGroupId: stranger, description: "Spec strangers"})
+                make("moqui.security.UserGroupPermission", {userGroupPermissionId: stranger, userGroupId: stranger, userPermissionId: "AgentUse", fromDate: 0})
+                make("moqui.security.UserGroupMember", {userGroupId: stranger, userId: stranger, fromDate: 0})
+            })
+            const opened = read(film)
+            const none = ask("read#Document", {view: "transcript"})
+            admin(() => file("pump.srt").putText("1\n00:00:01,000 --> 00:00:02,500\nThe <i>pump</i> is broken & loud.\n\n" +
+                "2\n00:01:00,000 --> 00:01:02,000\nIt runs again.\n"))
+            const beside = ask("read#Document", {view: "transcript"})
+            const part = ask("read#Document", {view: "transcript", range: {timeMs: [30000, 90000]}})
+            const found = ask("search#Document", {query: "PUMP"})
+            const pictures = ask("read#Document", {view: "image"})
+            admin(() => make("moqui.call.CallFileTranscript", {fileTranscriptId: DRIVE, driveId: DRIVE, path: "pump.mp4",
+                userId: ec.user.userId, statusId: "CrxDone", document: "# Transcript\n\n00:00:03 Speaker: Call the plumber",
+                sourceTag: ec.resource.getContentAddress(ROOT + "/pump.mp4").tag, expireDate: new Date(Date.now() + 86400000)}))
+            const own = ask("read#Document", {view: "transcript"})
+            admin(() => file("pump.mp4").putText("another film"))
+            const changed = ask("read#Document", {view: "transcript", version: own.result.version})
+            ec.user.internalLoginUser(stranger)
+            const other = ask("read#Document", {view: "transcript"})
+            ec.user.internalLoginUser("john.doe")
+            admin(() => call("org.moqui.resource.FileServices.share#Resource", {driveId: DRIVE, path: film.path, sharedWithUserId: stranger}))
+            ec.user.internalLoginUser(stranger)
+            const shared = [read(film).filmBytes, ask("read#Document", {view: "transcript"}).reasonCode]
+            return {opened, none, beside, part, found, pictures, own, changed, other, shared}
+        } finally {
+            ec.user.internalLoginUser("john.doe")
+            admin(() => {
+                for (const name of ["pump.mp4", "pump.srt"]) if (file(name).exists) file(name).delete()
+                ec.entity.find("moqui.call.CallFileTranscript").condition("fileTranscriptId", DRIVE).deleteAll()
+                ec.entity.find("moqui.resource.ResourceShare").condition("driveId", DRIVE).deleteAll()
+                for (const name of ["UserGroupMember", "UserGroupPermission", "UserGroup"])
+                    ec.entity.find("moqui.security." + name).condition("userGroupId", stranger).deleteAll()
+                ec.entity.find("moqui.security.UserAccount").condition("userId", stranger).deleteAll()
+            })
+        }
+    },
+    then({opened, none, beside, part, found, pictures, own, changed, other, shared}) {
+        // no content, and how large it is
+        opened.filmBytes == 30 && opened.contentBytes == null && opened.text == null && opened.location == null
+        none.reasonCode == "featureOff"
+        beside.result.parts.map(it => it.text) == ["0:01 The pump is broken & loud.", "1:00 It runs again."]
+        beside.result.format == "video" && beside.result.parts[0].at.timeMs == [1000, 2500]
+        part.result.parts.map(it => it.text) == ["1:00 It runs again."]
+        found.result.parts[0].at.timeMs == [1000, 2500]
+        pictures.reasonCode == "featureOff"
+        own.result.parts[0].text == "0:03 Speaker: Call the plumber" && own.result.parts[0].at.timeMs[0] == 3000
+        changed.reasonCode == "changed"
+        other.reasonCode == "unavailable"
+        // who was shared the film alone has it, and not the words that are in a file beside it or in another's transcript
+        shared == [12, "featureOff"]
+    }
+})
+
 feature("the status of an unfinished transcript is visible only to a recording reader", {
     when() {
         const source = {kind: "transcript", callRecordingId: DRIVE}

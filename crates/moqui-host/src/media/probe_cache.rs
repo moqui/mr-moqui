@@ -58,6 +58,8 @@ mod with_media {
 
     use moqui_lib::object::{is_empty, to_plain_string, Value, ValueMap};
 
+    use moqui_core::entity::fence;
+
     use super::super::pool::JobError;
     use super::super::variant::{variant_base, variant_key, Got, SourceVersion, VariantStore, Variants};
     use super::super::ProbeResult;
@@ -240,7 +242,7 @@ mod with_media {
         }
         let outcome = run();
         if let Err(error) = &outcome {
-            if lasting(error) {
+            if lasting(error) && !fence::active() {
                 if let Err(why) = put_bytes(store, mark, scratch, &failure_json(error, now_ms)) {
                     tracing::error!("A media failure mark was not kept: {why}");
                 }
@@ -265,6 +267,14 @@ mod with_media {
         probe: impl Fn() -> Result<(ProbeResult, bool), JobError>,
         tells_more: impl FnOnce() -> bool,
     ) -> Result<(ProbeResult, bool), JobError> {
+        // for an agent's read tool, which writes nothing: the kept one, else one that is not kept and that nobody waits for
+        if fence::active() {
+            let kept = store.read(&format!("{base}.json"))?;
+            return match kept.as_deref().and_then(decode) {
+                Some(probed) => Ok((probed, false)),
+                None => Ok((probe()?.0, true)),
+            };
+        }
         let mut made = None;
         let make = || {
             let (probed, whole) = probe()?;

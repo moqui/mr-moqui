@@ -1781,6 +1781,8 @@ fn prepare_view(facade: &EntityFacade, built: &BuiltView, authorize: bool) -> Re
     })?;
     let columns = view_columns(&view);
     let watch = super::watch::rows::RowWatch::of_view(facade, &view);
+    // no write is judged by a view that has no name
+    super::watch::read::not_followed(facade, &anchor);
     Ok(PreparedView {
         watch,
         view,

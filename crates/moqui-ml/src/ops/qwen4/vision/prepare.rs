@@ -308,8 +308,20 @@ pub(crate) fn with_decoded<T>(
     resize(pixels.rgb, pixels.width, pixels.height)
 }
 
+/// The encoded image `bytes` resampled to `width` by `height`, whatever its shape: RGB bytes.
+pub(crate) fn resized(bytes: &[u8], limits: &ImageLimits, width: usize, height: usize) -> Result<Vec<u8>> {
+    let (pixels, _permit) = decode(bytes, limits)?;
+    let mut rgb = pixels.rgb;
+    if width != pixels.width {
+        rgb = resize_rows(&rgb, pixels.width, width);
+    }
+    if height != pixels.height {
+        rgb = resize_columns(&rgb, width, pixels.height, height);
+    }
+    Ok(rgb)
+}
+
 /// The upright width and height of an encoded image, from its headers alone.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn size_of(bytes: &[u8]) -> Result<(usize, usize)> {
     super::decode::upright_size(bytes, &ImageLimits::default())
 }

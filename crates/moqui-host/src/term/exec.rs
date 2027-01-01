@@ -42,8 +42,8 @@ pub(crate) const EXEC_ENV: &str = "MOQUI_TERM_EXEC";
 const HELPER_PROPERTY: &str = "terminal_exec_helper";
 
 /// The program `term-exec` becomes: `{"argv": [...], "arg0": "-bash"}`, `arg0` the name it sees as its own (a login
-/// shell's starts with `-`). For a program as another account ([`super::runas`]) also `env`, all of its environment as
-/// `[name, value]` pairs, and `directories`, the first of which the account may enter is where it starts: the helper
+/// shell's starts with `-`). For a program outside a Flatpak's sandbox ([`exec_outside`]) and one as another account
+/// ([`super::runas`]) also `env`, all of its environment as `[name, value]` pairs, and for the account `directories`, the first of which the account may enter is where it starts: the helper
 /// starts as root, so both are given as data and taken only once it is the account.
 #[derive(Default)]
 pub(crate) struct ExecSpec {
@@ -139,6 +139,10 @@ pub fn term_exec() -> i32 {
     if let Err(err) = rustix::process::setsid() {
         return fail(format!("term-exec: setsid: {err}"));
     }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os(super::runas::DROP_ENV).is_none() && moqui_lib::flatpak::host_commands() {
+        return fail(format!("{program}: {}", exec_outside(program, args, &spec)));
+    }
     if let Err(err) = rustix::process::ioctl_tiocsctty(stdin.as_fd()) {
         return fail(format!("term-exec: the terminal did not become this session's: {err}"));
     }
@@ -164,6 +168,58 @@ pub fn term_exec() -> i32 {
     // exec answers only with the error
     let err = command.exec();
     fail(format!("{program}: {err}"))
+}
+
+/// The session bus in a Flatpak, by which programs outside its sandbox are started.
+const FLATPAK_BUS: &str = "unix:path=/run/flatpak/bus";
+
+/// Become `flatpak-spawn`, which runs `program` outside the Flatpak's sandbox on this terminal and ends with it; answers only
+/// with the error. Flatpak makes the terminal the program's controlling one, which it cannot once it is this session's: so
+/// this session has none. The environment goes by a descriptor, as it has the session's token and a command line is
+/// anyone's to read.
+#[cfg(target_os = "linux")]
+fn exec_outside(program: &str, args: &[String], spec: &ExecSpec) -> io::Error {
+    use std::io::{Seek, Write};
+    use std::os::fd::AsRawFd;
+
+    let env: Vec<u8> = spec
+        .env
+        .iter()
+        .flatten()
+        .flat_map(|(name, value)| format!("{name}={value}\0").into_bytes())
+        .collect();
+    // not close-on-exec: flatpak-spawn reads it
+    let file = rustix::fs::memfd_create("moqui-term-env", rustix::fs::MemfdFlags::empty())
+        .map_err(io::Error::from)
+        .and_then(|fd| {
+            let mut file = std::fs::File::from(fd);
+            file.write_all(&env)?;
+            file.rewind()?;
+            Ok(file)
+        });
+    let (file, directory) = match file.and_then(|file| Ok((file, std::env::current_dir()?))) {
+        Ok(both) => both,
+        Err(err) => return err,
+    };
+    let mut command = std::process::Command::new("flatpak-spawn");
+    command
+        .args(["--host", "--watch-bus"])
+        .arg(format!("--env-fd={}", file.as_raw_fd()))
+        .arg(format!("--directory={}", directory.display()))
+        .arg(program);
+    if spec.arg0.as_deref().is_some_and(|arg0| arg0.starts_with('-')) {
+        command.arg(login_flag(program));
+    }
+    command.args(args).exec()
+}
+
+/// The argument that makes the shell `program` a login shell, where its name cannot be given.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn login_flag(program: &str) -> &'static str {
+    match Path::new(program).file_name().and_then(|name| name.to_str()) {
+        Some("bash" | "zsh" | "fish") => "--login",
+        _ => "-l",
+    }
 }
 
 /// A started program: the pty's master both ways, and how to resize, hang up and end it.
@@ -237,18 +293,26 @@ pub(crate) fn start(
     )?;
     // after the slave is open: on macOS a size set on a master whose slave is not yet open is ENOTTY
     rustix::termios::tcsetwinsize(&master, winsize(cols, rows))?;
+    // for a program outside a Flatpak's sandbox `env` is that program's alone; the helper has what it needs to start it
+    let outside = moqui_lib::flatpak::host_commands();
     let spec = ExecSpec {
         argv: argv.to_vec(),
         arg0: arg0.map(str::to_string),
+        env: outside.then(|| env.to_vec()),
         ..ExecSpec::default()
     }
     .to_json();
+    let flatpak = [
+        ("DBUS_SESSION_BUS_ADDRESS".to_string(), FLATPAK_BUS.to_string()),
+        ("PATH".to_string(), "/usr/bin".to_string()),
+    ];
+    let helper_env = if outside { &flatpak[..] } else { env };
     let child = {
         let mut command = std::process::Command::new(&helper.0);
         command
             .args(&helper.1)
             .env_clear()
-            .envs(env.iter().map(|(name, value)| (name, value)))
+            .envs(helper_env.iter().map(|(name, value)| (name, value)))
             .env(EXEC_ENV, spec)
             .current_dir(directory)
             .stdin(std::process::Stdio::from(slave.try_clone()?))

@@ -88,7 +88,7 @@ pub const PRESENTER: &str = "presenter";
 
 /// What a leg of a call said, for the member that hears the call while Assist listens
 /// (plans/archive/Machine-Learning.md §2.8, docs/ai/Assist.md "Assist in calls"; the node named by
-/// `CallCaptions.assistNodeId`), `{"target", "callSessionId", "callLegId", "text"}`: `hear#CallAssist` sends it there
+/// `CallCaptions.assistNodeId`), `{"target", "callSessionId", "callLegId", "text", "askKind"}`: `hear#CallAssist` sends it there
 /// when an edge link's delegation brings it to another member, so one node keeps the call's "Yes?" turns and speaking
 /// order (moqui-llm `call_assist`).
 pub const CALL_ASSIST: &str = "call-assist";

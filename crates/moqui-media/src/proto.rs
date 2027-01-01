@@ -47,8 +47,8 @@ use serde_json::{Map, Value};
 
 /// The protocol version this module speaks; the hello agrees on one both sides know. 2 has `tags` ([`TAGS_VERSION`]), 3
 /// sources in windows ([`WINDOWS_VERSION`]), 4 the copy without metadata ([`STRIP_VERSION`]), 5 subtitles and streams kept
-/// as they are ([`SUBTITLES_VERSION`]).
-pub const PROTOCOL_VERSION: u32 = 5;
+/// as they are ([`SUBTITLES_VERSION`]), 6 the frames of a film ([`FRAMES_VERSION`]).
+pub const PROTOCOL_VERSION: u32 = 6;
 /// The version from which a helper puts `tags` ([`TranscodeParams`]) into its output; one of an older passes them over.
 pub const TAGS_VERSION: u32 = 2;
 /// The version from which a helper reads a source in windows ([`Windowed`]); one of an older is given a copy of it.
@@ -58,6 +58,8 @@ pub const STRIP_VERSION: u32 = 4;
 /// The version from which a helper takes the subtitles out of a film ([`Subtitles`]), keeps streams as they are in a
 /// transcode ([`TranscodeParams::keep_video`]), and says of a stream what a browser is asked ([`StreamInfo::codec_string`]).
 pub const SUBTITLES_VERSION: u32 = 5;
+/// The version from which a helper gives many frames of a film at once ([`Frames`]), and the sound of a part ([`Pcm::start_ms`]).
+pub const FRAMES_VERSION: u32 = 6;
 /// The oldest version this module still speaks.
 pub const MIN_PROTOCOL_VERSION: u32 = 1;
 /// The most bytes of a name: a helper's name or version, a container, a preset, a hardware acceleration, a stream's
@@ -420,6 +422,32 @@ pub struct Thumbnail {
     pub output: String,
 }
 
+/// The most frames of one [`Frames`] job.
+pub const MAX_FRAMES: u32 = 64;
+
+/// Frames of a film as JPEGs, for a model that sees pictures: at the times asked, or `count` of them evenly over the part
+/// from `start_ms` to `end_ms`. Answered by `framed`; its `output` has the pictures one after the other.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Frames {
+    pub dirs: JobDirs,
+    pub input: String,
+    /// The times asked, each later than the one before, at most [`MAX_FRAMES`]; none to have `count` frames.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub times_ms: Vec<u64>,
+    /// How many frames, each from the middle of its share of the part, at most [`MAX_FRAMES`]. 0 with `times_ms`.
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<u64>,
+    /// The end of the part, the film's when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u64>,
+    /// The box each picture fits in, its aspect kept.
+    pub max_width: u32,
+    pub max_height: u32,
+    pub output: String,
+}
+
 /// The most tags a caller gives an output, and the most characters of one.
 pub const MAX_OUTPUT_TAGS: usize = 8;
 pub const MAX_OUTPUT_TAG: usize = 500;
@@ -585,6 +613,11 @@ pub struct Waveform {
 pub struct Pcm {
     pub dirs: JobDirs,
     pub input: String,
+    /// The part of it, from [`FRAMES_VERSION`]; an older helper gives the whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u64>,
     pub output: String,
 }
 
@@ -661,6 +694,7 @@ pub enum Command {
     Pcm(Pcm),
     Strip(Strip),
     Subtitles(Subtitles),
+    Frames(Frames),
     /// The window the running job asked for. Not answered itself.
     Window(Window),
     /// The job of this request's id is cancelled: it ends with an `error` of code `cancelled` (none when it already
@@ -688,6 +722,7 @@ impl Command {
             Command::Pcm(_) => "pcm",
             Command::Strip(_) => "strip",
             Command::Subtitles(_) => "subtitles",
+            Command::Frames(_) => "frames",
             Command::Window(_) => "window",
             Command::Cancel => "cancel",
             Command::Shutdown => "shutdown",
@@ -706,6 +741,7 @@ impl Command {
             Command::Pcm(body) => Some(&body.dirs),
             Command::Strip(body) => Some(&body.dirs),
             Command::Subtitles(body) => Some(&body.dirs),
+            Command::Frames(body) => Some(&body.dirs),
             Command::Hello(_) | Command::Window(_) | Command::Cancel | Command::Shutdown | Command::Unknown { .. } => {
                 None
             }
@@ -737,6 +773,7 @@ impl Request {
             Command::Pcm(body) => object(body),
             Command::Strip(body) => object(body),
             Command::Subtitles(body) => object(body),
+            Command::Frames(body) => object(body),
             Command::Window(body) => object(body),
             Command::Cancel | Command::Shutdown => Map::new(),
             Command::Unknown { fields, .. } => fields.clone(),
@@ -767,6 +804,7 @@ impl Request {
             "pcm" => Command::Pcm(decode_body(&type_name, id, fields)?),
             "strip" => Command::Strip(decode_body(&type_name, id, fields)?),
             "subtitles" => Command::Subtitles(decode_body(&type_name, id, fields)?),
+            "frames" => Command::Frames(decode_body(&type_name, id, fields)?),
             "window" => Command::Window(decode_body(&type_name, id, fields)?),
             "cancel" => Command::Cancel,
             "shutdown" => Command::Shutdown,
@@ -837,6 +875,11 @@ impl HelperHello {
     /// Whether it takes subtitles out of a film, and keeps streams as they are ([`SUBTITLES_VERSION`]).
     pub fn has_subtitles(&self) -> bool {
         self.protocol >= SUBTITLES_VERSION
+    }
+
+    /// Whether it gives many frames of a film at once, and the sound of a part ([`FRAMES_VERSION`]).
+    pub fn has_frames(&self) -> bool {
+        self.protocol >= FRAMES_VERSION
     }
 
     /// The version the helper says it agreed on, when it is one this module speaks; a hello with another is refused
@@ -992,6 +1035,29 @@ pub struct Thumbnailed {
     pub bytes: u64,
 }
 
+/// One picture of [`Framed`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameInfo {
+    /// The frame's own time.
+    pub at_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Its length in the output, after those before it.
+    pub bytes: u64,
+}
+
+/// The answer to `frames`. Its `output` is the helper's word, as that of [`Thumbnailed`]. Times that fall on one frame are
+/// answered once, so there may be fewer than were asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Framed {
+    pub job: u64,
+    pub output: String,
+    pub frames: Vec<FrameInfo>,
+    /// The film's length, where the file says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+
 /// The answer to `transcode`, `compose` and `pcm`: the file made. Its `output` is the helper's word: the server checks
 /// it is the path it asked for, inside the job's work directory ([`JobDirs::holds_output`]), before it reads the file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1049,6 +1115,7 @@ pub enum FromHelper {
     Read(ReadWindow),
     Probed(Probed),
     Thumbnailed(Thumbnailed),
+    Framed(Framed),
     Encoded(Encoded),
     Peaks(Peaks),
     Accepted(Accepted),
@@ -1069,6 +1136,7 @@ impl FromHelper {
             FromHelper::Read(_) => "read",
             FromHelper::Probed(_) => "probed",
             FromHelper::Thumbnailed(_) => "thumbnailed",
+            FromHelper::Framed(_) => "framed",
             FromHelper::Encoded(_) => "encoded",
             FromHelper::Peaks(_) => "peaks",
             FromHelper::Accepted(_) => "accepted",
@@ -1085,6 +1153,7 @@ impl FromHelper {
             FromHelper::Read(body) => Some(body.job),
             FromHelper::Probed(body) => Some(body.job),
             FromHelper::Thumbnailed(body) => Some(body.job),
+            FromHelper::Framed(body) => Some(body.job),
             FromHelper::Encoded(body) => Some(body.job),
             FromHelper::Peaks(body) => Some(body.job),
             FromHelper::Accepted(body) => Some(body.job),
@@ -1110,6 +1179,7 @@ impl FromHelper {
             FromHelper::Read(body) => object(body),
             FromHelper::Probed(body) => object(body),
             FromHelper::Thumbnailed(body) => object(body),
+            FromHelper::Framed(body) => object(body),
             FromHelper::Encoded(body) => object(body),
             FromHelper::Peaks(body) => object(body),
             FromHelper::Accepted(body) => object(body),
@@ -1129,6 +1199,7 @@ impl FromHelper {
             "read" => FromHelper::Read(decode_body(&type_name, id, fields)?),
             "probed" => FromHelper::Probed(decode_body(&type_name, id, fields)?),
             "thumbnailed" => FromHelper::Thumbnailed(decode_body(&type_name, id, fields)?),
+            "framed" => FromHelper::Framed(decode_body(&type_name, id, fields)?),
             "encoded" => FromHelper::Encoded(decode_body(&type_name, id, fields)?),
             "peaks" => FromHelper::Peaks(decode_body(&type_name, id, fields)?),
             "accepted" => FromHelper::Accepted(decode_body(&type_name, id, fields)?),
@@ -1338,6 +1409,51 @@ impl Check for Thumbnail {
     }
 }
 
+/// A part that ends after it starts.
+fn part(start_ms: Option<u64>, end_ms: Option<u64>) -> Result<(), &'static str> {
+    match end_ms {
+        Some(end) if end <= start_ms.unwrap_or(0) => Err("a part ends before it starts"),
+        _ => Ok(()),
+    }
+}
+
+impl Check for Frames {
+    fn check(&self) -> Result<(), &'static str> {
+        self.dirs.check()?;
+        input(&self.dirs, &self.input)?;
+        output(&self.dirs, &self.output)?;
+        side(Some(self.max_width))?;
+        side(Some(self.max_height))?;
+        part(self.start_ms, self.end_ms)?;
+        if self.count > MAX_FRAMES || self.times_ms.len() > MAX_FRAMES as usize {
+            return Err("more frames than a job gives");
+        }
+        if self.times_ms.is_empty() == (self.count == 0) {
+            return Err("frames are asked by their times or by their count");
+        }
+        if !self.times_ms.is_empty() && (self.start_ms.is_some() || self.end_ms.is_some()) {
+            return Err("frames at given times are of no part");
+        }
+        if self.times_ms.windows(2).any(|pair| pair[1] <= pair[0]) {
+            return Err("the times of frames do not go up");
+        }
+        Ok(())
+    }
+}
+
+impl Check for Framed {
+    fn check(&self) -> Result<(), &'static str> {
+        path(&self.output)?;
+        if self.frames.len() > MAX_FRAMES as usize {
+            return Err("more frames than a job gives");
+        }
+        self.frames.iter().try_for_each(|frame| {
+            side(Some(frame.width))?;
+            side(Some(frame.height))
+        })
+    }
+}
+
 impl Check for TranscodeParams {
     fn check(&self) -> Result<(), &'static str> {
         side(self.max_width)?;
@@ -1450,6 +1566,7 @@ impl Check for Waveform {
 impl Check for Pcm {
     fn check(&self) -> Result<(), &'static str> {
         self.dirs.check()?;
+        part(self.start_ms, self.end_ms)?;
         input(&self.dirs, &self.input)?;
         output(&self.dirs, &self.output)
     }

@@ -5,7 +5,8 @@
  *   - m-assist-images: the small pictures of a message's files or of a tool's step, each a button that opens it larger in
  *     a dialog, with its name as the alternative text. The server gives one only to the conversation's user
  *     (GET /assist/attachment with image), so nothing is asked for before the conversation has its id.
- *   - m-assist-image-note: above the composer, when a picture is attached and the agent's model is not sent pictures.
+ *   - m-assist-image-note: above the composer, when a picture is attached and the agent's model is not sent pictures, and
+ *     when a video is, how many pictures of it a model looks at and whether they leave the server.
  *
  * Render functions only (no templates), so the runtime build of Vue draws them. Loaded after WebrootAssist.js and before
  * WebrootVue.qvt.js (qapps.xml): the components go in moqui.qvtComponents, or through qvt.registerLate later.
@@ -22,16 +23,27 @@
     // where the server gives the image of a conversation: size thumb or full
     images.url = (image, conversationId, size) => assist.attachmentUrl(image.attachmentId) +
         "&conversationId=" + encodeURIComponent(conversationId) + "&image=" + size;
-    // Whether the model the agent would use at the tier is sent images; true when the bootstrap does not say.
-    images.sees = (agent, tier) => {
-        if (!agent) return true;
-        const byTier = !agent.tierFixed && tier ? (agent.seesByTier || {})[tier] : undefined;
-        return (byTier === undefined ? agent.sees : byTier) !== false;
+    // What the bootstrap says of the model that the agent would use at the tier; undefined when it does not
+    const said = (agent, tier, key) => {
+        const byTier = !agent.tierFixed && tier ? (agent[key + "ByTier"] || {})[tier] : undefined;
+        return byTier === undefined ? agent[key] : byTier;
+    };
+    // Whether that model is sent images; true when the bootstrap does not say.
+    images.sees = (agent, tier) => !agent || said(agent, tier, "sees") !== false;
+    // A video of Media or of Files, by its name, as the document reader takes one by its type
+    const FILM = /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|3gp|wmv|m2ts|mts)$/i;
+    images.isFilm = (source) => !!source && (source.kind === "media" || (source.kind === "drive" && FILM.test(source.path || "")));
+    const filmNote = (agent, tier) => {
+        const name = agent.name || "Assist";
+        if (!images.sees(agent, tier)) return T("The model of {name} is not known to see pictures, so it reads only what is said in the video, where that is in writing.").replace("{name}", name);
+        const looks = T("{name} looks at a video as pictures of it: 8 at first, and up to 16 each time it looks closer.").replace("{name}", name);
+        return said(agent, tier, "outside") ? looks + " " + T("They leave this server, as its model is outside of it.") : looks;
     };
     // What the composer says before it sends: of the attached files, with the agent and tier of the next turn; "" for nothing
     images.note = (attachments, agent, tier) => {
         const attached = (attachments || []).some((file) => file && file.status !== "failed" && /^image\//.test(file.mediaType || ""));
-        if (!attached || images.sees(agent, tier)) return "";
+        const film = agent && (attachments || []).some((file) => file && file.status !== "failed" && images.isFilm(file.document));
+        if (!attached || images.sees(agent, tier)) return film ? filmNote(agent, tier) : "";
         return T("The model of {name} is not known to see pictures, so it gets only the name of this one. Choose another tier, or ask an administrator to turn on vision for the model.")
             .replace("{name}", agent.name || "Assist");
     };

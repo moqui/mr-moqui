@@ -60,16 +60,17 @@ use pool::{Availability, Pool, PoolConfig, PoolStatus};
 use resources::ResourceStore;
 use settings::MediaSettings;
 pub use types::{
-    JobError, KnownContent, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus, PeaksResult, PoolStatusView, ProbeResult,
-    StoredMedia, Transcoded, VariantState, Wanted, PEAKS_DEFAULT, PEAKS_MAX, PEAKS_MIN, QUEUE_WAIT_SECONDS,
+    FramesAt, JobError, KnownContent, Look, Made, MediaParams, MediaSettingsView, MediaSource, MediaStatus,
+    PeaksResult, PoolStatusView, ProbeResult, StoredMedia, Transcoded, VariantState, Wanted, PEAKS_DEFAULT, PEAKS_MAX,
+    PEAKS_MIN, QUEUE_WAIT_SECONDS,
 };
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};
 // a call recording composed into one video or its sound (plans/archive/Media.md §2.4), and its playback variants removed
 pub use cards::FONT_LICENSE;
 pub use compose::compose;
 pub use plain::plain_copy;
-pub use wanted::{subtitles, web_video};
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
+pub use wanted::{subtitles, web_video};
 
 /// This build has the media jobs.
 pub const BUILT: bool = true;
@@ -82,6 +83,11 @@ pub(crate) const SETTLE: Duration = Duration::from_secs(5);
 /// The thumbnail box when a caller names none, and the largest.
 pub(crate) const THUMBNAIL_SIDE: u32 = 320;
 pub(crate) const THUMBNAIL_MAX_SIDE: u32 = 2048;
+/// The box of a film's frame for a model when a caller names none, and the largest.
+pub(crate) const FRAME_SIDE: u32 = 672;
+const FRAME_MAX_SIDE: u32 = 1280;
+/// The longest part of a sound that is given at once.
+pub(crate) const SOUND_MOST_MS: u64 = 300_000;
 /// The boxes a thumbnail is made in: a size asked for is the next of them up, so a file has a few pictures at most.
 const THUMBNAIL_SIDES: [u32; 7] = [160, 320, 480, 640, 960, 1280, THUMBNAIL_MAX_SIDE];
 
@@ -324,6 +330,7 @@ fn view(status: PoolStatus) -> PoolStatusView {
         tags: hello.takes_tags(),
         strips: hello.strips(),
         subtitles: hello.has_subtitles(),
+        frames: hello.has_frames(),
         helper: hello.helper,
         helper_version: hello.helper_version,
         ffmpeg: hello.ffmpeg,
@@ -592,6 +599,59 @@ pub fn thumbnail(
         duration_ms: None,
         at_ms: made_info.map(|made| made.at_ms),
     })
+}
+
+/// Frames of the film `source` as JPEGs within `side` by `side` (1280 at most), and its length where it says it. Nothing of
+/// them is kept.
+///
+/// # Errors
+///
+/// As [`probe`]; a file with no picture (`bad_input`), a helper older than this (not available).
+pub fn frames(
+    factory: &ExecutionContextFactory,
+    source: &MediaSource,
+    at: &FramesAt,
+    side: u32,
+) -> Result<(Vec<Look>, Option<u64>), JobError> {
+    let settings = MediaSettings::current();
+    let version = resources::source_version(factory, source)?;
+    let pool = ready_pool(factory, &settings)?;
+    if pool.hello().is_some_and(|hello| !hello.has_frames()) {
+        return Err(JobError::NotAvailable(
+            "the media helper is older than this server and gives no frames; build or install it again".to_string(),
+        ));
+    }
+    let input = resources::source_of_version(factory, source, &version)?;
+    let job_base = job_base(factory);
+    jobs_of(&pool, &job_base, &settings, source).frames(input, at, side.clamp(1, FRAME_MAX_SIDE))
+}
+
+/// The sound of a film or a sound file from `start_ms` to `end_ms`, at most [`SOUND_MOST_MS`] of it, for a model that hears: 16 kHz
+/// mono signed 16-bit little-endian samples. Nothing is kept of it.
+///
+/// # Errors
+///
+/// The source cannot be read, or the media helper cannot give it (one older than this server never does).
+pub fn sound(
+    factory: &ExecutionContextFactory,
+    source: &MediaSource,
+    start_ms: u64,
+    end_ms: u64,
+) -> Result<Vec<u8>, JobError> {
+    let settings = MediaSettings::current();
+    let version = resources::source_version(factory, source)?;
+    let pool = ready_pool(factory, &settings)?;
+    // an older one would give the sound of the whole film
+    if pool.hello().is_some_and(|hello| !hello.has_frames()) {
+        return Err(JobError::NotAvailable(
+            "the media helper is older than this server and gives no part of a sound; build or install it again"
+                .to_string(),
+        ));
+    }
+    let input = resources::source_of_version(factory, source, &version)?;
+    let job_base = job_base(factory);
+    let end_ms = end_ms.min(start_ms.saturating_add(SOUND_MOST_MS));
+    jobs_of(&pool, &job_base, &settings, source).sound(input, start_ms, end_ms)
 }
 
 /// What a thumbnail is, in its kept name's key: its box, its frame, its picture's extension.

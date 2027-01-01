@@ -190,7 +190,9 @@ Recordings screens' `transcriptOptions`, `saveTranscript`), for the call's hosts
 owner), during the call or after it (`get#Call`'s `transcriptSavable`, History's Transcript); a recording's
 (`transcribe#Recording`, a job of the transcripts' drain run as its requester; `claim#`, `run#RecordingTranscript`
 internal, `drain#RecordingTranscripts` only with authorization disabled) for whoever may play it; a file's
-(`transcribe#File`) for whoever may view it (`get#DriveAccess`), as a job of the files' transcripts' drain run as its
+(`transcribe#File`) for whoever may view it (`get#DriveAccess`), or a video of HOME's Media (`mediaItemId`) for who may
+give it to a model (mr-mantle's `get#VideoForAssist`: their own library or their household's, never through a share; asked
+at the request and again as the job runs), as a job of the files' transcripts' drain run as its
 requester (`claim#`, `run#FileTranscript` and `note#FileTranscriptProgress` internal, `drain#FileTranscripts` only with
 authorization disabled), one waiting or running for a user (`transcribeRunning`, counted under a lock on their
 account row); anyone else gets `notFound`, and a file job (`get#`, `discard#FileTranscript`, a save from it) is its
@@ -214,6 +216,14 @@ other answers read the same (`taken` false). The body is an image of at most `as
 bounded image code. A guest's and a phone's share, and any end-to-end encrypted call, are refused. The sharer's page checks
 its own user's no before and after it draws, so a server that asks anyway gets nothing. Every leg is told of each picture.
 
+**Assist watches a call** ([Assist](../ai/Assist.md#watching-a-call)) only while an admitted host lets it (`set#CallAssistWatch`,
+off by default) and it talks with a director. The server gives the media node the legs that may be watched: of people signed in, on
+a web page, who did not refuse (`allow#CallAssistWatch`, each for themselves alone). The node asks one page at a time, and takes a
+picture (`assistPicture`, `crates/moqui-host/src/rtc/watch.rs`) only from the leg it asked, of what it asked for, a JPEG of at most
+90 KB, two a second at most. The node does not decode it: the engine's helper does, as any picture for a model there. It is kept
+nowhere and leaves the server for no outside model. What the model makes of it is a request like any other in a call, with the
+rights of the one it talks with, checked again.
+
 **Assist in calls** ([Assist](../ai/Assist.md#assist-in-calls)) listens through captions. Only an admitted host turns
 it on or off (`start#CallAssist`, `stop#CallAssist`) and switches members on (`set#CallAssistDirector`: a
 signed-in, admitted member only, never a guest or an agent); turning it on adds Assist's chat user to the call's room as
@@ -232,6 +242,14 @@ external member the answer is said but not posted, and the run's conversation st
 and questions in their Assist drawer). A leg's speech recognized as a director's (the captions attribute it by leg, not
 by voice) is taken as theirs: someone speaking on a director's device is heard as that director. Assist's own leg is
 never transcribed.
+
+**Assist that talks in a call** ([Assist](../ai/Assist.md#talking-in-a-call)), which a host picks, hears one director's leg
+after they said their assistant's name, and no other leg. What it asks for comes to the internal `hear#CallAssist` with
+`askKind` and no name; the leg must still be a director's, as for a request by name, and the run is theirs with their approvals.
+Only the built-in worker, in the media node's process, may hold it. The live model reads what one person says and the
+answers of that person's runs. It has one tool, which starts such a run, and a call of it with no voice since the last one is
+refused. An edge node may name a request for a leg it holds without the name, as it could already with the name. The media node
+keeps the last 20 seconds of each leg's voice in memory while Assist talks in the call.
 
 ## Call media
 

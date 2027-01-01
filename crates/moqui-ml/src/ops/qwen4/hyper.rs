@@ -26,8 +26,10 @@
 //!   and the write-back is `residual + out * 2 * sigmoid(inject / hc)` per stream.
 //!
 //! The final mixer before the output head is the same mix with no injection.
+//!
+//! Qwen3.5's MoE has the ordinary residual, one stream with a norm before each block ([`Before::Norm`]).
 
-use crate::error::{OpContext, Result};
+use crate::error::{Error, OpContext, Result};
 use crate::ops::linear::Linear;
 use crate::tensor::{Tensor, D};
 
@@ -56,6 +58,42 @@ pub struct Mix {
     pub mixed: Tensor,
     /// `(T, hc)`, before it is taken over hc and through the `2 * sigmoid`; `None` for the final mixer.
     pub inject: Option<Tensor>,
+}
+
+/// What gives a block (or the output head) its input from the residual `(T, streams, d)`.
+#[derive(Debug, Clone)]
+pub enum Before {
+    Hyper(HyperConnection),
+    /// The residual's one stream, RMS-normalized; a block's output is added to it as it is. The weight is `(1, d)`.
+    Norm {
+        weight: Tensor,
+        eps: f64,
+    },
+}
+
+impl Before {
+    /// The residual `x` as the block's input.
+    pub fn mix(&self, x: &Tensor) -> Result<Mix> {
+        match self {
+            Before::Hyper(hyper) => hyper.mix(x),
+            Before::Norm { weight, eps } => {
+                let xn = streams_norm(x, weight, *eps)?;
+                let mixed = xn.squeeze(1).op(OP, &[("xn", &xn)])?;
+                Ok(Mix { mixed, inject: None })
+            }
+        }
+    }
+
+    /// The residual with the block's output `out` `(T, d)` added, `mix` being what [`Self::mix`] gave it.
+    pub fn add(&self, residual: &Tensor, out: &Tensor, mix: &Mix) -> Result<Tensor> {
+        match (self, &mix.inject) {
+            (Before::Hyper(_), Some(inject)) => combine(residual, out, inject),
+            (Before::Hyper(_), None) => Err(Error::op(OP, &[("out", out)], "the mix has no injection weights")),
+            (Before::Norm { .. }, _) => {
+                (|| residual + out.unsqueeze(1)?)().op(OP, &[("residual", residual), ("out", out)])
+            }
+        }
+    }
 }
 
 impl HyperConnection {

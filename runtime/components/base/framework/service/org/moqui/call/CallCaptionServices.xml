@@ -66,6 +66,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="captions" type="Map"/>
             <parameter name="myTranscriptConsent" type="Map"/>
+            <parameter name="myAssistWatch" type="Boolean"><description>Whether the user lets Assist watch their own camera and shares
+                in the call (allow#CallAssistWatch)</description></parameter>
             <parameter name="assistLooks" type="List"><description>The last pictures Assist took of shared screens:
                 id, leg, of, by, at</description></parameter>
             <parameter name="reasonCode"/>
@@ -82,8 +84,14 @@ along with this software (see the LICENSE.md file). If not, see
             agent member of the call's room, its voice an agent leg (CltAgent, hear barge), and every leg told that Assist
             is listening: a browser by the captions' notice, a phone by Assist's own prompt (calls/assist@prompt-audio or
             prompt-text, after the captions' prompt when captions came on with it). Then the host's, and the switched-on members', spoken requests to
-            their own assistant by name are answered aloud and in the chat. When it is on already, repeated.</description>
-        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+            their own assistant by name are answered aloud and in the chat. With live it talks: the name opens a live
+            conversation with that person, who needs no name again until they are quiet for calls/assist@follow-seconds
+            (noLive: no model on this server is bound to live, or the voice is not the built-in worker). When it is on
+            already, repeated, as it was turned on.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="live" type="Boolean" default="false"/>
+        </in-parameters>
         <out-parameters>
             <parameter name="captions" type="Map"/>
             <parameter name="reasonCode"/>
@@ -134,6 +142,36 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setAssistLook', context))</script></actions>
+    </service>
+    <!-- Assist watches while it talks in a call (docs/ai/Assist.md, Watching a call) -->
+    <service verb="set" noun="CallAssistWatch">
+        <description>A host lets Assist watch in the call, or no more (watch): while it talks with someone, its model is shown
+            about a picture a second of the shared screen, else of the camera of who speaks, from their own page. Everyone in
+            the call is told for as long as it is on, and each person may refuse (allow#CallAssistWatch). Off again when Assist
+            goes off. Refused: notAllowed (not a host), notListening (Assist is not on), noSight (it does not talk in the call,
+            or with a model that sees nothing), and as the captions are.</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="watch" type="Boolean" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="captions" type="Map"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('setAssistWatch', context))</script></actions>
+    </service>
+    <service verb="allow" noun="CallAssistWatch">
+        <description>Someone in the call lets Assist watch their own camera and what they share, or not (allow), on each of
+            their devices, before or while a host lets it watch. No host changes it. Refused: notFound (not in the call).</description>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="allow" type="Boolean" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="allowed" type="Boolean"/>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallCaptions.js').execute('allowAssistWatch', context))</script></actions>
     </service>
     <service verb="answer" noun="AssistLook" type="rust" location="moqui_llm::call_look::answer_assist_look"
             transaction="ignore" outside-effect="resource">
@@ -366,8 +404,10 @@ along with this software (see the LICENSE.md file). If not, see
             answer is being said) and opens a ten-second window, a CallAssistNamed row, in which the leg's next words are
             the request. One member of a cluster hears a call (CallCaptions.assistNodeId, taken by the first hearing): on
             another member, as an edge link's delegation may bring it, what was said is sent there (the call-assist
-            topic) and heard is forwarded; a member that is not live is taken over. heard: request (runId), name (the
-            name alone), forwarded, or ignored (reasonCode notListening, notDirector, notAddressed, notAllowed). As the
+            topic) and heard is forwarded; a member that is not live is taken over. heard: request (runId), stop (a
+            plain stop of what they asked for where Assist talks), name (the
+            name alone), talk (Assist talks in the call: the name opened a live conversation with that leg, or goes on with
+            it), forwarded, or ignored (reasonCode notListening, notDirector, notAddressed, notAllowed). As the
             edge link's user, only for a call whose media is on its edge node.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
@@ -375,6 +415,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="text" required="true" allow-html="any"/>
             <parameter name="forwarded" type="Boolean"><description>Sent on by the member that took it (the call-assist
                 topic): heard here, not sent on again</description></parameter>
+            <parameter name="askKind"><description>What the leg asked in its live conversation, with no name: task, interrupt
+                (stops what it asked before) or cancel (only stops it). The leg is checked as for a request by name, and the
+                Assist leg's worker is told what came of it (live.told)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="heard"/>

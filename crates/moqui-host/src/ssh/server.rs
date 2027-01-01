@@ -1805,7 +1805,9 @@ impl russh::server::Handler for Connection {
         let host = self.host_access(channel, &user);
         let from = self.peer.ip().to_canonical().to_string();
         tokio::spawn(async move {
-            let status = interactive(open.into_stream(), &factory, &user, &from, pty, access, host).await;
+            // kept to the end: the channel closes as its stream is dropped, which can be before the status is sent
+            let mut stream = open.into_stream();
+            let status = interactive(&mut stream, &factory, &user, &from, pty, access, host).await;
             let _ = handle.exit_status_request(channel, status).await;
             let _ = handle.eof(channel).await;
             let _ = handle.close(channel).await;

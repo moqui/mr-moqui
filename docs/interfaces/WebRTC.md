@@ -789,6 +789,8 @@ The stage's frames, on the notification socket (or a guest's `/callws`):
 | `rtc: "assistLook"`, `action` `ask` | the sharer's page alone | A picture of the share for `by`, posted to the Calls screen's `answerAssistLook` with `runId` and `requestId` |
 | `rtc: "assistLook"`, `action` `looked` | the call | Assist got one: `of` whose screen, `by` at whose request, `at` when, `id` |
 | `rtc: "assistLook"`, `action` `looks` | the call, and each leg that joins later | The last five (`looks`) |
+| `rtc: "assistWatch"`, `action` `from`, `what` `screen` or `camera` | one page alone (`leg`) | Assist watches while it talks ([Assist, Watching a call](../ai/Assist.md#watching-a-call)): send a picture of it each second. `rest`: no more |
+| `rtc: "assistPicture"`, `what`, `jpeg` | the page asked | A picture, a JPEG of at most 90 KB in base64. One nobody asked for is dropped without a word |
 | `rtc: "stage"` with `stage`, `revision` | the call | The current stage to every leg: its kind, presenter leg, ink mode and epoch, the legs that asked (`requests`); what a request asked for stays with the call engine |
 | `rtc: "ink"`, `action` `stroke`, `pin`, `clear`, `snapshot` | a page, relayed | A stroke in fractions of the shared picture (at most 512 points, 128 kept), pinned or fading; `clear` is a host's or the presenter's; `snapshot` asks the presenter's page for a board and is sent only by one who may draw |
 | `rtc: "follow"`, `action` `navigate`, `locate`, `catchUp` | the presenter, relayed | The screen path and declared parameters, the section, dialog and pointer; to member pages only |

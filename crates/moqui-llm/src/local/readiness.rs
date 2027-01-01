@@ -134,7 +134,7 @@ fn check_bindings(registry: &Registry, helpers: &BTreeMap<String, Seen>) -> Vec<
                 if let Some(model) = model {
                     if let Some(why) = model["mode"]
                         .as_str()
-                        .and_then(|mode| super::admin::mode_problem(feature, mode))
+                        .and_then(|mode| super::admin::mode_problem(feature, mode, false))
                         .or_else(|| context_problem(target.model.context_window, model["contextLength"].as_u64()))
                     {
                         problems.push(format!("{id}: {why}"));
@@ -195,7 +195,7 @@ fn check_bindings(registry: &Registry, helpers: &BTreeMap<String, Seen>) -> Vec<
                     )
                 } else if let Some(why) = local
                     .mode(model)
-                    .and_then(|mode| super::admin::mode_problem(feature, &mode))
+                    .and_then(|mode| super::admin::mode_problem(feature, &mode, local.live(model).is_some()))
                 {
                     ("warning", Some("MODE_MISMATCH"), why)
                 } else if let Some(why) = context_problem(model.context_window, local.known_context(model)) {

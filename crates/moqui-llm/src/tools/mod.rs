@@ -394,8 +394,25 @@ pub struct ToolResult {
     pub data: Option<Json>,
     pub brief: Option<String>,
     pub images: Vec<super::images::ToolImage>,
+    /// The sound of a document that was read, for the next request alone ([`documents`]).
+    pub sounds: Option<Box<ToolSounds>>,
     /// The tools of the screen it came to, told after the text, which the result cap does not cut.
     pub told: Option<Box<super::run::screen_note::Told>>,
+}
+
+/// Sounds beside a tool's result.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolSounds(pub Vec<ToolSound>);
+
+/// A sound beside a tool's result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolSound {
+    /// What it is.
+    pub name: String,
+    /// Its WAV file.
+    pub wav: std::sync::Arc<[u8]>,
+    /// How many of the result's images come before it.
+    pub after: usize,
 }
 
 /// What a run pauses for (the `AgentPauseKind` enumeration).

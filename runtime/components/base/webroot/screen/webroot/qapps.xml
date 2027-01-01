@@ -754,6 +754,8 @@ along with this software (see the LICENSE.md file). If not, see
         footer_scripts.add('/js/WebrootAssistWorkers.js')
         // and its private conversations: the lock, the line under the header (moqui.assist.privacy)
         footer_scripts.add('/js/WebrootAssistPrivate.js')
+        // and talking with it: a voice that hears all the time (moqui.assist.talk)
+        footer_scripts.add('/js/WebrootAssistLive.js')
         // the page as the agent reads and points at it (moqui.assist.page)
         footer_scripts.add('/js/WebrootAssistPage.js')
         // what covers a page while a picture of it is taken (window.moquiPicture)

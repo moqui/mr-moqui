@@ -163,6 +163,13 @@ fn calls() -> Vec<Body> {
         call(Request::Push {
             pcm: Pcm::I16(vec![i16::MIN, -1, 0, 1, i16::MAX]),
         }),
+        call(Request::Hear {
+            pcm: Pcm::F32(vec![0.5, -0.5]),
+            notes: json!([{"tell": "user", "text": "hello"}, {"see": false}]),
+        }),
+        call(Request::See {
+            picture: vec![0xff, 0xd8, 0, 7],
+        }),
         call(Request::Finish),
         call(Request::Voices),
         call(Request::Speak {
@@ -596,10 +603,10 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
 /// A helper of each version this side speaks is agreed with at its own, and what it does is told by the version.
 #[test]
 fn a_helper_of_an_older_version_is_agreed_with_at_its_own() {
-    assert_eq!(PROTOCOL, (1, 7));
+    assert_eq!(PROTOCOL, (1, 8));
     let current = Hello::new("0.0.1");
     assert_eq!(current.engine, EngineName::Candle);
-    assert_eq!(agree(&current), Ok(crate::PACES_CHUNKS));
+    assert_eq!(agree(&current), Ok(crate::LIVE));
     assert!(reads_files_locations(&current));
     // a helper of version 4 says its status once ready (plans/archive/Candle-Vulkan.md V6); one welcomed before it does not
     assert!(says_ready_status(crate::READY_STATUS) && !says_ready_status(crate::FILES_LOCATIONS));
@@ -608,6 +615,7 @@ fn a_helper_of_an_older_version_is_agreed_with_at_its_own() {
     // and one of version 5 makes none
     assert!(makes_images(crate::MAKES_IMAGES) && !makes_images(crate::IMAGES));
     assert!(paces_chunks(crate::PACES_CHUNKS) && !paces_chunks(crate::MAKES_IMAGES));
+    assert!(converses(crate::LIVE) && !converses(crate::PACES_CHUNKS));
     // a helper of version 2 does not read the files locations
     let two = Hello {
         protocol: (1, 2),

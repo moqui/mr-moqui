@@ -130,6 +130,44 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <service verb="get" noun="VideoFrames" type="rust" location="moqui_host::media::services::get_video_frames" allow-remote="false" transaction="ignore">
+        <description>Frames of a film as small JPEGs, for a model that sees pictures: those shown at timesMs, or count of them
+            (8 by default) evenly over the part from startMs to endMs, each from the middle of its share. At most 64, within size by
+            size (672 by default, 1280 at most). frameList has each with its own time (atMs), width, height and content, its bytes; two times
+            of one frame give it once. Nothing is kept of them, and a film whose picture is far apart in its file takes a moment for each.
+            A file with no picture answers badInput, a helper older than this server notAvailable. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters>
+            <parameter name="timesMs" type="List"/>
+            <parameter name="count" type="Integer"/>
+            <parameter name="startMs" type="Long"/>
+            <parameter name="endMs" type="Long"/>
+            <parameter name="size" type="Integer"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="frameList" type="List"/>
+            <parameter name="durationMs" type="Long"><description>The film's, where its file says it</description></parameter>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
+    <service verb="get" noun="SoundPart" type="rust" location="moqui_host::media::services::get_sound_part" allow-remote="false" transaction="ignore">
+        <description>The sound of a part of a film or a sound file, from startMs to endMs and five minutes at most, for a model that hears.
+            soundList has it in pieces of 10 seconds, each {startMs, endMs, content}, a WAV of 16 kHz with one channel. Nothing is kept
+            of it. A file with no sound answers badInput, a helper older than this server notAvailable. No transaction.</description>
+        <implements service="org.moqui.media.MediaServices.define#MediaSource"/>
+        <in-parameters>
+            <parameter name="startMs" type="Long"/>
+            <parameter name="endMs" type="Long" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="soundList" type="List"/>
+            <parameter name="reasonCode"/>
+            <parameter name="message"/>
+        </out-parameters>
+    </service>
+
     <!-- hemp: framework:process/PrintDocument -->
     <service verb="transcode" noun="Media" type="rust" location="moqui_host::media::services::transcode_media" transaction="ignore" outside-effect="resource">
         <description>A file made by a preset and stored at outputLocation (an export to someone's files, a phone prompt),
@@ -281,8 +319,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What media processing says of itself, for System › Monitor › Media: status is built (the media
             feature), enabled, state (ready, starting, unavailable, off or notBuilt), found, reason, program, the helper's
             name and version, its FFmpeg, decoders, encoders, hardware accelerations (hwaccels) and presets, whether it
-            puts tags into a file (tags), copies a film or a sound without its metadata (strips) and takes the subtitles out of a film
-            (subtitles), the workers
+            puts tags into a file (tags), copies a film or a sound without its metadata (strips), takes the subtitles out of a film
+            (subtitles) and gives its frames (frames), the workers
             (readyWorkers of them), the jobs running and queued, completed and failed since the helpers started, the last
             failures (date, kind, message; newest first), the helper's log tail, and the settings. A pool still starting is
             waited for a few seconds.</description>

@@ -95,6 +95,11 @@ pub(super) fn i16s_to_js(js: &mut impl Js, samples: &[i16]) -> Result<Value, Tex
     typed_array(js, TypedArrayKind::Int16, &bytes)
 }
 
+/// A file as a `Uint8Array`.
+pub(super) fn bytes_to_js(cx: &mut Context, bytes: &[u8]) -> Result<Value, Text> {
+    typed_array(cx, TypedArrayKind::Uint8, bytes)
+}
+
 /// Sets `object[name]` to the files, an array of `Uint8Array`s.
 pub(super) fn set_files(cx: &mut Context, object: &Value, name: &str, files: &[Vec<u8>]) -> Result<(), Text> {
     let object = object.as_object().ok_or("the options are not an object")?.clone();

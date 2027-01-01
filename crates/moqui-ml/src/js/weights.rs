@@ -13,7 +13,7 @@
  */
 
 //! Weights in `ec.ml` (plans/archive/Machine-Learning.md §2.1.2, Weights): `load(files, {dtype, device, verify,
-//! quantize, only})` gives a state dict read by the checkpoint's own names (`get`, `prefix`, `has`, `keys`, `meta`),
+//! quantize, quantize_gpu, only})` gives a state dict read by the checkpoint's own names (`get`, `prefix`, `has`, `keys`, `meta`),
 //! loaded once per process by the weight cache (src/weights) and shared by every session; the runtime holds each load
 //! until it is dropped ([`Ml::hold`]), as the cache shares a load only while something holds it and a script keeps its
 //! layers, not the state dict. A relative file is under the model's directory (`MlEnv::root`), and every file must
@@ -292,13 +292,16 @@ fn load(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
         Verify::Header
     };
     let only = get_string(s, opts.as_ref(), "only")?;
-    let quantize = match get_string(s, opts.as_ref(), "quantize")? {
-        Some(name) => Some(
-            weights::Quantize::parse(&name)
-                .ok_or_else(|| Fail::Type(format!("load: quantize '{name}' is unknown (only 'q8_0')")))?,
-        ),
-        None => None,
+    let mut quantization = |option: &str| match get_string(s, opts.as_ref(), option)? {
+        Some(name) => {
+            let known = weights::Quantize::parse(&name);
+            let unknown = || Fail::Type(format!("load: {option} '{name}' is unknown ('q8_0' or 'q4_k')"));
+            known.map(Some).ok_or_else(unknown)
+        }
+        None => Ok(None),
     };
+    let quantize = quantization("quantize")?;
+    let quantize_gpu = quantization("quantize_gpu")?;
     root_of(ml, "load")?;
     let files: Vec<PathBuf> = names.iter().map(|n| resolve(ml, n)).collect();
     let options = LoadOptions {
@@ -307,6 +310,7 @@ fn load(s: &mut Scope<'_>, ml: &Ml) -> Res<Value> {
         verify,
         root: ml.env.root.clone(),
         quantize,
+        quantize_gpu,
         only,
         map_weights: ml.env.map_weights,
     };

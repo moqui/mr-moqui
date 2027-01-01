@@ -107,7 +107,7 @@ fn permitted(label: &str, origin: &str, node: Option<&str>, remote: Option<(&str
     if let Some((page, active)) = remote {
         label.starts_with("remote-") && origin == APP_ORIGIN && page == active
     } else {
-        label == "main" && Some(origin) == node
+        crate::pages::is_node_page(label) && Some(origin) == node
     }
 }
 

@@ -35,6 +35,7 @@ use std::path::Path;
 use candle_core::quantized::gguf_file::Content;
 use candle_core::quantized::GgmlDType;
 
+use super::arch::Arch;
 use crate::error::{Error, Result};
 use crate::tensor::DType;
 
@@ -121,6 +122,9 @@ pub struct PlacementConfig {
     /// The contexts on the device at once, each with its caches for [`Self::context`] (others are parked in RAM);
     /// `None` for as many as the memory the weights leave holds, from 1 to [`MAX_AUTO_CONTEXTS`] ([`Plan::new`]).
     pub contexts: Option<usize>,
+    /// The fewest contexts a plan that chooses them holds where they fit at all, for them too moving weights off the device:
+    /// a model that lends one for minutes (a live conversation) has another for its chats.
+    pub contexts_least: usize,
     /// The longest piece a prompt is run in; it bounds the working area.
     pub prefill_chunk: usize,
     /// The layers, from the first, whose experts stay on the CPU; `None` to fit as many on the device as the budget
@@ -156,6 +160,7 @@ impl Default for PlacementConfig {
             reserve_others: RESERVE_OTHERS,
             context: 8192,
             contexts: Some(1),
+            contexts_least: 1,
             prefill_chunk: 512,
             cpu_expert_layers: None,
             engram_cache: 0,
@@ -281,8 +286,9 @@ impl ModelSizes {
             source,
         })?;
         let content = Content::read(&mut file).map_err(|e| Error::format(body, e))?;
+        let arch = Arch::of(&content).map_err(|e| Error::format(body, e))?;
         let meta = |k: &str| -> Result<u64> {
-            let key = format!("qwen4exp.{k}");
+            let key = arch.key(k);
             content
                 .metadata
                 .get(&key)
@@ -385,15 +391,7 @@ impl ModelSizes {
         }
         // Which layers are recurrent: the header's list, else every one but each `full_attention_interval`th.
         let interval = meta("full_attention_interval").unwrap_or(4) as usize;
-        let listed: Option<Vec<bool>> = content
-            .metadata
-            .get("qwen4exp.attention.recurrent_layers")
-            .and_then(|v| v.to_vec().ok())
-            .and_then(|v| v.iter().map(|b| b.to_bool().ok()).collect());
-        let recurrent = |l: usize| match &listed {
-            Some(r) => r.get(l).copied().unwrap_or(false),
-            None => !(l + 1).is_multiple_of(interval),
-        };
+        let recurrent = arch.recurrent(&content, layers, interval);
         let (kv_heads, head) = (meta("attention.head_count_kv")?, meta("attention.key_length")?);
         let (v_heads, state) = (meta("ssm.time_step_rank")?, meta("ssm.state_size")?);
         let channels = product("ssm.group_count", &[2, meta("ssm.group_count")?, state])?
@@ -402,7 +400,7 @@ impl ModelSizes {
         let index_dim = meta("attention.indexer.key_length").unwrap_or(0);
         let compress: Vec<u64> = content
             .metadata
-            .get("qwen4exp.attention.compress_ratios")
+            .get(&arch.key("attention.compress_ratios"))
             .and_then(|v| v.to_vec().ok())
             .map(|v| v.iter().map(|r| r.to_i32().map_or(0, |r| r.max(0) as u64)).collect())
             .unwrap_or_default();
@@ -413,7 +411,7 @@ impl ModelSizes {
         let kv_per_token = product("the attention cache", &[2, kv_heads, head, 4])?;
         let index_per_token = product("the indexer's keys", &[index_dim, 4])?;
         for l in 0..layers {
-            if recurrent(l) {
+            if recurrent[l] {
                 sizes.layer_state[l] = layer_state;
             } else {
                 sizes.layer_kv_per_token[l] = kv_per_token;
@@ -427,7 +425,10 @@ impl ModelSizes {
             .iter()
             .try_fold(0u64, |a, &b| a.checked_add(b))
             .ok_or_else(|| too_big("the attention cache"))?;
-        if meta("nextn_predict_layers").unwrap_or(0) > 0 {
+        if arch == Arch::Qwen35Moe {
+            // its drafting block is not loaded
+            sizes.mtp = 0;
+        } else if meta("nextn_predict_layers").unwrap_or(0) > 0 {
             sizes.mtp_kv_per_token = kv_per_token;
         }
         sizes.state = sizes
@@ -639,7 +640,8 @@ impl Plan {
     /// room for others (the user, 2026-12-12): every layer where the plan of one context puts it (no experts moved
     /// off the device, no layer moved to the second GPU), and on each GPU it uses [`PlacementConfig::reserve_others`]
     /// free for the other models. The memory the weights leave goes to more conversations, never the weights nor the
-    /// other models' room to make room for them; the first context is not held to the reserve.
+    /// other models' room to make room for them; the first context is not held to the reserve, nor are
+    /// [`PlacementConfig::contexts_least`], which are what "one" is here where they fit.
     fn with_contexts(config: &PlacementConfig, place: impl Fn(&PlacementConfig) -> Result<Plan>) -> Result<Plan> {
         if config.contexts.is_some() {
             return place(config);
@@ -648,13 +650,16 @@ impl Plan {
             contexts: Some(n),
             ..config.clone()
         };
-        let one = place(&at(1))?;
+        let one = match place(&at(config.contexts_least.clamp(1, MAX_AUTO_CONTEXTS))) {
+            Err(_) if config.contexts_least > 1 => place(&at(1))?,
+            least => least?,
+        };
         // one context is not held to the reserve, so it says none kept
         let mut best = Plan {
             contexts_chosen: true,
             ..one.clone()
         };
-        for n in 2..=MAX_AUTO_CONTEXTS {
+        for n in one.contexts + 1..=MAX_AUTO_CONTEXTS {
             let limit = match place(&at(n)) {
                 Err(_) => Some(ContextsLimit::NoRoom),
                 Ok(plan) if plan.cpu_expert_layers > one.cpu_expert_layers => Some(ContextsLimit::ExpertsOff),

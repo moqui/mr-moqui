@@ -48,6 +48,7 @@ pub(crate) const CLASSES: &[&str] = &[
     "BatchNorm1d",
     "LSTM",
     "DecoderLayer",
+    "DeltaLayer",
 ];
 
 /// A layer's datum.
@@ -102,6 +103,7 @@ pub(crate) enum Module {
     },
     Lstm(ops::Lstm),
     Decoder(Box<ops::DecoderLayer>),
+    Delta(Box<ops::DeltaLayer>),
 }
 
 /// A layer's host datum: the module, and the storages of the state dict's own tensors it holds unchanged.
@@ -130,6 +132,7 @@ impl Module {
                 out.push(var.clone());
             }
             Module::Decoder(layer) => out.extend(super::decoder::tensors(layer)),
+            Module::Delta(layer) => out.extend(super::delta::tensors(layer)),
             _ => {}
         }
         out.extend(self.weight());
@@ -147,7 +150,7 @@ impl Module {
             | Module::RmsNorm { weight, .. }
             | Module::GroupNorm { weight, .. }
             | Module::BatchNorm { weight, .. } => weight.clone(),
-            Module::Lstm(_) | Module::Decoder(_) | Module::QEmbedding { .. } => None,
+            Module::Lstm(_) | Module::Decoder(_) | Module::Delta(_) | Module::QEmbedding { .. } => None,
         }
     }
 
@@ -311,6 +314,7 @@ fn make(s: &mut Scope<'_>, class: &str, d: &Dict, prefix: &str, opts: Option<&Ob
         },
         "LSTM" => Module::Lstm(lstm(s, d, opts)?),
         "DecoderLayer" => Module::Decoder(Box::new(super::decoder::make(s, d, prefix, opts)?)),
+        "DeltaLayer" => Module::Delta(Box::new(super::delta::make(s, d, prefix, opts)?)),
         other => return Err(Fail::Type(format!("nn: no class {other}"))),
     })
 }
@@ -440,6 +444,7 @@ fn forward(s: &mut Scope<'_>, ml: &Ml, m: &Module) -> Res<Value> {
             eps,
         } => ops::batch_norm(&x, mean, var, weight.as_ref(), bias.as_ref(), *eps)?,
         Module::Decoder(layer) => return super::decoder::forward(s, ml, layer),
+        Module::Delta(layer) => return super::delta::forward(s, ml, layer),
         Module::Lstm(lstm) => {
             let state = s.arg(1);
             let st = match &state {

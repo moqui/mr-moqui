@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use moqui_core::resource::source::MemorySource;
 use moqui_helper::process::{Backoff, CommandSpawn, HelperChild, HelperProcess, Spawn};
-use moqui_media::fake::{FakeJob, FakeMedia, FakeMediaConfig};
+use moqui_media::fake::{fake_picture, FakeJob, FakeMedia, FakeMediaConfig};
 use moqui_media::proto::{
     ClientHello, Command, FrameAt, FromHelper, ImageFormat, Preset, Thumbnailed, TranscodeParams,
 };
@@ -37,7 +37,7 @@ use super::pool::{Availability, Held, JobError, Pool, PoolConfig};
 use super::services::readiness_of;
 use super::settings::{admin_presets, MediaSettings};
 use super::variant::{variant_base, variant_key, Got, SourceVersion, VariantStore, Variants};
-use super::{MediaStatus, PoolStatusView};
+use super::{FramesAt, MediaStatus, PoolStatusView};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -797,6 +797,59 @@ fn a_thumbnail_is_made_in_a_few_sizes() {
     assert_eq!((super::thumbnail_side(320), super::thumbnail_side(321)), (320, 480));
 }
 
+/// The pictures of a frames job come apart as the helper says, and one that is no JPEG is refused.
+#[test]
+fn the_frames_of_a_film_are_told_apart() {
+    let scratch = Scratch::new("frames");
+    let fake = fake(|config| config.write_outputs = true);
+    let pool = start(&fake, config());
+    ready(&pool);
+    let base = base(&scratch);
+    let source = scratch.source("clip.webm");
+    let ask = |at| jobs(&pool, &base).frames(input_of(&source), &at, 160);
+    let even = FramesAt::Even {
+        count: 3,
+        start_ms: Some(6000),
+        end_ms: None,
+    };
+    let (looks, length) = ask(even).unwrap();
+    assert_eq!(length, Some(12_000));
+    let times: Vec<u64> = looks.iter().map(|look| look.at_ms).collect();
+    assert_eq!(times, [7000, 9000, 11_000]);
+    assert!(looks
+        .iter()
+        .all(|look| look.bytes == fake_picture(look.at_ms) && look.width == 160));
+    let (looks, _) = ask(FramesAt::Times(vec![5, 11_999])).unwrap();
+    assert_eq!(looks[1].bytes, fake_picture(11_999));
+    assert_eq!(
+        std::fs::read_dir(&base).unwrap().count(),
+        0,
+        "nothing is left of the jobs"
+    );
+    fake.configure(|config| config.write_outputs = false);
+    assert!(ask(FramesAt::Times(vec![5])).is_err(), "no file");
+}
+
+/// The sound of a part comes as samples, and one longer than what was asked is refused.
+#[test]
+fn the_sound_of_a_part_is_held_to_its_length() {
+    let scratch = Scratch::new("sound");
+    let fake = fake(|config| config.write_outputs = true);
+    let pool = start(&fake, config());
+    ready(&pool);
+    let base = base(&scratch);
+    let source = scratch.source("clip.webm");
+    let samples = jobs(&pool, &base).sound(input_of(&source), 1000, 2000).unwrap();
+    assert!(!samples.is_empty() && samples.len().is_multiple_of(2));
+    assert_eq!(
+        std::fs::read_dir(&base).unwrap().count(),
+        0,
+        "nothing is left of the job"
+    );
+    fake.configure(|config| config.write_outputs = false);
+    assert!(jobs(&pool, &base).sound(input_of(&source), 0, 1000).is_err(), "no file");
+}
+
 #[test]
 fn an_output_outside_the_work_directory_is_refused() {
     let scratch = Scratch::new("output");
@@ -1225,7 +1278,11 @@ fn a_known_content_has_one_name_wherever_it_is() {
     let factory = context.factory();
     let resources = factory.resource();
     moqui_core::resource::disk::install(factory).unwrap();
-    for (name, text) in [("lake.mov", "the lake"), ("copy.mov", "the lake"), ("hill.mov", "the hill")] {
+    for (name, text) in [
+        ("lake.mov", "the lake"),
+        ("copy.mov", "the lake"),
+        ("hill.mov", "the hill"),
+    ] {
         std::fs::write(scratch.path().join(name), text).unwrap();
     }
     let known = |name: &str, content: &str| {
@@ -1244,7 +1301,10 @@ fn a_known_content_has_one_name_wherever_it_is() {
     let version = source_version(factory, &lake).unwrap();
     assert!(version.is_by_content() && source_of_version(factory, &lake, &version).is_ok());
     assert_eq!(source_version(factory, &copy).unwrap(), version);
-    assert_ne!(source_version(factory, &known("hill.mov", "the hill")).unwrap(), version);
+    assert_ne!(
+        source_version(factory, &known("hill.mov", "the hill")).unwrap(),
+        version
+    );
     // what is there is not what it is taken for, though its tag does not say so
     let taken_for_lake = known("hill.mov", "the lake");
     let version = source_version(factory, &taken_for_lake).unwrap();
@@ -1298,7 +1358,10 @@ fn the_settings_take_their_defaults_and_bounds() {
     assert!(defaults.hwaccel.is_empty());
     assert_eq!(defaults.variant_location, "runtime://tmp/media-variant");
     assert_eq!(defaults.variant_days, 30);
-    assert_eq!((defaults.films_at_once(), defaults.conversion_idle), (1, Duration::from_secs(600)));
+    assert_eq!(
+        (defaults.films_at_once(), defaults.conversion_idle),
+        (1, Duration::from_secs(600))
+    );
     let set = |name: &str| {
         match name {
             "enabled" => "false",
@@ -1400,6 +1463,11 @@ fn a_real_helper_probes_and_thumbnails() {
     assert!(made.width > 0 && made.width <= 32 && made.height <= 32, "{made:?}");
     let bytes = stored.into_inner().unwrap().unwrap();
     assert_eq!(&bytes[..2], [0xff, 0xd8], "a JPEG");
+    let first = FramesAt::Times(vec![0]);
+    let (looks, _) = jobs(&pool, &base(&scratch))
+        .frames(input_of(&video), &first, 32)
+        .unwrap();
+    assert_eq!((looks.len(), looks[0].at_ms), (1, 0));
     assert_eq!(scratch.jobs_left(), 0);
 }
 

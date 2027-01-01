@@ -797,6 +797,10 @@ pub(crate) struct StartOptions {
     pub provider_label: String,
     pub local: bool,
     pub assist: bool,
+    /// Assist talks with who calls it by name (docs/ai/Assist.md, "Talking in a call"): the notice says so.
+    pub assist_live: bool,
+    /// The legs Assist may watch while it talks ([`super::watch`]), `None` when no host lets it: the notice says that it may.
+    pub watch: Option<Vec<String>>,
     pub keep: bool,
     pub transcript: Option<Json>,
 }
@@ -863,6 +867,12 @@ pub(crate) fn notice_of(options: &StartOptions, store: bool, property: &dyn Fn(&
     // Assist listens to the captions: the same notice names the provider that hears what people say (§2.8)
     if options.assist {
         notice["assist"] = Json::Bool(true);
+        if options.assist_live {
+            notice["assistLive"] = Json::Bool(true);
+        }
+        if options.watch.is_some() {
+            notice["assistWatch"] = Json::Bool(true);
+        }
     }
     if let Some(transcript) = options.transcript.as_ref().filter(|transcript| transcript.is_object()) {
         notice["transcript"] = transcript.clone();
@@ -888,12 +898,19 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
         settings.store,
         &moqui_core::context::conf_env::setting_or_property,
     );
+    // everyone is told before a page is asked, and a page is asked no more before the notice goes
+    let watch = options.watch.clone();
+    if watch.is_none() {
+        super::watch::permit(room, None);
+    }
     // the table stays locked while the notice is sent, so a stop that follows sends its "off" after it
     let mut table = lock(calls_running());
     if let Some(running) = table.get(room) {
         running.listening.store(options.assist, Ordering::Release);
         running.keeping.store(options.keep, Ordering::Release);
-        set_notice(room, notice, true);
+        if set_notice(room, notice, true) && watch.is_some() {
+            super::watch::permit(room, watch);
+        }
         return;
     }
     if !set_notice(room, notice, true) {
@@ -903,6 +920,9 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
             json!({"rtc": "captions", "state": "unavailable", "reason": "overloaded", "message": "the call's media server is busy"}),
         );
         return;
+    }
+    if watch.is_some() {
+        super::watch::permit(room, watch);
     }
     // a paired node's room (E12) is that node's call: its services go down its link
     let (paired, call) = moqui_core::edge::media::split_room(room);
@@ -1061,28 +1081,39 @@ const HEAR_QUEUE: usize = 16;
 /// `hear#CallAssist` for one call's captions, one call at a time in the order the legs said things, on a thread of
 /// its own: a leg's name alone ("Pip.") is decided before its next words, which it makes the request. It ends when the
 /// call's captions do (the sender dropped).
-struct Hearer {
-    sender: mpsc::SyncSender<(String, String)>,
+pub(crate) struct Hearer {
+    sender: mpsc::SyncSender<Said>,
+}
+
+/// What a leg said, or (`ask`: `task`, `interrupt` or `cancel`) asked in its live conversation with Assist.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Said {
+    pub leg: String,
+    pub text: String,
+    pub ask: Option<String>,
 }
 
 impl Hearer {
-    fn start(factory: &Arc<ExecutionContextFactory>, room: &str, call: &str) -> Option<Hearer> {
-        let (sender, receiver) = mpsc::sync_channel::<(String, String)>(HEAR_QUEUE);
+    pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, call: &str) -> Option<Hearer> {
+        let (sender, receiver) = mpsc::sync_channel::<Said>(HEAR_QUEUE);
         let factory = Arc::clone(factory);
         let owner = moqui_core::edge::media::room_owner(room);
         let call_id = call.to_string();
         let spawned = std::thread::Builder::new()
             .name("moqui-rtc-assist-hear".to_string())
             .spawn(move || {
-                for (leg, text) in receiver {
+                for Said { leg, text, ask } in receiver {
                     let context = factory.new_context();
                     let _entered = context.enter();
                     let _authz = context.disable_authz();
-                    let parameters = BTreeMap::from([
+                    let mut parameters = BTreeMap::from([
                         ("callSessionId".to_string(), Value::string(&call_id)),
                         ("callLegId".to_string(), Value::string(&leg)),
                         ("text".to_string(), Value::string(&text)),
                     ]);
+                    if let Some(ask) = &ask {
+                        parameters.insert("askKind".to_string(), Value::string(ask));
+                    }
                     let heard = moqui_core::edge::owner::with(owner.clone(), || service(HEAR_SERVICE, &parameters));
                     if let Err(error) = heard {
                         tracing::warn!(
@@ -1097,6 +1128,22 @@ impl Hearer {
             Err(error) => {
                 tracing::error!("Assist in call {call}: its hearing thread did not start: {error}");
                 None
+            }
+        }
+    }
+
+    /// What was said, to be heard in its turn. One dropped is logged; false when the hearing ended.
+    pub(crate) fn hear(&self, call: &str, said: Said) -> bool {
+        let leg = said.leg.clone();
+        match self.sender.try_send(said) {
+            Ok(()) => true,
+            Err(mpsc::TrySendError::Full(_)) => {
+                tracing::warn!("Assist in call {call}: what leg {leg} said was dropped, {HEAR_QUEUE} wait to be heard");
+                true
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                tracing::warn!("Assist in call {call}: what leg {leg} said was dropped, its hearing ended");
+                false
             }
         }
     }
@@ -1179,21 +1226,13 @@ impl Outside for NodeOutside {
             self.hearer = Hearer::start(&self.factory, &self.room, &self.call);
         }
         let Some(hearer) = &self.hearer else { return };
-        match hearer.sender.try_send((leg.to_string(), text.to_string())) {
-            Ok(()) => {}
-            Err(mpsc::TrySendError::Full(_)) => {
-                tracing::warn!(
-                    "Assist in call {}: what leg {leg} said was dropped, {HEAR_QUEUE} wait to be heard",
-                    self.call
-                );
-            }
-            Err(mpsc::TrySendError::Disconnected(_)) => {
-                tracing::warn!(
-                    "Assist in call {}: what leg {leg} said was dropped, its hearing ended",
-                    self.call
-                );
-                self.hearer = None;
-            }
+        let said = Said {
+            leg: leg.to_string(),
+            text: text.to_string(),
+            ask: None,
+        };
+        if !hearer.hear(&self.call, said) {
+            self.hearer = None;
         }
     }
 }

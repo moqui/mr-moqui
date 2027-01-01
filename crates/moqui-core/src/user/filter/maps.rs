@@ -101,8 +101,8 @@ pub(super) fn evaluate(
     if let Some(key) = &key {
         let kept = kept_answer(facade, entity_name, key, |answer, entities, rest| {
             if grounds::wanted() {
-                // one that was made while no page asked what it reads is made again
-                grounds::rests_on(rest?);
+                // one that was made while no page asked what it reads is made again, and one whose date has come
+                grounds::rests_on(rest.filter(|rest| !rest.is_over())?);
             }
             for entity in entities {
                 note_entity_read(entity);

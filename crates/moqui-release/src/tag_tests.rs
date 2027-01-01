@@ -106,6 +106,19 @@ fn a_release_is_tagged_only_when_every_repository_is_ready_and_pushed_only_when_
 }
 
 #[test]
+fn the_git_heads_version_is_not_tagged() {
+    let root = fixture_tree("tag-head");
+    let opts = Options {
+        version: Some("0.1.0-head".to_string()),
+        push: false,
+        sign: false,
+    };
+    let err = run(&root, &opts).unwrap_err();
+    assert!(err.contains("0.1.0-head is the git head's version"), "{err}");
+    assert_eq!(sh_git(&root, &["tag", "-l"]), "");
+}
+
+#[test]
 fn only_a_major_or_minor_release_gets_a_branch() {
     let v = |s| semver::Version::parse(s).unwrap();
     assert_eq!(release_branch(&v("2.1.0")).as_deref(), Some("release2.1"));

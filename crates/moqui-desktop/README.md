@@ -12,7 +12,7 @@ a remote server (configuration 3, MD3 and MD4).
   and SSH are off at first in both, and search runs on Postgres.
 - The window shows a splash page, then the node's `/qapps`. Links to other sites, and `mailto:`, `tel:` and `sip:`
   links, open in the system browser or handler.
-- Closing the window hides it to the tray, which a notification says the first time (`closed-told` in the config
+- Every window has tabs of the app's pages ([Windows and tabs](#windows-and-tabs)). Closing the main window hides it to the tray, which a notification says the first time (`closed-told` in the config
   directory); a left click on the tray icon (on macOS the menu's Show MR Moqui) brings it back. Quit (tray menu or ⌘Q)
   stops the node and its Postgres.
 
@@ -36,7 +36,7 @@ process.
 
 - **The sidecar binary:** `MOQUI_DESKTOP_MOQUI`; in a development run `target/release/moqui`, else
   `target/debug/moqui` (`./moq build`); in a bundle, `moqui` beside the app's executable (`bundle.externalBin`), which
-  the .deb installs as `/usr/bin/moqui`.
+  the .deb installs as `/usr/bin/moqui` (the Flatpak, made from it, has them side by side).
 - **Start:** `MOQUI_RUNTIME` and the listen properties as `-D` arguments; started at its `Listening on` line once
   `/health` answers ready. Its output goes to the app's log. It runs in a process group of its own, so a ctrl-c to the
   app's group reaches only the app.
@@ -106,6 +106,9 @@ the node's router in this process (`moqui_host::in_process`), on worker threads 
   sidecar): the Dev AIDE (`/qapps/dev`) and the example component load from the bundle's `components/dev`, and the
   browser terminal offers the command line and shells, local to this computer. Off by default, when the conf says
   (production for a bundle). The default build carries the dev tools (`devtools`); a build without them has no item.
+  In a Flatpak they need the home folder and programs outside the sandbox, which only the person can give the app: the
+  item first shows the command that does, and turning them off, or a start with them off, takes it back
+  (`src/os/flatpak.rs`).
 - **PDF:** where the node finds no Chromium of its own (`screen-facade/pdf@chromium-path`, `runtime/chromium` or an installed one),
   it prints on the app's own CEF (`src/pdf.rs`): a hidden window with no capability, driven over the DevTools Protocol
   with the server's page sequence (`moqui_host::pdf::print_page`), its requests failed. The bundle carries Chromium's
@@ -154,7 +157,7 @@ The node and a signed-in remote app window get `moquiDesktop.printing` with `set
 The host fetches each allowed shipment file with the account's credentials. PNG needs the physical
 width and height. Automatic jobs use the issued label ID once per account on the workstation. An
 uncertain submission requires checking the queue before manually reprinting. A queue receipt
-confirms submission only. Web tabs and the bundled client home have no desktop printing command.
+confirms submission only. Websites in tabs and the bundled client home have no desktop printing command.
 
 ## Client of a server
 
@@ -240,18 +243,31 @@ shows, never a server's page.
   page by `moqui.call.hostAction`, so the page owns the call and its media; only the mini window's page may call its
   `call_mini_*` commands.
 
-## Web tabs
+## Windows and tabs
 
-Choose "Web tabs…" from the tray (the menu bar icon on macOS) to open a first tab or change where links open.
-Links to other sites open in the system browser by default.
+What the user sees is in [Desktop-Client, Windows and tabs](../../docs/ui/Desktop-Client.md#windows-and-tabs). Windows are
+`main` and `win-<n>`; each has a strip, the webview `chrome` or `chrome-win-<n>` (`splash/chrome.html`). A webview's label
+says what its page may do: `main` (Home), `page-<n>` (the node's page in a tab), `remote-<n>` (a client's server's) and
+`web-<n>` (a website, nothing).
+
+- `src/pages.rs`: opens MR Moqui's pages in tabs and windows, their capability, links that ask for a new window, closing
+  (the page is asked, and its tab goes once CEF has closed it), moving a tab.
+- `src/browser/mod.rs`: the tabs of each window, the layout and what is in front; `keys.rs`: the keys, which a page of the
+  app gets first.
+- Home stays covered behind a tab in front, never hidden, so calls and timers go on; the other tabs behind are hidden.
+
+## Websites in tabs
+
+Off until the user turns it on (`websites` in `browser/settings.json`; `store::migrate` keeps it for who used web tabs
+before the setting). Links to other sites open in the system browser by default even then.
 
 `src/browser/` ([Autofill-Tools §3.1 to §3.3](../../plans/archive/Autofill-Tools.md#31-web-tabs-in-the-desktop-app)): web
-pages in child webviews `web-<n>` of the main window, under the chrome (`browser/chrome.rs`, `splash/chrome.html`, its
+pages in child webviews `web-<n>` of any window, under its chrome (`browser/chrome.rs`, `splash/chrome.html`, its
 `browser_*` commands its webview's alone). A tab is built `web_content` (the patched runtime: no initialization script,
 IPC, app scheme or drag-drop bridge; certificate errors cancel) with a request filter (`browser/guard.rs`: no
 `*.localhost` name, not the node's loopback port), its own profile (`web-<profile>`, a direct child of the cache folder,
 or incognito for a private tab) and its new windows tabs. The runtime's hooks (`web_hooks`, `browser/site.rs`) give the
-chrome a tab's keys before the page (⌘F or Ctrl+F finds, ⌘L, ⌘T, ⌘W), the find's count, its permission requests with
+chrome a website's keys before the page (⌘F or Ctrl+F finds, ⌘L, ⌘N, ⌘T, ⌘W, the tab keys), the find's count, its permission requests with
 their origin (camera, microphone and location asked in the chrome, answered once, for the site or blocked, kept in the
 profile's `permissions.json`; anything else refused) and a server's HTTP authentication (the vault's sign-ins for that
 origin, or typed). An account's tabs close when it signs out. On macOS the render processes are the
@@ -261,7 +277,7 @@ covers the app's webview under the tab in front, never hides it, or shows it as 
 `moqui-browse` and opens its tray, or the screen of a count, and goes back when the column ends). Links of the app's pages to the web (`lib.rs stays_in_app`, `client/windows.rs
 stays_on`) open in the system browser unless the setting says a tab (off by default, with a warning beside it: the
 tabs' Chromium can fall behind its security releases). History, bookmarks and the settings are JSON
-under `browser/` in the config folder (`browser/store.rs`). No tabs where Chromium's sandbox is off
+under `browser/` in the config folder (`browser/store.rs`). No website opens in a tab where Chromium's sandbox is off
 (`os::sandbox::web_tabs_allowed`). A webview is made and a window asked off the main thread: every command of the
 tools and the browser is async, as a getter called from an IPC command on the main thread waits on itself.
 
@@ -343,7 +359,7 @@ backup, Save backup key…, and the last backup's time. The folder and whether t
   again and logs the answer. A nightly backup missed in a sleep runs once soon after the wake.
 
 The dialogs are `rfd`; on Linux they need the desktop portal (or zenity or kdialog), one of which the `.deb` depends on
-(`tauri.conf.json`).
+(`tauri.conf.json`); the Flatpak has zenity.
 
 ## Signing and updates
 
@@ -357,7 +373,7 @@ bundles are unsigned (the macOS app signed ad hoc) and the app has no updater.
 - **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (from `cargo tauri signer generate`) and `MOQUI_DESKTOP_UPDATER_ENDPOINT`
   (https URLs), with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to sign the artifacts. When
   the release check finds a newer release the feed is asked; installing stops the node first, replaces the app and its
-  sidecar, and restarts (`src/updates.rs`). An app installed from a `.deb` or `.rpm` does not replace itself: it opens
+  sidecar, and restarts (`src/updates.rs`). An app installed from a Flatpak, a `.deb` or an `.rpm` does not replace itself: it opens
   the release page.
 - **The release check** is in every build: the tray's "Check for updates…" and "Check for updates daily" (on by
   default) compare the app's version with the latest `v*` tag of the release repository
@@ -397,7 +413,8 @@ runtime. A release build looks for no runtime in its working directory or beside
 the computer (SEC-CLI-91), so an AppImage runs on a checkout's runtime and its database only with `MOQUI_RUNTIME` set.
 
 A bundled app keeps its runtime in the app data directory (`~/Library/Application Support/org.moqui.desktop/runtime` on
-macOS, `~/.local/share/org.moqui.desktop/runtime` on Linux):
+macOS, `~/.local/share/org.moqui.desktop/runtime` on Linux, `~/.var/app/org.moqui.desktop/data/org.moqui.desktop/runtime`
+in a Flatpak):
 
 - The components and conf are links into the app's resources, so an upgrade replaces them.
 - The database, `.env` (with the node's generated secrets), logs and the rest are written there and kept across
@@ -405,9 +422,10 @@ macOS, `~/.local/share/org.moqui.desktop/runtime` on Linux):
 - The Postgres socket is in `moqui-pg-<hash>` under the temp directory. The data directory's path has a space, and the
   embedded Postgres cannot take one for its socket (`socket_dir_for` in `crates/moqui-drivers/src/embedded.rs`).
 
-The Linux `.deb` installs `chrome-sandbox` setuid root. An AppImage needs a usable user namespace or an external
+The Flatpak's launcher gives Chromium its process sandbox through zypak ([Build-Test, The
+Flatpak](../../docs/Build-Test.md#the-flatpak)); the `.deb` installs `chrome-sandbox` setuid root. An AppImage needs a usable user namespace or an external
 sandbox helper ([Build-Test](../../docs/Build-Test.md#desktop-app)). On Windows this runtime lacks a sandbox broker.
-When Chromium starts without its process sandbox, the app disables web tabs, shows a warning once per config directory
+When Chromium starts without its process sandbox, the app opens no website in its tabs, shows a warning once per config directory
 (`src/os/sandbox.rs`, the file `sandbox-warned`) and logs it at every start.
 
 ## Test

@@ -159,11 +159,12 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `runtime/components/base/framework/service/org/moqui/impl/UserServices.xml` | derive, hash, random | Password hashes and one-time codes, by `ec.user` |
 | `runtime/components/base/framework/service/org/moqui/public/Account.js` | derive, hash, random | The codes and passwords of the public account pages, by `ec.user` |
 | `runtime/components/base/framework/service/org/moqui/resource/FileServices.xml` | sign, derive, hash, random | The password of a shared link, and the grant it gives |
-| `runtime/components/base/webroot/screen/webroot/js/MoquiLib.js` | encrypt, random | Seals drafts and unsent messages in the browser (AES-256-GCM) |
+| `runtime/components/base/webroot/screen/webroot/js/MoquiLib.js` | encrypt, random | Seals drafts, unsent messages and changes that wait for a network in the browser (AES-256-GCM) |
 | `runtime/components/base/webroot/screen/webroot/js/WebrootBookReader.js` | random | The key of a note in a book, by which one that is sent twice is one (96 random bits) |
 | `runtime/components/base/webroot/screen/webroot/js/WebrootCrypto.js` | encrypt, derive, hash, random | End to end encrypted chat: the browser's Olm machine, its store and files |
 | `runtime/components/base/webroot/screen/webroot/js/WebrootMediaMarks.js` | random | The key of a bookmark or note that a page makes, by which one that is sent twice is one (96 random bits) |
 | `runtime/components/base/webroot/screen/webroot/js/WebrootMediaProgress.js` | random | The key by which the places of one person's browsers are told apart, made for the account and gone with a sign-out (128 random bits) |
+| `runtime/components/base/webroot/screen/webroot/js/WebrootPageQueue.js` | random | The key of a change that waits in a page, by which one that is sent twice is done once (96 random bits) |
 | `runtime/components/base/webroot/screen/webroot/js/WebrootSFrame.js` | encrypt, sign, derive | End to end encrypted calls (SFrame: AES-128-GCM, HKDF) |
 
 ## Digests and random values
@@ -254,7 +255,7 @@ tokens, nonces), by directory.
 - `crates/moqui-ml-helper/src/api`: `keys.rs` hash
 - `crates/moqui-ml-helper/src/standalone`: `mod.rs` hash; `pull.rs` hash; `scripts.rs` hash
 - `crates/moqui-ml-meta/src/store`: `checked.rs` hash; `hand.rs` hash; `mod.rs` hash; `shared.rs` hash
-- `crates/moqui-ml/src/js`: `library.rs` hash; `weights.rs` hash
+- `crates/moqui-ml/src/js`: `files.rs` hash; `library.rs` hash; `weights.rs` hash
 - `crates/moqui-ml/src/ops/qwen4/vision`: `held.rs` hash; `prepare.rs` hash
 - `crates/moqui-ml/src/session`: `engine.rs` hash; `worker.rs` hash
 - `crates/moqui-ml/src/weights`: `cache.rs` hash; `mod.rs` hash
@@ -274,6 +275,7 @@ tokens, nonces), by directory.
 - `crates/tauri-plugin-sim-sms/android/src/main/java/org/moqui/simsms`: `SimNotifications.kt` random
 - `crates/tauri-plugin-sim-sms/src`: `entry.rs` random; `keys.rs` hash; `share.rs` random; `state.rs` random
 - `runtime/components/base/basic-comms/service/org/moqui/comms`: `BoardFile.js` random; `ChatScreenServices.xml` hash
+- `runtime/components/base/framework/ml/lib`: `minicpm_live.js` hash; `minicpm_o.js` hash
 - `runtime/components/base/framework/service/org/moqui`: `OperationReceipt.js` hash
 - `runtime/components/base/framework/service/org/moqui/admin`: `Access.js` hash; `ConfigurationConnections.js` hash; `ConfigurationProviders.js` hash; `DataTransferBatch.js` random; `DataTransferExports.js` random; `DataTransferLib.js` hash
 - `runtime/components/base/framework/service/org/moqui/call`: `CallRecordings.js` hash; `Calls.js` hash, random; `MeetingBoardAccess.js` hash

@@ -17,7 +17,8 @@ use super::*;
 const SKILL: &str = "moqui.agent.AgentSkill";
 
 fn agents_run(installed: &Held, skills: &[&str], lessons: &[&str]) -> (File, Journal, Sink) {
-    let (set, mut mapper) = frozen("java-agents", "agents", agents::prepare(installed));
+    let mut probe = MemorySource::new(agents::mappings().into_iter().map(|m| (m.table, vec![])).collect());
+    let (set, mut mapper) = frozen("java-agents", "agents", agents::prepare(&mut probe, installed).unwrap());
     let tables: Vec<_> = set
         .mappings
         .iter()
@@ -43,6 +44,13 @@ fn site_skill(id: &str, name: &str, body: &str) -> (&'static str, ValueMap) {
         SKILL,
         named(&fields, &format!("skillId={id} skillName={name} body={body}")),
     )
+}
+
+#[test]
+fn a_java_without_the_agent_tools_has_nothing_to_import() {
+    let nothing = Held(vec![]);
+    let (mappings, _) = agents::prepare(&mut MemorySource::new(vec![]), &nothing).unwrap();
+    assert!(mappings.is_empty());
 }
 
 #[test]

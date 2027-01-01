@@ -20,6 +20,7 @@
 
 mod autostart;
 mod entries;
+pub(crate) mod flatpak;
 mod handlers;
 mod instance;
 pub(crate) mod links;
@@ -69,6 +70,14 @@ fn state() -> MutexGuard<'static, State> {
 struct TrayItems {
     autostart: Option<CheckMenuItem<tauri::DynRuntime>>,
     default_handler: Option<MenuItem<tauri::DynRuntime>>,
+}
+
+/// Before Tauri starts, in a Flatpak: whether this launch ends for one with less access ([`flatpak::dropped_host_access`]).
+pub(crate) fn starts_again_with_less() -> bool {
+    socket_path()
+        .as_deref()
+        .and_then(Path::parent)
+        .is_some_and(flatpak::dropped_host_access)
 }
 
 /// Before Tauri starts: whether this launch runs the app. When the app already runs, this hands it the launch's
@@ -160,7 +169,7 @@ pub(crate) fn opened(app: &AppHandle, links: Vec<Url>) {
             crate::client::open_page(app, &page);
             return;
         }
-        // the app's own webview, which with web tabs open is one of the main window's several
+        crate::browser::show_app_page(app);
         if let Some(main) = app.get_webview("main") {
             if let Err(err) = main.eval(shell_script(&page, &comms_root())) {
                 tracing::warn!("A {}: link did not open: {err}", link.scheme());
@@ -384,7 +393,7 @@ pub(crate) fn add_tray_items(app: &AppHandle, menu: &Menu<tauri::DynRuntime>) ->
     } else {
         None
     };
-    let default_handler = if handlers::SUPPORTED {
+    let default_handler = if handlers::supported() {
         Some(MenuItem::with_id(
             app,
             DEFAULT_HANDLER_ITEM,
@@ -418,15 +427,19 @@ pub(crate) fn add_tray_items(app: &AppHandle, menu: &Menu<tauri::DynRuntime>) ->
 pub(crate) fn on_menu_event(app: &AppHandle, id: &str) -> bool {
     match id {
         AUTOSTART_ITEM => {
-            let on = !autostart::enabled();
-            if let Err(err) = autostart::set_enabled(on) {
-                tracing::error!("Could not turn start at login {}: {err}", if on { "on" } else { "off" });
-            }
-            if let Some(items) = app.try_state::<TrayItems>() {
-                if let Some(item) = &items.autostart {
-                    let _ = item.set_checked(autostart::enabled());
+            let app = app.clone();
+            // in a Flatpak the desktop may ask the person first: not on the event loop
+            std::thread::spawn(move || {
+                let on = !autostart::enabled();
+                if let Err(err) = autostart::set_enabled(on) {
+                    tracing::error!("Could not turn start at login {}: {err}", if on { "on" } else { "off" });
                 }
-            }
+                if let Some(items) = app.try_state::<TrayItems>() {
+                    if let Some(item) = &items.autostart {
+                        let _ = item.set_checked(autostart::enabled());
+                    }
+                }
+            });
             true
         }
         DEFAULT_HANDLER_ITEM => {

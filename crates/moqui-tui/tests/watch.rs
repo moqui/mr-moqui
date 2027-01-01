@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use moqui_tui::{
     Choice, ConfirmKind, Key, KeyPress, LinkCall, LinkError, Look, Mark, Overlay, Push, Reply, ScreenLink, ScreenModel,
-    Session, ShellInfo, TabAsk, TransitionOutcome, Watched, WATCH_TOPIC,
+    Session, ShellInfo, TabAsk, TransitionOutcome, Watched, Window, WATCH_TOPIC,
 };
 use serde_json::{json, Value};
 
@@ -358,6 +358,263 @@ fn what_is_no_news_to_the_user_is_not_told() {
     tell(&mut session, &once, json!({}));
     assert_eq!(once.looks(), 0);
     assert_eq!(changed(&session), "Changed, F5 reads it");
+}
+
+/// The server says that it cannot tell what comes into a list of the screen, which is to be looked at each two minutes.
+fn hold(session: &mut Session, server: &Server) {
+    let (tab, scope, _) = part(server);
+    push(
+        session,
+        json!({ "watch": "hold", "tab": tab, "member": "", "expire": 15, "missing": [], "look": { scope: 120 } }),
+    );
+}
+
+fn at(session: &mut Session, server: &Server, seconds: u64) {
+    session.on_time(Instant::now() + Duration::from_secs(seconds));
+    session.run_now(server);
+}
+
+/// A server whose screen has the name in no form, as a list has its rows.
+fn lists() -> Server {
+    let server = Server::new();
+    *server.reads_only.lock().unwrap() = true;
+    server
+}
+
+/// A list that nobody can tell of is looked at by the clock while the session is in use. Nothing is said when nothing is
+/// another, and else that the screen changed, without who or what; it is not shown before the user asks for it.
+#[test]
+fn a_list_that_nobody_tells_of_is_looked_at_by_the_clock() {
+    let server = lists();
+    let mut session = open(&server);
+    at(&mut session, &server, 121);
+    assert_eq!(server.looks(), 0, "the server named no such part");
+    hold(&mut session, &server);
+    at(&mut session, &server, 88);
+    assert_eq!(server.looks(), 0);
+    for looks in 1..=10 {
+        at(&mut session, &server, 121);
+        assert_eq!((server.looks(), changed(&session)), (looks, String::new()));
+    }
+    // news are looked at as soon as if it had not been looked at at all
+    let (_, _, load) = part(&server);
+    hears(&mut session, &server, load, json!({ "changed": true }), 1_750);
+    assert_eq!(server.looks(), 11);
+
+    *server.name.lock().unwrap() = "Wall".to_string();
+    at(&mut session, &server, 121);
+    assert_eq!((server.looks(), changed(&session)), (12, String::new()));
+    at(&mut session, &server, 1);
+    assert_eq!(server.looks(), 13, "seen twice before it counts");
+    assert_eq!(changed(&session), "Changed, F5 reads it");
+    assert!(shown(&session).contains("Fence") && !shown(&session).contains("Wall"));
+    assert!(server.people_asked().is_empty());
+    press(&mut session, &server, Key::F(5));
+    assert!(shown(&session).contains("Wall") && changed(&session).is_empty());
+}
+
+/// Who does not use the terminal, or does not see it, asks for nothing; nor is a screen asked for that is another at each of
+/// three looks and the ones right after them, or that writes as it is made.
+#[test]
+fn a_look_by_the_clock_is_left_out_where_it_is_of_no_use() {
+    let server = lists();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    session.set_window(Window::Hidden);
+    at(&mut session, &server, 121);
+    assert_eq!(server.looks(), 0, "out of view");
+    session.set_window(Window::Shown);
+    at(&mut session, &server, 121);
+    assert_eq!(server.looks(), 1);
+    at(&mut session, &server, 301);
+    assert_eq!(server.looks(), 1, "nobody used it for five minutes");
+
+    let restless = lists();
+    let mut session = open(&restless);
+    hold(&mut session, &restless);
+    for name in ["Wall", "Gate", "Hedge", "Moat"] {
+        for (more, seconds) in [("", 121), (" and more", 1)] {
+            *restless.name.lock().unwrap() = format!("{name}{more}");
+            at(&mut session, &restless, seconds);
+        }
+    }
+    assert_eq!((restless.looks(), changed(&session)), (6, String::new()));
+    // news of it count as before
+    let (_, _, load) = part(&restless);
+    hears(&mut session, &restless, load, json!({ "changed": true }), 1_750);
+    at(&mut session, &restless, 1);
+    assert_eq!(
+        (restless.looks(), changed(&session).as_str()),
+        (8, "Changed, F5 reads it")
+    );
+
+    let refuses = lists();
+    let mut session = open(&refuses);
+    hold(&mut session, &refuses);
+    *refuses.mark.lock().unwrap() = Mark::Refused;
+    for _ in 0..3 {
+        at(&mut session, &refuses, 121);
+    }
+    assert_eq!((refuses.looks(), changed(&session)), (1, String::new()));
+}
+
+/// Two rows that come within a moment, one before a look and one before the one right after it, are no screen that is another
+/// each time: they are told with the next look by the clock, and with the third one after news.
+#[test]
+fn two_rows_within_a_moment_are_told() {
+    let two = |by_news: bool| {
+        let server = lists();
+        let mut session = open(&server);
+        hold(&mut session, &server);
+        *server.name.lock().unwrap() = "Wall".to_string();
+        if by_news {
+            let (_, _, load) = part(&server);
+            hears(&mut session, &server, load, json!({ "changed": true }), 1_750);
+        } else {
+            at(&mut session, &server, 121);
+        }
+        *server.name.lock().unwrap() = "Wall, Gate".to_string();
+        at(&mut session, &server, 1);
+        assert_eq!((server.looks(), changed(&session)), (2, String::new()));
+        (server, session)
+    };
+    let (server, mut session) = two(false);
+    at(&mut session, &server, 121);
+    at(&mut session, &server, 1);
+    assert_eq!(
+        (server.looks(), changed(&session).as_str()),
+        (4, "Changed, F5 reads it")
+    );
+    let (server, mut session) = two(true);
+    at(&mut session, &server, 1);
+    assert_eq!(
+        (server.looks(), changed(&session).as_str()),
+        (3, "Changed, F5 reads it")
+    );
+}
+
+/// Two changes of numbers within the 40 seconds look like a clock that runs. News are told all the same, and without any the
+/// next look finds that the numbers stand still.
+#[test]
+fn numbers_that_changed_twice_are_told() {
+    let twice = || {
+        let server = lists();
+        *server.name.lock().unwrap() = "Fence 5".to_string();
+        let mut session = open(&server);
+        hold(&mut session, &server);
+        for (name, seconds) in [("Fence 6", 121), ("Fence 7", 41)] {
+            *server.name.lock().unwrap() = name.to_string();
+            at(&mut session, &server, seconds);
+        }
+        assert_eq!((server.looks(), changed(&session)), (2, String::new()));
+        (server, session)
+    };
+    let (server, mut session) = twice();
+    *server.name.lock().unwrap() = "Fence 8".to_string();
+    let (_, _, load) = part(&server);
+    hears(&mut session, &server, load, json!({ "changed": true }), 1_750);
+    at(&mut session, &server, 1);
+    assert_eq!(
+        (server.looks(), changed(&session).as_str()),
+        (4, "Changed, F5 reads it")
+    );
+    let (server, mut session) = twice();
+    at(&mut session, &server, 121);
+    assert_eq!(
+        (server.looks(), changed(&session).as_str()),
+        (3, "Changed, F5 reads it")
+    );
+}
+
+/// The hours of a clock that runs are others at each look and say nothing: numbers alone are looked at again after a while, and
+/// where they went on the rest is what counts from then on. A row that comes beside them is told, and a number that stays another.
+#[test]
+fn numbers_that_run_on_are_no_change() {
+    let look = |session: &mut Session, server: &Server, name: &str, seconds: u64| {
+        *server.name.lock().unwrap() = name.to_string();
+        at(session, server, seconds);
+        changed(session)
+    };
+    let told = "Changed, F5 reads it";
+    let server = lists();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    assert_eq!(
+        look(&mut session, &server, "Fence 1.53 h", 121),
+        "",
+        "not a number alone"
+    );
+    assert_eq!(look(&mut session, &server, "Fence 1.53 h", 1), told);
+    press(&mut session, &server, Key::F(5));
+    hold(&mut session, &server);
+    assert_eq!(look(&mut session, &server, "Fence 1.56 h", 121), "");
+    assert_eq!(server.looks(), 3);
+    assert_eq!(look(&mut session, &server, "Fence 1.56 h", 1), "");
+    assert_eq!(server.looks(), 3, "not at once");
+    // it is known to run from the second on, and looked at once in each period
+    for (at, hours, looks) in [(41, "1.58", 4), (121, "1.61", 5), (41, "1.63", 5), (121, "1.65", 6)] {
+        assert_eq!(look(&mut session, &server, &format!("Fence {hours} h"), at), "");
+        assert_eq!(server.looks(), looks, "{hours}");
+    }
+    assert_eq!(look(&mut session, &server, "Fence 1.68 h, Wall 2 h", 121), "");
+    assert_eq!(look(&mut session, &server, "Fence 1.69 h, Wall 2 h", 1), told);
+
+    let server = lists();
+    *server.name.lock().unwrap() = "Fence 5".to_string();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    assert_eq!(look(&mut session, &server, "Fence 6", 121), "");
+    assert_eq!(look(&mut session, &server, "Fence 6", 41), told);
+    // a row that comes between the two looks
+    press(&mut session, &server, Key::F(5));
+    hold(&mut session, &server);
+    assert_eq!(look(&mut session, &server, "Fence 7", 121), "");
+    assert_eq!(look(&mut session, &server, "Fence 7, Wall", 41), "");
+    assert_eq!(look(&mut session, &server, "Fence 7, Wall", 1), told);
+}
+
+/// The record of a form is told of by itself: a look by the clock says nothing of it, and does not take it for seen.
+#[test]
+fn a_look_by_the_clock_leaves_a_form_to_its_news() {
+    let server = Server::new();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    *server.name.lock().unwrap() = "Wall".to_string();
+    at(&mut session, &server, 121);
+    at(&mut session, &server, 41);
+    assert_eq!((server.looks(), changed(&session)), (1, String::new()));
+    // of the load before the look: what is shown is still that one
+    let (_, _, load) = part(&server);
+    let mut news = by_ana();
+    news["load"] = json!(load - 1);
+    tell(&mut session, &server, news);
+    assert_eq!(changed(&session), "Changed, F5 reads it");
+}
+
+/// The time of a screen that writes as it is made runs out, as it cannot be registered again: the server is told no more that
+/// it is shown, else it would ask for it as for one it knows nothing of, and the user would read of a change nobody made.
+#[test]
+fn a_screen_that_cannot_be_registered_again_is_named_no_more() {
+    let server = lists();
+    let mut session = open(&server);
+    hold(&mut session, &server);
+    *server.mark.lock().unwrap() = Mark::Refused;
+    at(&mut session, &server, 121);
+    session.take_frames();
+    let named = |session: &mut Session| {
+        push(session, json!({ "watch": "open" }));
+        let said = session.take_frames();
+        said[0]["scopes"].as_array().unwrap().len()
+    };
+    assert_eq!((server.looks(), named(&mut session)), (1, 1));
+    // three minutes, of which the last two are for registering it again
+    push(
+        &mut session,
+        json!({ "watch": "hold", "tab": part(&server).0, "member": "", "expire": 3, "missing": [] }),
+    );
+    at(&mut session, &server, 61);
+    assert_eq!((server.looks(), named(&mut session)), (2, 0));
+    assert_eq!(changed(&session), "");
 }
 
 /// News of load `load` of the screen, `at` that many milliseconds from now.

@@ -13,10 +13,10 @@
  */
 
 //! The client's windows (plans/archive/Mobile-Desktop.md §4, "Remote applications and authentication"): the shell, the main
-//! window, on the `moqui-shell` origin with the shell's commands; and an app window (`remote-<n>`) for each server page
-//! opened from it, on the `moqui-app` origin with the sockets, the outbox and the drafts only. Each stays on its origin: a link elsewhere on the web
-//! opens in the system browser. An app window is one account's, named in its storage scope, and closes when the
-//! account changes or signs out. The comms app's screens the shell bundles (Chat, the Inbox, Compose, a call and the
+//! window's Home, on the `moqui-shell` origin with the shell's commands; and a tab (`remote-<n>`, an "app window" where the
+//! pages speak of it) for each server page opened from it, in any window, on the `moqui-app` origin with the sockets, the
+//! outbox and the drafts only. Each stays on its origin: a link elsewhere on the web opens in the system browser. A tab is
+//! one account's, named in its storage scope, and closes when the account changes or signs out. The comms app's screens the shell bundles (Chat, the Inbox, Compose, a call and the
 //! Dialer) are shown in the shell instead, from a link of the shell's, the OS (`mailto:`, `tel:`, `sip:`) or a notification
 //! ([`open_page`]).
 //!
@@ -26,12 +26,12 @@
 //! profile is deleted at the next start ([`forget_old_profiles`]), as Chromium holds its files while it runs.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use tauri::ipc::CapabilityBuilder;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, Webview, WebviewUrl, WebviewWindowBuilder};
+use tauri_runtime_cef::WebviewWindowBuilderCefExt;
 
 use moqui_client_tauri::shell_load::{nonce_script, ShellLoad};
 use moqui_client_tauri::{ClientState, ShellHost};
@@ -176,6 +176,7 @@ impl ShellHost for DesktopShell {
                 tracing::error!("The shell did not load: {err}");
             }
             crate::show_main(&self.app);
+            crate::browser::show_app_page(&self.app);
         }
     }
 
@@ -184,28 +185,46 @@ impl ShellHost for DesktopShell {
     }
 
     fn open_remote(&self, path: &str) -> Result<(), String> {
-        open_remote(&self.app, path)
+        open_remote(&self.app, super::SHELL_WINDOW, path)
     }
 
-    /// While the page's own window is in front, so that a page left open behind others brings the main window over
-    /// nothing; and with no call in the shell, which the sign-in would end. The window is asked for as a window: the
-    /// main one, which has the web tabs' webviews beside the shell's, is no "webview window" (`crate::show_main`).
+    /// While the page shows in front, in a window that has the keyboard, so that a page left open behind others brings
+    /// the main window over nothing; and with no call in the shell, which the sign-in would end.
     fn may_show_sign_in(&self, page: &str) -> bool {
-        let in_front = self
-            .app
-            .get_window(page)
-            .and_then(|window| window.is_focused().ok())
-            .unwrap_or(false);
+        let shows = crate::browser::tab_of(&self.app, page).map_or_else(
+            || page == super::SHELL_WINDOW && crate::browser::home_shows(&self.app),
+            |tab| crate::browser::is_front(&self.app, &crate::browser::window_of(&self.app, tab.id), tab.id),
+        );
+        let in_front = shows
+            && self
+                .app
+                .get_webview(page)
+                .and_then(|webview| webview.window().is_focused().ok())
+                .unwrap_or(false);
         in_front && crate::tools::call::live_json_of(&self.app).is_null()
     }
 
     fn back_to_page(&self, page: &str, _path: &str) {
-        self.show_shell(&moqui_client_tauri::shell_url(None, None));
-        if let Some(window) = self.app.get_webview_window(page) {
-            if let Err(err) = window.set_focus() {
-                tracing::debug!("The window that asked for a sign-in is not in front: {err}");
+        let shell = moqui_client_tauri::shell_url(None, None);
+        let Some(tab) = crate::browser::tab_of(&self.app, page) else {
+            self.show_shell(&shell);
+            return;
+        };
+        if let Some(window) = self.app.get_webview("main") {
+            if let Err(err) = window.navigate(shell) {
+                tracing::error!("The shell did not load: {err}");
             }
         }
+        let app = self.app.clone();
+        tauri::async_runtime::spawn(async move {
+            let window = crate::browser::window_of(&app, tab.id);
+            crate::browser::select(&app, &window, Some(tab.id));
+            if let Some(window) = app.get_window(&window) {
+                if let Err(err) = window.set_focus() {
+                    tracing::debug!("The page that asked for a sign-in is not in front: {err}");
+                }
+            }
+        });
     }
 
     fn open_external(&self, url: &Url) {
@@ -454,6 +473,7 @@ fn keep_for_shell(app: &AppHandle, path: String, poke: bool) {
         }
     }
     crate::show_main(app);
+    crate::browser::show_app_page(app);
 }
 
 /// Whether an app window of `window_account` may have the shell show `path`: a comms screen the shell shows, under that
@@ -481,7 +501,10 @@ fn shell_path_for(
 /// that account only while it is current.
 #[tauri::command(async)]
 pub(crate) fn open_in_shell(app: AppHandle, webview: tauri::Webview, path: String) -> Result<(), String> {
-    let client = app.try_state::<Client>().ok_or("Not a client of a server")?;
+    // a node's page in a tab: Home shows it
+    let Some(client) = app.try_state::<Client>() else {
+        return crate::pages::open_in_home(&app, &webview, &path);
+    };
     let label = webview.label().to_string();
     let window_account = moqui_lib::sync::lock(&client.windows)
         .iter()
@@ -557,7 +580,9 @@ pub(crate) fn shell_window(app: &AppHandle) -> tauri::Result<()> {
         let _ = stays_on(&url, SHELL_ORIGIN);
         NewWindowResponse::Deny
     })
+    .web_hooks(crate::pages::hooks(app, super::SHELL_WINDOW))
     .build()?;
+    crate::browser::chrome::begin(app, super::SHELL_WINDOW);
     Ok(())
 }
 
@@ -651,14 +676,13 @@ pub(crate) fn forget_old_profiles(app: &AppHandle, kept: &[String]) {
     }
 }
 
-/// Open `path` of the current account's server (`/qapps/...`) in a new app window, in the account's own browser
-/// profile ([`profile_dir`]).
+/// Open `path` of the current account's server (`/qapps/...`) in a new tab in front in `at`, in the account's own browser
+/// profile ([`profile_dir`]). Never on the main thread.
 ///
 /// # Errors
 ///
-/// Returns an error for a path that is not one on the server, with no account signed in, or when the window does not
-/// open.
-pub(crate) fn open_remote(app: &AppHandle, path: &str) -> Result<(), String> {
+/// Returns an error for a path that is not one on the server, with no account signed in, or when the tab does not open.
+pub(crate) fn open_remote(app: &AppHandle, at: &str, path: &str) -> Result<(), String> {
     let client = app.try_state::<Client>().ok_or("Not a client of a server")?;
     let (account, key) = client.core.current().ok_or("No account is signed in")?;
     if key.is_none() {
@@ -669,56 +693,44 @@ pub(crate) fn open_remote(app: &AppHandle, path: &str) -> Result<(), String> {
         return Err(format!("Not a path on the server: {trimmed}"));
     }
     let url = Url::parse(&format!("{APP_ORIGIN}{trimmed}")).map_err(|err| err.to_string())?;
-    let label = format!("remote-{}", client.next_window.fetch_add(1, Ordering::Relaxed));
+    let id = crate::browser::new_id(app)?;
+    let label = format!("remote-{id}");
     // the account's storage scope for the server's own scripts (MoquiLib scopedKey), and the storage of accounts deleted
-    // since an app window last opened, which this one clears once (bridge.js)
+    // since a page last opened, which this one clears once (bridge.js)
     let cleared = app
         .try_state::<ClientState>()
         .map(|state| state.take_cleared_for_app())
         .unwrap_or_default();
     let script = app_window_script(&account.id, &cleared)?;
-    let title = if account.server_name.is_empty() {
-        account.server.clone()
-    } else {
-        account.server_name.clone()
-    };
-    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
-        .title(format!("{title} — MR Moqui"))
-        .inner_size(1280.0, 860.0)
-        .min_inner_size(400.0, 300.0)
+    let opening = label.clone();
+    let builder = crate::pages::page(app, &label, &url)
         .initialization_script(script)
         .data_directory(profile_dir(&account.id))
-        .on_download(crate::bridge::on_download)
-        .on_permission_request(crate::bridge::on_permission)
-        .on_page_load(|window, payload| {
-            if payload.event() == PageLoadEvent::Started {
-                if let Some(client) = window.app_handle().try_state::<Client>() {
-                    client.core.sockets().close_for(window.label());
-                }
-            }
-        })
         .on_navigation(|url| stays_on(url, APP_ORIGIN))
-        .on_new_window(|url, _features| {
-            // a server page's new window (target=_blank, window.open) on the server: another app window
+        .on_new_window(move |url, features| {
+            // a server page's new window (target=_blank, window.open) on the server: a tab beside it, or a window when it
+            // asked for a size
             if goes(&url, APP_ORIGIN) == Goes::Here && url.origin().ascii_serialization() == APP_ORIGIN {
                 if let Some(app) = APP.get() {
-                    super::open_link(app, &url);
+                    match features.size() {
+                        Some(size) => crate::pages::open_sized(app, &url, Some(size)),
+                        None => crate::pages::open_beside(app, &opening, &url),
+                    }
                 }
             } else {
                 let _ = stays_on(&url, APP_ORIGIN);
             }
             NewWindowResponse::Deny
         });
-    // the window's account before its first request, which can come before build returns
-    moqui_lib::sync::lock(&client.windows).push((label.clone(), account.id));
-    if let Err(err) = builder.build() {
-        moqui_lib::sync::lock(&client.windows).retain(|(window, _)| window != &label);
-        return Err(format!("The window did not open: {err}"));
-    }
-    Ok(())
+    // the page's account before its first request, which can come before its webview is made
+    moqui_lib::sync::lock(&client.windows).push((label.clone(), account.id.clone()));
+    crate::pages::add(app, at, id, &account.id, builder).map_err(|err| {
+        moqui_lib::sync::lock(&client.windows).retain(|(page, _)| page != &label);
+        format!("The page did not open: {err}")
+    })
 }
 
-/// Close the app windows of an account, or of every account.
+/// Close the pages of an account in every window, or of every account.
 pub(crate) fn close_remotes(app: &AppHandle, account: Option<&str>) {
     let Some(client) = app.try_state::<Client>() else {
         return;
@@ -738,15 +750,20 @@ pub(crate) fn close_remotes(app: &AppHandle, account: Option<&str>) {
     }
     for label in closing {
         client.core.sockets().close_for(&label);
-        if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.destroy();
+        // at once, whatever the page would ask: the account has gone. The tab goes when its browser has (`pages::closed`)
+        if let Some(page) = app.get_webview(&label) {
+            let _ = page.with_webview(|platform| {
+                if let Some(cef) = platform.downcast_ref::<tauri_runtime_cef::Webview>() {
+                    cef.close_now();
+                }
+            });
         }
     }
     // the account's web tabs close with its windows: its profile's cookies go with the account (AT3)
     crate::browser::close_profile_tabs(app, account);
 }
 
-/// An app window closed: its sockets go, and it is no longer the account's. Its vault session locks, as a browser's
+/// A server's page closed: its sockets go, and it is no longer the account's. Its vault session locks, as a browser's
 /// worker goes with its tab (plans/archive/Vault-Instances.md §3.6).
 pub(crate) fn closed(app: &AppHandle, label: &str) {
     let Some(client) = app.try_state::<Client>() else {

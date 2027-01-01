@@ -95,6 +95,9 @@ fn project(table: &Table, row: &ValueMap) -> ValueMap {
 }
 
 impl SnapshotSource for MemorySource {
+    fn has_table(&mut self, schema: &str, name: &str) -> Result<bool, Error> {
+        Ok(self.data.iter().any(|(t, _)| t.schema == schema && t.name == name))
+    }
     fn table(&mut self, schema: &str, name: &str, columns: &[String], key: &[String]) -> Result<Table, Error> {
         let (source, rows) = self
             .data

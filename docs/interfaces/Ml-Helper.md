@@ -78,7 +78,7 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   2. Otherwise the server answers `welcome` with the version agreed (the highest both speak), which the helper checks is
   one of its own, then `configure`. A helper whose version or revision is not the server's (one left from another
   build) is used all the same; the server logs a warning naming both builds and how to rebuild it, once a process.
-- **The versions are 1 to 7** (each side speaks each). A new device or engine name reads (kept as it came, passed
+- **The versions are 1 to 8** (each side speaks each). A new device or engine name reads (kept as it came, passed
   over by a server that does not know it); a changed message or a changed meaning is a new version. Fields and messages
   added within version 1 (H-6: `ask_place`/`placed` and its `note`, a device's `bf16`, an admission refusal's `gpu`;
   `placed`'s `plan`) are optional on both sides. **Version 2** (H-7, plans/archive/ML-Helper.md H7) added a device's
@@ -98,7 +98,9 @@ break one. The supervisor reads the helper's output as bytes (`Framing::Bytes`) 
   naming the helper's build and `./moq build`, and text goes on as before: the server's scripts ask for what is new before
   they use it. **Version 6** is a helper that makes images and videos, which the server asks of no earlier one.
   **Version 7** is a helper that sends a call's chunks as its caller takes them (`taken`, [Calls](#calls)); to an earlier
-  one the server sends no `taken`.
+  one the server sends no `taken`. **Version 8** is a helper that holds live conversations (`hear` and `see`, with a
+  model of mode `live` or a chat model that holds them too,
+  [Built-In-Models, Live conversation](../ai/Built-In-Models.md#live-conversation)); the server opens none on an earlier one.
 
 ## Calls
 
@@ -167,8 +169,9 @@ serde's externally tagged form. Numbers cross finite: a NaN as 0, an infinity as
 ## Samples
 
 Samples never cross as JSON numbers. A request's PCM (16 kHz speech to text, as little-endian f32 or i16), a speech
-frame (24 kHz f32) and embeddings (f32, with each vector's length in the header) are the frame's payload, described in
-the header's `blob`. Past 64 MiB (a whole transcription's input reaches 115 MB) they cross as a new file in the spill
+frame (24 kHz f32), what a live conversation's own voice said (`heard`, 24 kHz f32), a picture it is shown (`see`, its
+file) and embeddings (f32, with each vector's length in the header) are the frame's payload, described in the header's
+`blob`. Past 64 MiB (a whole transcription's input reaches 115 MB) they cross as a new file in the spill
 directory, the runtime's `tmp/ml-helper` (made 0700): written without following a link, read only from that
 directory, and removed by the reader whether it reads the message or refuses it, and by the sender when the frame was
 not written.
@@ -178,7 +181,9 @@ not written.
 A chat's `call` may have images (`moqui_ml_proto::image`). Their files cross as they are, one after another in the
 frame's payload, with each one's length in the header's `blob` (kind `bytes`), never as base64 in the JSON. A message's
 content is then a list of parts, `{"type": "text", "text"}` and `{"type": "image", "image": n}`, `n` the image's place in
-the request.
+the request. For a model that hears, whose script says so (`hears`), a sound is one more of the request's files, named by
+`{"type": "audio", "audio": n}`, and a video is frames and a sound of them, `{"type": "video", "frames": [n, ...], "audio": n,
+"every": seconds}`. Any other model refuses a message with one: a template would leave it out in silence.
 
 - **Limits**, in that one module for the server, the helper's API, the frame's reader and the vision tower: 100 images a
   request, 20 MiB each and 23 MiB together, checked by both sides before anything is decoded; 64 megapixels and 30,000
@@ -322,6 +327,9 @@ moqui-ml-helper serve --listen 0.0.0.0:8090 --models /srv/models --model qwen3-4
   result, for a model whose vision file is here ([Standalone](#standalone)). The image is in the request, as a `data:`
   URL of a PNG, JPEG, GIF or WebP in base64. Nothing is fetched and no file is read: another URL is a 400
   `unsupported_image_url`, and one that does not read a 400 `invalid_image`. [Images](#images) has the limits.
+- **Sounds**: an `input_audio` part of Chat Completions, its `data` a WAV or Ogg Opus file in base64 (`format` `wav` or
+  `opus`), for a model that hears ([Built-In-Models](../ai/Built-In-Models.md#a-model-that-hears-too)). They count among the
+  images' limits. MP3 is a 400 `unsupported_audio`.
 - **Limits** (`src/api/mod.rs` `Limits`): moqui-ml-api's bounds on every route; a JSON body at most 8 MiB (a chat's 32
   MiB where a model served sees images) and a
   transcription's audio 10 MiB (413 past either, by `Content-Length` before a byte is read); a pending connection's

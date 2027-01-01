@@ -46,7 +46,7 @@ fn model(dir: &Path) -> Qwen4 {
         mtp: true,
         ..Placement::cpu()
     };
-    Qwen4::load_on(&dir.join(tiny::FILES[0]), &dir.join(tiny::FILES[1]), &placement).unwrap()
+    Qwen4::load_on(&dir.join(tiny::FILES[0]), Some(&dir.join(tiny::FILES[1])), &placement).unwrap()
 }
 
 /// An image of made-up embeddings, `name` its identity.
@@ -727,6 +727,28 @@ fn text_of(session: &Session) -> Result<Response, moqui_ml::session::SessionErro
         options: json!({"max_tokens": 4}),
         images: Vec::new(),
     })
+}
+
+/// A context lent to a conversation is no call's until it is given back, and one is always kept for the calls.
+#[test]
+fn a_model_keeps_a_context_for_its_calls() {
+    let dir = scratch("lend");
+    let js = common::js::runtime_of(&dir, moqui_ml::tensor::Device::Cpu, 512);
+    let files = json!({tiny::FILES[0]: dir.join(tiny::FILES[0]), tiny::FILES[1]: dir.join(tiny::FILES[1])});
+    let said = js.json(&format!(
+        "const Q = ec.ml.require('qwen4.js');
+         const model = Q.load({{files: {files}}}, {{device: 'cpu', max_tokens: 512, contexts: 3, engram_cache_mb: 0}});
+         const running = () => model.slots.filter((slot) => slot.running).length;
+         const [one, two] = [Q.lend(model), Q.lend(model)];
+         const out = [running()];
+         try {{ Q.lend(model) }} catch (e) {{ out.push(e.message) }}
+         two.back(); two.back(); out.push(running());
+         const again = Q.lend(model); out.push(running(), again.ctx.length);
+         one.back(); again.back(); out.push(running());
+         return out"
+    ));
+    let refused = "request refused: the model holds 2 other conversations, as many as it can beside its chats";
+    assert_eq!(said, json!([2, refused, 1, 2, 0, 0]));
 }
 
 /// While a caller's images are read and encoded the others' tokens go on, and a stop reaches it between them.

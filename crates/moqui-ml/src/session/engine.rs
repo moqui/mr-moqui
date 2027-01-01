@@ -60,7 +60,7 @@ use crate::device::{self, DeviceKind};
 use crate::hardware::{self, Memory};
 use crate::js::LogLevel;
 use crate::store::checked::CheckedFile;
-use crate::store::need::{device_class, held_on, held_on_device, need_of_files_on, HeldOn, LoadOn, Need};
+use crate::store::need::{device_class, held_on, held_on_device, need_of_files_on, HeldOn, LoadOn, Need, Quantized};
 use crate::store::{mib, Store, StoreError};
 use crate::tensor::Device;
 use crate::weights::repack::{self, Repacked};
@@ -1330,9 +1330,11 @@ impl Engine {
         caller: &str,
         options: serde_json::Value,
     ) -> Session {
+        static SESSIONS: AtomicU64 = AtomicU64::new(0);
         Session {
             inner: Arc::clone(&self.inner),
             slot,
+            id: SESSIONS.fetch_add(1, Ordering::Relaxed),
             tx,
             control,
             model: spec.id.clone(),
@@ -2285,7 +2287,7 @@ impl Inner {
         }
         // where the session's device holds them; the CPU when it does not open (as a session then fails)
         let on = gpu.unwrap_or_else(|| held_on(self.device_kind(spec)).into());
-        let quantize = spec.settings.get("quantize").is_some_and(|q| q.is_string());
+        let quantize = Quantized::of(&spec.settings);
         need_of_files_on(&files, spec.dtype.as_deref(), on, quantize, spec.need.working_bytes).ok()
     }
 
@@ -2878,6 +2880,8 @@ impl Inner {
 pub struct Session {
     inner: Arc<Inner>,
     slot: u64,
+    /// Its own number, where several share the slot.
+    id: u64,
     tx: Sender<ToWorker>,
     control: Arc<Control>,
     model: String,
@@ -2939,6 +2943,7 @@ impl Session {
             reply.done(Event::Done(Err(self.closed("the engine has shut down"))));
         } else {
             let message = ToWorker::Call {
+                session: self.id,
                 seq,
                 request,
                 options: self.options.clone(),
@@ -3000,6 +3005,9 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop();
+        if self.shared {
+            let _ = self.tx.send(ToWorker::Left { session: self.id });
+        }
         self.inner.release(self.slot, &self.caller);
     }
 }

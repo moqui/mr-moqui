@@ -101,11 +101,17 @@ pub enum Request {
         language: Option<String>,
         timestamps: bool,
     },
-    /// `stt` and `vad`: `open(model, opts)`, a stream the session keeps until it is finished or the session ends.
+    /// `stt`, `vad` and `live`: `open(model, opts)`, a stream the session keeps until it is finished or the session ends.
+    /// A `live` one's options are its `instructions` and `tools`.
     OpenStream { options: serde_json::Value },
     /// `stt` and `vad`: the stream's `push(pcm)`, about 100 ms at a time.
     Push { pcm: Pcm },
-    /// `stt`: the stream's `finish()`.
+    /// `live`: the stream's `hear(pcm, notes)`: more of what is heard, and what happened since, `{tell, text}` (a message:
+    /// `user` for typed text, `tool` for what a tool gave) or `{heard}` (the reply whose speech was played to its end).
+    Hear { pcm: Pcm, notes: serde_json::Value },
+    /// `live`: the stream's `see(picture)`: what it sees from now on, a picture's file as a `Uint8Array`.
+    See { picture: Vec<u8> },
+    /// `stt` and `live`: the stream's `finish()`.
     Finish,
     /// `tts`: `voices(model)`.
     Voices,
@@ -143,8 +149,11 @@ impl Request {
         match self {
             Request::Embed { .. } => &[Mode::Embed],
             Request::Classify { .. } | Request::Labels => &[Mode::Classify],
-            Request::Transcribe { .. } | Request::Finish => &[Mode::Stt],
-            Request::OpenStream { .. } | Request::Push { .. } => &[Mode::Stt, Mode::Vad],
+            Request::Transcribe { .. } => &[Mode::Stt],
+            Request::Finish => &[Mode::Stt, Mode::Live],
+            Request::OpenStream { .. } => &[Mode::Stt, Mode::Vad, Mode::Live],
+            Request::Push { .. } => &[Mode::Stt, Mode::Vad],
+            Request::Hear { .. } | Request::See { .. } => &[Mode::Live],
             Request::Voices | Request::Speak { .. } => &[Mode::Tts],
             Request::Info | Request::Generate { .. } => &[Mode::Chat],
             Request::GenerateImage { .. } => &[Mode::Image],
@@ -152,7 +161,15 @@ impl Request {
         }
     }
 
-    /// The contract function it calls (`push` and `finish` on the stream).
+    /// Whether a model of `mode` with these `settings` takes it: a chat model whose settings say `live` holds conversations
+    /// too, on the contexts it has for its chats.
+    pub fn is_for(&self, mode: Mode, settings: &serde_json::Value) -> bool {
+        let modes = self.modes();
+        modes.contains(&mode)
+            || (mode == Mode::Chat && modes.contains(&Mode::Live) && moqui_ml_meta::catalog::live_beside(settings))
+    }
+
+    /// The contract function it calls (`push`, `hear`, `see` and `finish` on the stream).
     pub fn function(&self) -> &'static str {
         match self {
             Request::Embed { .. } => "embed",
@@ -161,6 +178,8 @@ impl Request {
             Request::Transcribe { .. } => "transcribe",
             Request::OpenStream { .. } => "open",
             Request::Push { .. } => "push",
+            Request::Hear { .. } => "hear",
+            Request::See { .. } => "see",
             Request::Finish => "finish",
             Request::Voices => "voices",
             Request::Speak { .. } => "speak",
@@ -201,6 +220,12 @@ pub enum Response {
     StreamOpened,
     /// A voice activity stream's `push`.
     Speech(Vec<SpeechEvent>),
+    /// A live stream's `hear`, `see` and `finish`: `{events, slots, used}` as the script gives it, and its `pcm`, what a
+    /// model with a voice of its own said: 24 kHz, the `samples` of its `speech` events one after the other.
+    Heard {
+        said: serde_json::Value,
+        pcm: Vec<f32>,
+    },
     Voices(Vec<serde_json::Value>),
     /// `speak` returned: how many frames it sent, and whether it was stopped (a callback answered `false`).
     Spoken {
@@ -240,6 +265,7 @@ impl Response {
             Response::Transcript(_) => "a transcript",
             Response::StreamOpened => "a stream",
             Response::Speech(_) => "speech events",
+            Response::Heard { .. } => "what it heard",
             Response::Voices(_) => "voices",
             Response::Spoken { .. } => "speech",
             Response::Info(_) => "its info",

@@ -71,7 +71,7 @@ pub enum LeftOut {
     PageFinds,
     /// A find of such a map has more rows than are followed.
     FindRows,
-    /// Such a map reads in a way that is not followed, whatever the limits.
+    /// It is read in a way that is not followed, whatever the limits, or such a map reads so.
     NotFollowed,
 }
 
@@ -235,6 +235,8 @@ pub struct ListCounters {
     pub late: u64,
     /// Parts of pages told to be read again, as the rights of their user or what their filters were made of changed.
     pub ended: u64,
+    /// Looks by the clock at parts of pages with a list that is not held ([`super::Watches::unheld`]).
+    pub clock_looks: u64,
 }
 
 /// The grounds that the database is to be asked about, each once. A writer may put as many in doubt as there are users, so each
@@ -347,6 +349,7 @@ struct Counts {
     silent: [AtomicU64; Silent::ALL.len()],
     late: AtomicU64,
     ended: AtomicU64,
+    clock_looks: AtomicU64,
     /// Of pages, by the full names of their entities ([`Lists::not_own`]).
     not_own: Mutex<HashMap<Arc<str>, u64>>,
 }
@@ -440,6 +443,11 @@ impl Hold {
         self.list.key == other.list.key && self.behind == other.behind
     }
 
+    /// Some of its rows are told to nobody.
+    pub(super) fn is_untold(&self) -> bool {
+        self.list.untold
+    }
+
     pub(super) fn is_of(&self, list: u64) -> bool {
         self.list.key == list
     }
@@ -466,11 +474,18 @@ pub(super) struct Basis {
     /// [`Lists::rights`] before anything of the user was read.
     pub(super) rights: u64,
     pub(super) grounds: Vec<Resting>,
+    /// The date at which they are another one with the same answers, in milliseconds of [`super::now`].
+    pub(super) until: Option<u64>,
 }
 
 impl Basis {
+    pub(super) fn is_over(&self, now: u64) -> bool {
+        self.until.is_some_and(|until| until <= now)
+    }
+
     /// False when it is more than is followed.
-    pub(super) fn add(&mut self, grounds: &[Resting]) -> bool {
+    pub(super) fn add(&mut self, grounds: &[Resting], until: Option<u64>) -> bool {
+        self.until = self.until.into_iter().chain(until).min();
         for more in grounds {
             if more.is_in(&mut self.grounds) {
                 continue;
@@ -530,6 +545,7 @@ impl Lists {
             silent_by,
             late: of(&self.counts.late),
             ended: of(&self.counts.ended),
+            clock_looks: of(&self.counts.clock_looks),
         }
     }
 
@@ -551,6 +567,10 @@ impl Lists {
         let mut counts: Vec<(Arc<str>, u64)> = counts.iter().map(|(name, count)| (Arc::clone(name), *count)).collect();
         counts.sort_unstable_by(|(name, count), (other, more)| more.cmp(count).then_with(|| name.cmp(other)));
         counts
+    }
+
+    pub(super) fn count_clock_look(&self) {
+        self.counts.clock_looks.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(super) fn count_late(&self, more: usize) {
@@ -742,6 +762,10 @@ impl Lists {
         self.moved.store(true, Ordering::Release);
     }
 
+    pub(super) fn has_moved(&self) -> bool {
+        self.moved.load(Ordering::Acquire)
+    }
+
     /// Whether pages are to be looked at for what they rest on. True once.
     pub(super) fn take_moved(&self) -> bool {
         self.moved.swap(false, Ordering::AcqRel)
@@ -764,6 +788,11 @@ impl Lists {
     /// enough is said at [`super::grounds`].
     pub(super) fn validity(&self, basis: &Basis, now: u64, asked: u64) -> Validity {
         if self.has_other_rights(basis) {
+            return Validity::Gone;
+        }
+        if basis.is_over(now) {
+            // nothing else says that its date came
+            self.note_moved();
             return Validity::Gone;
         }
         let mut waits = Vec::new();
@@ -838,7 +867,7 @@ impl Lists {
     }
 
     /// Hold the list of `find` for a page, or say why it is not watched by its condition: none for one of entities that are not
-    /// watched, or of groups.
+    /// watched.
     pub(super) fn hold(
         self: &Arc<Self>,
         facade: &EntityFacade,
@@ -870,13 +899,9 @@ impl Lists {
                     .filters
                     .get(&number)
                     .map(|held| Arc::clone(&held.filter));
-                let made = || Filter::made(facade, key, (number, find.name, condition), is_ground).map(Arc::new);
+                let made = || Filter::made(facade, key, (number, find.name, condition)).map(Arc::new);
                 Some(held.map_or_else(made, Ok).map_err(fails).map_err(|()| None)?)
             }
-        };
-        let made_with = |own: Option<&Condition>| {
-            let made = made(facade, key, find, own, filter.as_deref());
-            made.map_err(fails).unwrap_or_default()
         };
         // of an entity whose records are not watched, its rows in a list are not either
         let numbered = |made: Vec<Made>| {
@@ -891,7 +916,12 @@ impl Lists {
             });
             of_watched.collect::<Vec<(u32, Made)>>()
         };
-        let mut facets = numbered(made_with(find.own.as_ref()));
+        let made_with = |own: Option<&Condition>| {
+            let made = made(facade, key, find, own, filter.as_deref());
+            let made = made.map_err(fails).map_err(|()| None)?;
+            made.map(numbered).ok_or(Some(LeftOut::NotFollowed))
+        };
+        let mut facets = made_with(find.own.as_ref())?;
         let (mut name, mut own, mut bytes) = (name, find.own.clone(), whole);
         if is_ground {
             if self.is_crowded(&facets, holder.most) {
@@ -905,7 +935,7 @@ impl Lists {
                 return hold.map_err(Some);
             }
             bytes = own.as_ref().map_or(0, bytes_of);
-            facets = numbered(made_with(own.as_ref()));
+            facets = made_with(own.as_ref())?;
             if let Some(why) = self.is_full(&facets, holder, 2) {
                 return Err(Some(why));
             }
@@ -935,6 +965,7 @@ impl Lists {
                 .clone()
                 .map(|again| Ground::new(again, find.readings.clone(), conditions().any(has_mark), super::now())),
             wide: wide.into_boxed_slice(),
+            untold: !is_ground && facets.iter().any(|(_, made)| made.is_untold()),
             bytes,
         });
         let mut facets: Vec<(u32, Arc<Facet>)> = facets
@@ -1557,6 +1588,10 @@ fn list_key(key: HashKey, find: &ListFind<'_>, own: Option<&Condition>, filter: 
     let mut text = String::with_capacity(256);
     if let Some(own) = own {
         cache::write_condition(own, &mut text);
+    }
+    if let Some(members) = &find.members {
+        // the rows of the others are not told of
+        text.push_str(&format!("\u{1}members {members:?}"));
     }
     text.push('\u{1}');
     if let Some(filter) = filter {

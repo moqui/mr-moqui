@@ -81,6 +81,8 @@ pub(super) struct Tab {
     pub(super) sent: u64,
     /// The parts it was told to look at again and has not yet ([`super::Watches::may_check`]).
     pub(super) told: Vec<Arc<str>>,
+    /// The parts it looked at by the clock, and may look at once more.
+    pub(super) again: Vec<Arc<str>>,
     /// What it was last told of who else is there, as a hash; 0 for nobody.
     pub(super) people: u64,
     /// When a part of it was last told to be read again for what its filters were made of ([`Tabs::end_later`]); 0 for never.
@@ -141,6 +143,10 @@ pub(super) struct WatchSet {
     pub(super) ends: Option<u64>,
     /// The member of the cluster that rendered it and has its lists, when that is another.
     pub(super) renderer: Option<Renderer>,
+    /// A list of it is not held ([`super::Watches::unheld`]).
+    pub(super) unheld: bool,
+    /// When it was read, or looked at by the clock since with an answer that put nothing in its place.
+    looked: u64,
 }
 
 impl WatchSet {
@@ -247,10 +253,22 @@ pub(super) struct NewSet {
     /// When what it holds was read.
     pub(super) made: u64,
     pub(super) lists: Vec<Hold>,
+    pub(super) unheld: bool,
     pub(super) basis: Basis,
     /// See [`Tab::home`] and [`WatchSet::renderer`].
     pub(super) home: Option<Arc<str>>,
     pub(super) renderer: Option<Renderer>,
+}
+
+/// Why a check is the server's doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Check {
+    /// The tab was told to look.
+    Told,
+    /// It has a list that is not held, and the time for a look came.
+    Clock,
+    /// The second look after such a one.
+    Again,
 }
 
 /// Why a page is to be read again.
@@ -350,6 +368,7 @@ impl Tabs {
             waits: HashMap::new(),
             sent: 0,
             told: Vec::new(),
+            again: Vec::new(),
             people: 0,
             ended: 0,
         });
@@ -379,6 +398,7 @@ impl Tabs {
             tab.news.clear();
             tab.waits.clear();
             tab.told.clear();
+            tab.again.clear();
         }
     }
 
@@ -456,6 +476,7 @@ impl Tabs {
         });
         let mut lists = new.lists;
         let room = limits.tab_lists.saturating_sub(held_lists);
+        let unheld = new.unheld || lists.len() > room;
         self.counters.lists_left_out += lists.len().saturating_sub(room) as u64;
         lists.truncate(room);
         let room = limits.tab_records.saturating_sub(held);
@@ -492,6 +513,8 @@ impl Tabs {
             basis: new.basis,
             ends: None,
             renderer: new.renderer,
+            unheld,
+            looked: new.made,
         });
         if let Some(made) = self.sets.get_mut(set) {
             for list in &mut made.lists {
@@ -566,6 +589,50 @@ impl Tabs {
         self.counters.evicted += 1;
         self.remove_set(set, index);
         true
+    }
+
+    /// The part `scope` of the tab at `place` is about to be registered anew. With `holds`, by what it was read by its user may
+    /// hear all that is waiting to be said of it: that stays. Else answers whether there is something.
+    pub(super) fn keep_news(&mut self, place: u32, scope: &Arc<str>, holds: bool) -> bool {
+        let Some(tab) = self.tabs.get_mut(place) else {
+            return false;
+        };
+        if !holds {
+            return tab.waits.contains_key(scope) || tab.news.contains_key(scope);
+        }
+        if let Some(batch) = tab.waits.remove(scope) {
+            match tab.news.get_mut(scope) {
+                Some(news) => news.join(batch.news),
+                None => drop(tab.news.insert(Arc::clone(scope), batch.news)),
+            }
+        }
+        false
+    }
+
+    /// Whether the check that the tab at `place` makes of `scope` now is the server's doing, each time once; by the clock when it
+    /// was read `least` milliseconds ago or more, with none never.
+    pub(super) fn may_check(&mut self, place: u32, scope: &str, now: u64, least: Option<u64>) -> Option<Check> {
+        let set = self.set_of(place, scope);
+        let held = set.and_then(|set| self.sets.get_mut(set)).filter(|held| held.unheld);
+        let is_due = |held: &&mut WatchSet| least.is_some_and(|least| held.looked + least <= now);
+        let by_clock = held.filter(is_due).map(|held| {
+            held.looked = now;
+            Arc::clone(&held.scope)
+        });
+        let tab = self.tabs.get_mut(place)?;
+        let take = |from: &mut Vec<Arc<str>>| {
+            let at = from.iter().position(|held| &**held == scope);
+            at.map(|at| from.swap_remove(at)).is_some()
+        };
+        if take(&mut tab.told) {
+            Some(Check::Told)
+        } else if let Some(scope) = by_clock {
+            take(&mut tab.again);
+            tab.again.push(scope);
+            Some(Check::Clock)
+        } else {
+            take(&mut tab.again).then_some(Check::Again)
+        }
     }
 
     /// The set of `scope` of the tab at `place`.
@@ -773,8 +840,9 @@ impl Tabs {
             tab.socket = Some(socket);
             tab.news
                 .retain(|scope, _| live.scopes.iter().any(|(shown, _)| shown == scope));
-            tab.told
-                .retain(|scope| live.scopes.iter().any(|(shown, _)| shown == scope));
+            for scopes in [&mut tab.told, &mut tab.again] {
+                scopes.retain(|scope| live.scopes.iter().any(|(shown, _)| shown == scope));
+            }
             tab.live = Some(live);
             tab.may_check(&missing);
         }

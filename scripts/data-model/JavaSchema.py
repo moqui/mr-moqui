@@ -3,9 +3,10 @@ Java Moqui checkout: JavaSchema.py ../moqui"""
 import glob,hashlib,json,os,re,shutil,socket,subprocess,sys,tempfile,time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from postgres_single import programs
 R=Path.cwd(); J=str(Path(sys.argv[1]).resolve())+'/'
 os.umask(0o077)
-pg,=(R/'runtime/install/postgres').glob('*/bin/initdb'); pg=pg.parent
+pg=programs(R/'runtime')
 T={'id':'varchar(40)','id-long':'varchar(255)','date':'date','time':'time','date-time':'timestamp','number-integer':'numeric(20,0)','number-decimal':'numeric(26,6)','number-float':'float8','currency-amount':'numeric(24,4)','currency-precise':'numeric(25,5)','text-indicator':'char(1)','text-short':'varchar(63)','text-medium':'text','text-intermediate':'text','text-long':'text','text-very-long':'text','text-fts':'text','binary-very-long':'bytea'}
 E={}; X=[]
 us=lambda n:re.sub(r'(?<!^)([A-Z])',r'_\1',n).lower()

@@ -30,11 +30,12 @@ use super::super::expire::variant_name;
 use super::super::jobs::{Jobs, SourceInput};
 use super::super::memory::ResidentMemory;
 use super::super::pool::{Availability, JobError, Pool, PoolConfig};
-use super::super::probe_result;
 use super::super::resources::version_of_change;
 use super::super::variant::{SourceVersion, VariantStore, Variants};
+use super::super::{probe_result, ProbeResult};
 use super::{
-    cached, decode, encode, failure_json, failure_of, location, mark_location, marked, version_of_row, FAILED_FOR,
+    cached, decode, encode, failure_json, failure_of, location, mark_location, marked, now_ms, version_of_row,
+    FAILED_FOR,
 };
 
 fn input_of(path: &Path) -> SourceInput {
@@ -222,6 +223,49 @@ fn a_probe_is_kept_by_version_and_requests_at_once_share_one_job() {
     );
     assert_eq!(failed, Err(JobError::Busy));
     assert!(!store.exists("test://variants/cd/other.json").unwrap());
+}
+
+#[test]
+fn a_read_tool_of_an_agent_is_answered_and_keeps_nothing() {
+    let scratch = Scratch::new("fenced");
+    let store = DirStore(scratch.0.join("kept"));
+    let variants = Variants::default();
+    let base = "test://variants/ab/fenced";
+    let probed = || ProbeResult {
+        has_video: true,
+        ..ProbeResult::default()
+    };
+    let ask = || {
+        cached(
+            &variants,
+            base,
+            &store,
+            &scratch.0.join("s.json"),
+            || Ok((probed(), true)),
+            || true,
+        )
+    };
+    {
+        let fence = moqui_core::entity::fence::enter("a read tool");
+        assert_eq!(
+            [ask(), ask()].map(|got| got.unwrap()),
+            [(probed(), true), (probed(), true)]
+        );
+        let cannot = || JobError::Helper {
+            code: "bad_input".to_string(),
+            message: String::new(),
+        };
+        let mark = "test://variants/ab/mark.json";
+        let failed = marked(&store, mark, &scratch.0.join("m.json"), now_ms(), || {
+            Err::<(), _>(cannot())
+        });
+        assert_eq!(failed, Err(cannot()));
+        assert!(!store.exists(mark).unwrap() && !store.exists(&format!("{base}.json")).unwrap());
+        assert!(fence.violations().is_empty());
+    }
+    assert!(ask().unwrap().1);
+    let _fence = moqui_core::entity::fence::enter("a read tool");
+    assert!(!ask().unwrap().1, "what is kept is answered");
 }
 
 /// A probe of a helper that tells less is answered while that helper is there, and made again once a newer one is.

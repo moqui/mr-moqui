@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Qwen4's whole text model from a GGUF's two shards (the body and the engram), on the CPU or placed across a GPU
+//! Qwen4's whole text model from a GGUF's two shards (the body and the engram), or Qwen3.5's MoE from its one, on the CPU or placed across a GPU
 //! and the CPU ([`Placement`]): the loader and the forward pass, as llama.cpp's `llama_model_qwen4exp::graph` runs it.
 //!
 //! The residual starts as `hc` copies of the token's embedding; each of the 40 layers mixes it into the token mixer
@@ -32,10 +32,11 @@ use std::sync::Arc;
 use candle_core::quantized::gguf_file::{Content, Value};
 use candle_core::quantized::{QMatMul, QTensor};
 
+use super::arch::Arch;
 use super::attention::{Attention, AttentionState};
-use super::delta_net::{DeltaState, GatedDeltaNet};
+use super::delta_net::{DeltaState, GatedDeltaNet, Projections};
 use super::engram::EngramTable;
-use super::hyper::{combine, HyperConnection};
+use super::hyper::{Before, HyperConnection};
 use super::moe::{Expert, Experts, Moe};
 use super::mtp::Mtp;
 use super::ngram::{NgramHash, NgramHistory};
@@ -65,6 +66,7 @@ struct Gguf {
     /// The bytes of the tensors lent blocks from the map: what the model holds as file pages.
     mapped_bytes: u64,
     content: Content,
+    arch: Arch,
     /// Where the dense weights go.
     device: Device,
 }
@@ -76,6 +78,7 @@ impl Gguf {
             source,
         })?;
         let content = Content::read(&mut file).map_err(|e| Error::format(path, e))?;
+        let arch = Arch::of(&content).map_err(|e| Error::format(path, e))?;
         Ok(Gguf {
             path: path.to_path_buf(),
             file,
@@ -83,6 +86,7 @@ impl Gguf {
             map: None,
             mapped_bytes: 0,
             content,
+            arch,
             device: device.clone(),
         })
     }
@@ -97,7 +101,7 @@ impl Gguf {
     }
 
     fn meta(&self, key: &str) -> Result<&Value> {
-        let key = format!("qwen4exp.{key}");
+        let key = self.arch.key(key);
         match self.content.metadata.get(&key) {
             Some(v) => Ok(v),
             None => Err(Error::NotFound {
@@ -124,11 +128,6 @@ impl Gguf {
             .iter()
             .map(|v| int(v).ok_or_else(|| self.fail(format!("{key}: {v:?} is not a whole number"))))
             .collect()
-    }
-
-    fn bools(&self, key: &str) -> Result<Vec<bool>> {
-        let values = self.meta(key)?.to_vec().map_err(|e| self.fail(e))?;
-        values.iter().map(|v| v.to_bool().map_err(|e| self.fail(e))).collect()
     }
 
     /// A tensor as stored, on `device`: borrowed from the map on the CPU and Metal.
@@ -212,7 +211,27 @@ impl Gguf {
         }
     }
 
-    fn hyper(&mut self, prefix: &str, hc: usize, d: usize, low_rank: usize, eps: f64) -> Result<HyperConnection> {
+    /// What stands before block `il`'s mixer (`attn`) or its experts (`ffn`).
+    fn before(&mut self, il: usize, block: &str, hyper: &Hyper) -> Result<Before> {
+        if self.arch == Arch::Qwen4 {
+            return Ok(Before::Hyper(self.hyper(&format!("blk.{il}.hc_{block}"), hyper)?));
+        }
+        let name = match block {
+            "attn" => "attn_norm",
+            _ => "post_attention_norm",
+        };
+        self.norm(&format!("blk.{il}.{name}.weight"), hyper)
+    }
+
+    fn norm(&mut self, name: &str, hyper: &Hyper) -> Result<Before> {
+        Ok(Before::Norm {
+            weight: self.dense(name, Some(&[1, hyper.d]))?,
+            eps: hyper.eps,
+        })
+    }
+
+    fn hyper(&mut self, prefix: &str, sizes: &Hyper) -> Result<HyperConnection> {
+        let &Hyper { hc, d, low_rank, eps } = sizes;
         let (norm, down, up) = if prefix.ends_with(".nextn") {
             (
                 format!("{prefix}.hc_head_norm.weight"),
@@ -240,6 +259,14 @@ impl Gguf {
             eps,
         })
     }
+}
+
+/// The residual's sizes: `hc` streams of `d`.
+struct Hyper {
+    hc: usize,
+    d: usize,
+    low_rank: usize,
+    eps: f64,
 }
 
 /// Whether `q` holds its blocks in the file's map for the model's life: a quantized tensor whose storage is a window of
@@ -278,24 +305,32 @@ pub struct Layer {
     /// Where the layer's weights and state are: the main device, or a second GPU holding the first layers whole.
     pub device: Device,
     pub ple: Option<Ple>,
-    pub mixer_hc: HyperConnection,
+    pub mixer_hc: Before,
     pub mixer: Mixer,
-    pub ffn_hc: HyperConnection,
+    pub ffn_hc: Before,
     pub moe: Moe,
+}
+
+/// The per-layer n-gram embedding's table and which of its rows a token reads.
+pub struct Engram {
+    pub table: EngramTable,
+    pub hash: NgramHash,
 }
 
 /// The model as loaded.
 pub struct Qwen4 {
     pub embed: EngramTable,
-    pub engram: EngramTable,
-    pub hash: NgramHash,
+    /// None for Qwen3.5's.
+    pub engram: Option<Engram>,
     /// The rotation's frequencies, and the sections an image's three-part positions turn.
     pub rope: Rope,
     /// The token that stands for an image's, which the n-gram lookups hash (`ple.image_token_id`); none in a file that
     /// names none, whose model takes no images.
     pub image_token: Option<u32>,
+    /// Whether the file has the sections by which an image's positions turn.
+    pub(super) turns_images: bool,
     pub layers: Vec<Layer>,
-    pub head_hc: HyperConnection,
+    pub head_hc: Before,
     pub output: Linear,
     /// The multi-token prediction block, where the placement loads it.
     pub mtp: Option<Mtp>,
@@ -482,30 +517,47 @@ pub enum MixerTrail {
 }
 
 impl Qwen4 {
-    /// Loads the body `body` (the first shard) and the engram from `engram` (the second), on the CPU.
-    pub fn load(body: &Path, engram: &Path) -> Result<Self> {
+    /// Loads the body `body` (the first shard) and the engram from `engram` (the second; Qwen3.5's has none), on the CPU.
+    pub fn load(body: &Path, engram: Option<&Path>) -> Result<Self> {
         Self::load_on(body, engram, &Placement::cpu())
     }
 
     /// [`Self::load`], with the weights where `placement` says.
-    pub fn load_on(body: &Path, engram: &Path, placement: &Placement) -> Result<Self> {
+    pub fn load_on(body: &Path, engram: Option<&Path>, placement: &Placement) -> Result<Self> {
         let mut g = Gguf::open(body, &placement.device, placement.map_weights)?;
         let d = g.usize("embedding_length")?;
-        let hc = g.usize("hyper_connection.count")?;
-        let low_rank = g.usize("hyper_connection.low_rank")?;
-        let eps = g.f64("attention.layer_norm_rms_epsilon")?;
-        let recurrent = g.bools("attention.recurrent_layers")?;
-        let n_layers = g.usize("block_count")? - g.usize("nextn_predict_layers").unwrap_or(0);
-        let ple_layers: Vec<usize> = g.u64s("ple.layers")?.into_iter().map(|l| l as usize).collect();
-        let hash = NgramHash {
-            ngram_size: g.usize("ple.ngram_size")?,
-            heads_per_ngram: g.usize("ple.heads_per_ngram")?,
-            multipliers: g.u64s("ple.layer_multipliers")?,
-            head_offsets: g.u64s("ple.head_offsets")?,
-            head_sizes: g.u64s("ple.head_vocab_sizes")?,
-            eos: g.usize("ple.eos_token_id")? as u32,
+        let qwen4 = g.arch == Arch::Qwen4;
+        let (hc, low_rank) = match qwen4 {
+            true => (
+                g.usize("hyper_connection.count")?,
+                g.usize("hyper_connection.low_rank")?,
+            ),
+            false => (1, 0),
         };
-        hash.validate().map_err(|e| g.fail(e))?;
+        let eps = g.f64("attention.layer_norm_rms_epsilon")?;
+        let sizes = Hyper { hc, d, low_rank, eps };
+        let n_layers = g.usize("block_count")? - g.usize("nextn_predict_layers").unwrap_or(0);
+        let interval = g.usize("full_attention_interval").unwrap_or(4);
+        let recurrent = g.arch.recurrent(&g.content, n_layers, interval);
+        let mut ple_layers: Vec<usize> = Vec::new();
+        let engram = match (qwen4, engram) {
+            (true, Some(file)) => {
+                ple_layers.extend(g.u64s("ple.layers")?.into_iter().map(|l| l as usize));
+                let hash = NgramHash {
+                    ngram_size: g.usize("ple.ngram_size")?,
+                    heads_per_ngram: g.usize("ple.heads_per_ngram")?,
+                    multipliers: g.u64s("ple.layer_multipliers")?,
+                    head_offsets: g.u64s("ple.head_offsets")?,
+                    head_sizes: g.u64s("ple.head_vocab_sizes")?,
+                    eos: g.usize("ple.eos_token_id")? as u32,
+                };
+                hash.validate().map_err(|e| g.fail(e))?;
+                let table = EngramTable::open(file)?.with_cache(placement.engram_cache);
+                Some(Engram { table, hash })
+            }
+            (true, None) => return Err(g.fail("Qwen4 needs its second file, the engram")),
+            (false, _) => None,
+        };
         let (k_heads, v_heads, state) = (
             g.usize("ssm.group_count")?,
             g.usize("ssm.time_step_rank")?,
@@ -539,12 +591,12 @@ impl Qwen4 {
         let top_k = g.usize("expert_used_count")?;
 
         // The MTP block's layer is loaded as the layers are, on the main device, after them.
-        let nextn = if placement.mtp {
+        let nextn = if placement.mtp && qwen4 {
             g.usize("nextn_predict_layers").unwrap_or(0)
         } else {
             0
         };
-        if placement.mtp && nextn != 1 {
+        if placement.mtp && qwen4 && nextn != 1 {
             return Err(g.fail(format!("{nextn} MTP blocks: one is supported")));
         }
         let mut layers = Vec::with_capacity(n_layers + nextn);
@@ -554,24 +606,35 @@ impl Qwen4 {
             let split = placement.split.as_ref().filter(|(_, n)| il < *n);
             let layer_device = split.map_or_else(|| placement.device.clone(), |(d, _)| d.clone());
             g.device = layer_device.clone();
-            let ple = if ple_layers.contains(&il) {
-                Some(Ple {
+            let ple = match &engram {
+                Some(engram) if ple_layers.contains(&il) => Some(Ple {
                     key: g.linear(&p("ple_key.weight"))?,
                     value: g.linear(&p("ple_value.weight"))?,
                     norm_key: g.dense(&p("ple_norm_key.weight"), Some(&[hc, d]))?,
                     norm_query: g.dense(&p("ple_norm_query.weight"), Some(&[hc, d]))?,
                     norm_conv: g.dense(&p("ple_norm_conv.weight"), Some(&[hc, d]))?,
                     conv: g.dense(&p("ple_conv1d.weight"), None)?,
-                    dilation: hash.ngram_size,
+                    dilation: engram.hash.ngram_size,
                     eps,
-                })
-            } else {
-                None
+                }),
+                _ => None,
             };
             let mixer = if recurrent.get(il).copied().unwrap_or(false) {
                 Mixer::Linear(Box::new(GatedDeltaNet {
-                    qkvz: g.linear(&p("attn_qkv_gate.weight"))?,
-                    beta_alpha: g.linear(&p("ssm_beta_alpha.weight"))?,
+                    project: if qwen4 {
+                        Projections::Joined {
+                            qkvz: g.linear(&p("attn_qkv_gate.weight"))?,
+                            beta_alpha: g.linear(&p("ssm_beta_alpha.weight"))?,
+                        }
+                    } else {
+                        Projections::Apart {
+                            qkv: g.linear(&p("attn_qkv.weight"))?,
+                            z: g.linear(&p("attn_gate.weight"))?,
+                            beta: g.linear(&p("ssm_beta.weight"))?,
+                            alpha: g.linear(&p("ssm_alpha.weight"))?,
+                        }
+                    },
+                    gate_silu: !qwen4,
                     conv: g.dense(&p("ssm_conv1d.weight"), None)?,
                     dt_bias: g.dense(&p("ssm_dt.bias"), None)?,
                     a: g.dense(&p("ssm_a"), None)?,
@@ -656,9 +719,9 @@ impl Qwen4 {
             layers.push(Layer {
                 device: layer_device,
                 ple,
-                mixer_hc: g.hyper(&p("hc_attn"), hc, d, low_rank, eps)?,
+                mixer_hc: g.before(il, "attn", &sizes)?,
                 mixer,
-                ffn_hc: g.hyper(&p("hc_ffn"), hc, d, low_rank, eps)?,
+                ffn_hc: g.before(il, "ffn", &sizes)?,
                 moe,
             });
         }
@@ -671,13 +734,17 @@ impl Qwen4 {
                 eh_proj: g.linear(&p("eh_proj.weight"))?,
                 enorm: g.dense(&p("enorm.weight"), None)?,
                 hnorm: g.dense(&p("hnorm.weight"), None)?,
-                head_hc: g.hyper(&format!("blk.{n_layers}.nextn"), hc, d, low_rank, eps)?,
+                head_hc: g.hyper(&format!("blk.{n_layers}.nextn"), &sizes)?,
                 eps,
             })
         } else {
             None
         };
-        let (head_hc, output) = (g.hyper("output", hc, d, low_rank, eps)?, g.linear("output.weight")?);
+        let head_hc = match qwen4 {
+            true => Before::Hyper(g.hyper("output", &sizes)?),
+            false => g.norm("output_norm.weight", &sizes)?,
+        };
+        let output = g.linear("output.weight")?;
         let mut model = Qwen4 {
             // from the file the header and the map are (the plan above read a header of its own, by path, first)
             embed: EngramTable::from_content(
@@ -689,9 +756,9 @@ impl Qwen4 {
                 &g.content,
                 "token_embd.weight",
             )?,
-            engram: EngramTable::open(engram)?.with_cache(placement.engram_cache),
-            hash,
+            engram,
             rope: Rope::new(rope_dims, rope_theta, [time, row, column]),
+            turns_images,
             image_token: g
                 .usize("ple.image_token_id")
                 .ok()
@@ -784,7 +851,12 @@ impl Qwen4 {
 
     /// Loads with the placement `config` plans for this device and model (plans/archive/Qwen4-Local.md §5): the device by its
     /// name, its free memory, the model's sizes from the body's header. Gives the plan too, to show.
-    pub fn load_with(body: &Path, engram: &Path, config: &PlacementConfig, map_weights: bool) -> Result<(Self, Plan)> {
+    pub fn load_with(
+        body: &Path,
+        engram: Option<&Path>,
+        config: &PlacementConfig,
+        map_weights: bool,
+    ) -> Result<(Self, Plan)> {
         let (device, second, plan) = Self::planned(body, config)?;
         let kv_cache = config.kv_cache.dtype(!device.is_cpu())?;
         let placement = Placement {
@@ -1168,7 +1240,9 @@ impl Qwen4 {
         state.len = cp.len + keep;
         state.images.truncate(state.len);
         state.history = cp.history;
-        state.history.rows(&self.hash, &cp.tokens[..keep]);
+        if let Some(engram) = &self.engram {
+            state.history.rows(&engram.hash, &cp.tokens[..keep]);
+        }
         for (il, layer) in self.layers.iter().enumerate() {
             if let (Some(ple), Some(rows)) = (&layer.ple, &cp.ple[il]) {
                 state.ple[il] = Some(PleState::after(rows, keep, ple.history()?)?);
@@ -1267,7 +1341,9 @@ impl Qwen4 {
                 ple: vec![None; self.layers.len()],
                 mixers: Vec::with_capacity(self.layers.len()),
             });
-            rows.extend(s.state.history.rows(&self.hash, s.tokens));
+            if let Some(engram) = &self.engram {
+                rows.extend(s.state.history.rows(&engram.hash, s.tokens));
+            }
             batch.push(Segment {
                 start: starts[i],
                 len: lens[i],
@@ -1280,23 +1356,28 @@ impl Qwen4 {
         trace("hc_init", &res);
         // The engram's rows are read on its reader threads while the layers before the PLE layer run (a row the page
         // cache does not hold is a disk read), and collected when that layer needs them.
-        let (sent, received) = std::sync::mpsc::channel();
-        let res = self.engram.readers()?.in_place_scope(|scope| {
-            scope.spawn(move |_| {
-                let _ = sent.send(self.prepare_engram(&rows, n, t, first));
-            });
-            self.run_layers(
-                &mut batch,
-                0,
-                res,
-                || {
-                    received
-                        .recv()
-                        .map_err(|_| Error::invalid(OP, "the engram's reader stopped"))?
-                },
-                trace,
-            )
-        })?;
+        let res = match &self.engram {
+            Some(Engram { table, .. }) => {
+                let (sent, received) = std::sync::mpsc::channel();
+                table.readers()?.in_place_scope(|scope| {
+                    scope.spawn(move |_| {
+                        let _ = sent.send(self.prepare_engram(table, &rows, n, t, first));
+                    });
+                    self.run_layers(
+                        &mut batch,
+                        0,
+                        res,
+                        || {
+                            received
+                                .recv()
+                                .map_err(|_| Error::invalid(OP, "the engram's reader stopped"))?
+                        },
+                        trace,
+                    )
+                })?
+            }
+            None => self.run_layers(&mut batch, 0, res, || Err(no_engram()), trace)?,
+        };
         let checkpoints: Vec<_> = batch.into_iter().map(|s| s.check).collect();
         for ((s, check), len) in seqs.iter_mut().zip(checkpoints).zip(&lens) {
             if check.is_some() {
@@ -1340,6 +1421,7 @@ impl Qwen4 {
     // Keep batched calls on their original per-sequence projection shapes.
     fn prepare_engram(
         &self,
+        table: &EngramTable,
         rows: &[u64],
         sequences: usize,
         tokens: usize,
@@ -1348,7 +1430,7 @@ impl Qwen4 {
         if sequences == 1 && tokens >= 32 && first.is_vulkan() {
             let next = self.layers.iter().find_map(|l| l.ple.as_ref().map(|p| (&l.device, p)));
             if let Some((device, ple)) = next.filter(|(device, _)| device.is_vulkan() && !first.same_device(device)) {
-                let rows = self.engram.gather(rows, device)?;
+                let rows = table.gather(rows, device)?;
                 let emb = rows.reshape((tokens, ())).op(OP, &[("engram", &rows)])?;
                 let projected = ple.project(&emb)?;
                 // Submit this small batch now, before the residual arrives on this queue.
@@ -1356,7 +1438,7 @@ impl Qwen4 {
                 return Ok((emb, Some(projected)));
             }
         }
-        Ok((self.engram.gather(rows, &Device::Cpu)?, None))
+        Ok((table.gather(rows, &Device::Cpu)?, None))
     }
 
     fn initial(&self, emb: &Tensor, t: usize) -> Result<Tensor> {
@@ -1454,11 +1536,11 @@ impl Qwen4 {
             }
             let out = join(outs)?;
             trace(&format!("{name}-{il}"), &out);
-            res = combine(&res, &out, inject(&mix.inject, il)?)?;
+            res = layer.mixer_hc.add(&res, &out, &mix)?;
             let mix = layer.ffn_hc.mix(&res)?;
             let out = layer.moe.forward(&mix.mixed)?;
             trace(&format!("ffn_out-{il}"), &out);
-            res = combine(&res, &out, inject(&mix.inject, il)?)?;
+            res = layer.ffn_hc.add(&res, &out, &mix)?;
             trace(&format!("l_last-{il}"), &res);
         }
 
@@ -1514,10 +1596,9 @@ fn join(parts: Vec<Tensor>) -> Result<Tensor> {
     }
 }
 
-fn inject(inject: &Option<Tensor>, il: usize) -> Result<&Tensor> {
-    inject
-        .as_ref()
-        .ok_or_else(|| Error::op(OP, &[], format!("layer {il}'s mix has no injection weights")))
+/// A layer with a per-layer embedding in a model with no table for it, which no loaded one is.
+fn no_engram() -> Error {
+    Error::invalid(OP, "the model has no engram")
 }
 
 /// Whether a GPU's tensors live in the system's memory, so that experts left to the CPU would take the same RAM: Metal's,

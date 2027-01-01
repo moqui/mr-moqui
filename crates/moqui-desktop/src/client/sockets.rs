@@ -32,7 +32,7 @@ use super::Client;
 use crate::node::scheme::Local;
 
 /// The paths a page of the node in process may open a socket to.
-const LOCAL_PATHS: [&str; 4] = ["/notws", "/callws", "/termws", "/agentws"];
+const LOCAL_PATHS: [&str; 5] = ["/notws", "/callws", "/termws", "/agentws", "/assist/live"];
 
 /// The longest text frame a page may send.
 const FRAME_MAX: usize = 1024 * 1024;
@@ -70,8 +70,9 @@ pub(crate) fn local_path_allowed(path: &str) -> bool {
 
 /// [`socket_open`] for a page of the node in process: the socket in process, with the window's cookies.
 fn open_local(app: &AppHandle, local: &Local, webview: &Webview, path: &str) -> Result<u64, String> {
-    if webview.label() != "main" {
-        return Err("Not the node's window".to_string());
+    let label = webview.label().to_string();
+    if !crate::pages::is_node_page(&label) {
+        return Err("Not a page of the node".to_string());
     }
     if !local_path_allowed(path) {
         return Err(format!("Not a socket a page may open: {path}"));
@@ -90,7 +91,7 @@ fn open_local(app: &AppHandle, local: &Local, webview: &Webview, path: &str) -> 
     if let Some(cookie) = local.jar.header() {
         headers.push(("Cookie".to_string(), cookie));
     }
-    sockets.open("main", |id| {
+    sockets.open(&label.clone(), |id| {
         let sink_app = app.clone();
         let sink = Box::new(move |event: SocketEvent| {
             let (event, json) = match event {
@@ -112,7 +113,7 @@ fn open_local(app: &AppHandle, local: &Local, webview: &Webview, path: &str) -> 
                 SocketEvent::Unauthorized => (Event::Revoked, event_json(&Event::Revoked)),
             };
             let script = format!("window.__moquiSocketEvent && window.__moquiSocketEvent({id}, {json})");
-            if let Some(window) = sink_app.get_webview("main") {
+            if let Some(window) = sink_app.get_webview(&label) {
                 let _ = window.eval(script);
             }
             if matches!(event, Event::Closed | Event::Revoked) {

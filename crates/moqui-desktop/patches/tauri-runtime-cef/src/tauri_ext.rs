@@ -353,6 +353,10 @@ pub trait WebviewWindowBuilderCefExt {
     self,
     callback: F,
   ) -> Self;
+
+  /// MR Moqui patch: [`WebviewBuilderCefExt::web_hooks`] of a window's own webview.
+  #[must_use]
+  fn web_hooks(self, hooks: crate::WebContentHooks) -> Self;
 }
 
 impl<'a, R: Runtime, M: Manager<R>> WebviewWindowBuilderCefExt
@@ -404,6 +408,14 @@ where
     let callback = Arc::new(callback);
     with_cef_webview_attributes(self.runtime_specific_attributes_mut(), |attributes| {
       attributes.browser_settings_callback = Some(callback.clone());
+    });
+    self
+  }
+
+  fn web_hooks(mut self, hooks: crate::WebContentHooks) -> Self {
+    let hooks = Arc::new(hooks);
+    with_cef_webview_attributes(self.runtime_specific_attributes_mut(), |attributes| {
+      attributes.web_hooks = Some(hooks.clone());
     });
     self
   }

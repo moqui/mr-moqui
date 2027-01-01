@@ -19,7 +19,8 @@
 //!
 //! [`LocalEngine`] is the mode contract of §2.1.3 as Rust calls: `embed`, `classify`, `transcribe` (whole, or a stream
 //! of pushes and a finish), `speak` with 24 kHz frames that a callback can stop, `voices`, `chat` with its text as it
-//! is made (§2.11: the `local` protocol's chat, [`chat`], reads its tool calls), `context`, and `status`. The engine is
+//! is made (§2.11: the `local` protocol's chat, [`chat`], reads its tool calls), `open_live` ([`live`]), `context`, and
+//! `status`. The engine is
 //! registered once per process ([`set_engine`]): under the `ml` feature, `engine` registers moqui-ml's when the server
 //! starts, on the catalogs, store and settings of `models` (`ml` in the conf). With none registered, and always without
 //! the `ml` feature, a model on the local endpoint answers [`LocalError::NotBuiltIn`]. [`readiness`] names, under
@@ -49,6 +50,7 @@ pub mod chat;
 #[cfg(feature = "ml")]
 pub mod engine;
 pub mod fake;
+pub mod live;
 #[cfg(feature = "ml")]
 pub mod models;
 pub mod readiness;
@@ -68,6 +70,7 @@ use moqui_lib::sync::{lock, wait_timeout};
 
 use serde_json::Value as Json;
 
+use self::live::{LiveOptions, LiveSession, LiveTraits};
 use crate::conf::{ModelConf, ProtocolId};
 use crate::provider::CancelToken;
 use crate::registry::Target;
@@ -533,6 +536,18 @@ pub trait LocalEngine: Send + Sync {
         call: &Call<'_>,
     ) -> Result<Box<dyn TranscribeStream>, LocalError>;
 
+    /// A live conversation, with a model that holds them ([`LocalEngine::live`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalError`] says.
+    fn open_live(
+        &self,
+        model: &ModelConf,
+        options: &LiveOptions,
+        call: &Call<'_>,
+    ) -> Result<Box<dyn LiveSession>, LocalError>;
+
     /// The voices of a text to speech model.
     ///
     /// # Errors
@@ -638,6 +653,16 @@ pub trait LocalEngine: Send + Sync {
     /// passes calls on would keep every model from seeing.
     fn blind(&self, model: &ModelConf) -> Option<String>;
 
+    /// Whether chat model `model` takes sound in its messages here. Does not load the model.
+    fn hears(&self, _model: &ModelConf) -> bool {
+        false
+    }
+
+    /// What a live conversation with `model` has, `None` when it holds none or the engine does not know it. Does not load it.
+    fn live(&self, _model: &ModelConf) -> Option<LiveTraits> {
+        None
+    }
+
     /// The mode of `model` here (`embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image`, `video`), when the engine knows it.
     fn mode(&self, _model: &ModelConf) -> Option<String> {
         None
@@ -692,6 +717,11 @@ pub fn blind(target: &Target) -> Option<String> {
         Ok(engine) => engine.blind(&target.model),
         Err(error) => Some(error.message().to_string()),
     }
+}
+
+/// Whether `target`, a model on the built-in engine, takes sound in its messages ([`LocalEngine::hears`]).
+pub fn hears(target: &Target) -> bool {
+    engine_for(&target.model).is_ok_and(|engine| engine.hears(&target.model))
 }
 
 /// Whether `name` (a model's provider name) is the fake engine's: `fake`, or `fake:` and anything.

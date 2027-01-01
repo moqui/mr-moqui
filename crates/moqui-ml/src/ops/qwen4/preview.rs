@@ -122,6 +122,7 @@ impl PlacementConfig {
             others: others.to_vec(),
             context: whole("max_tokens").map_or(8192, |n| n.max(1) as usize),
             contexts: whole("contexts").map(|n| n.max(1) as usize),
+            contexts_least: whole("contexts_least").map_or(1, |n| n as usize),
             mtp: number("mtp_drafts").is_none_or(|n| n > 0.0),
             ..PlacementConfig::default()
         };

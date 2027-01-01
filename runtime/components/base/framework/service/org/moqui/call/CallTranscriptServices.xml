@@ -155,8 +155,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="transcribe" noun="File">
-        <description>Asks for the transcript of an audio or video file of a drive the user may view, transcribed as one
-            voice: a job of the files' transcripts' drain (drain#FileTranscripts, woken after the commit), made as the
+        <description>Asks for the transcript of an audio or video file of a drive the user may view (driveId and path), or of
+            a video of Media that they may give to a model (mediaItemId: mr-mantle's get#VideoForAssist, asked again as the
+            job runs; never through a share), transcribed as one voice: a job of the files' transcripts' drain (drain#FileTranscripts, woken after the commit), made as the
             requester, so no request waits on the model and leaving the page loses nothing. One at a time for a user: a
             second while one waits or runs is refused transcribeRunning; refused at once when no speech to text model is
             set up. The job (run#FileTranscript) reads WAV and Ogg Opus in process and any other through the media helper
@@ -166,8 +167,9 @@ along with this software (see the LICENSE.md file). If not, see
             helper, cut to fit; tooLarge with none) and four hours. fileTranscript is the job as get#FileTranscript shows
             it.</description>
         <in-parameters>
-            <parameter name="driveId" required="true"/>
-            <parameter name="path" required="true"/>
+            <parameter name="driveId"/>
+            <parameter name="path"/>
+            <parameter name="mediaItemId"/>
         </in-parameters>
         <out-parameters>
             <parameter name="fileTranscript" type="Map"/>
@@ -177,11 +179,14 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="FileTranscript">
         <description>A file's transcript job as its requester sees it, by fileTranscriptId, or with none the user's latest
-            not yet saved or discarded: fileTranscript {fileTranscriptId, state (null when there is none, pending,
-            running, done or failed), progress 0 to 1, driveId, path, fileName, title, baseName, turnCount, failedCount,
+            not yet saved or discarded (with mediaItemId, their latest of that video of Media): fileTranscript {fileTranscriptId, state (null when there is none, pending,
+            running, done or failed), progress 0 to 1, driveId, path, mediaItemId, fileName, title, baseName, turnCount, failedCount,
             durationMs, reasonCode, errorText, requestedDate, endedDate, expireDate}; the document itself goes only to
             save#Transcript. Another user's job is notFound.</description>
-        <in-parameters><parameter name="fileTranscriptId"/></in-parameters>
+        <in-parameters>
+            <parameter name="fileTranscriptId"/>
+            <parameter name="mediaItemId"/>
+        </in-parameters>
         <out-parameters>
             <parameter name="fileTranscript" type="Map"/>
             <parameter name="reasonCode"/>

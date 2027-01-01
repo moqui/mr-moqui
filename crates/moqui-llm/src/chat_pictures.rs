@@ -258,6 +258,7 @@ fn document_file(factory: &Arc<ExecutionContextFactory>, file: &EntityValue) -> 
         mime,
         version,
         bytes,
+        film: None,
     })
 }
 

@@ -1551,6 +1551,444 @@
       "working_memory_mb": 256
     },
     {
+      "id": "amphionlive-1.0-4b",
+      "mode": "live",
+      "devices": [
+        "gpu"
+      ],
+      "name": "AmphionLive 1.0 4B",
+      "description": "A spoken conversation: it hears while it answers, stops when it is talked over, and hands work to a tool. It writes its words, which a text to speech model says. For a GPU.",
+      "script": "component://framework/ml/amphionlive.js",
+      "settings": {
+        "quantize": "q8_0",
+        "quantize_gpu": "q8_0",
+        "slots": 16384,
+        "gpu_working_mb": 3840
+      },
+      "settings_offered": [
+        {
+          "name": "quantize_gpu",
+          "title": "Weights on a GPU",
+          "type": "choice",
+          "choices": [
+            "q8_0",
+            "q4_k"
+          ],
+          "description": "q8_0: 8 bits. q4_k: 4 bits, for a smaller card, less exact."
+        },
+        {
+          "name": "slots",
+          "title": "Longest conversation",
+          "type": "integer",
+          "min": 2048,
+          "max": 32768,
+          "description": "A slot for each 80 ms, and one for each token of its instructions, its tool calls and their results: 16384 is about 20 minutes. More take more memory."
+        },
+        {
+          "name": "reply_after",
+          "title": "Seconds of quiet before it must answer",
+          "type": "number",
+          "min": 0,
+          "max": 10,
+          "unset": "1.6",
+          "description": "It decides itself when to answer. After this long with no answer it is made to; 0 never makes it."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "AmphionLive/AmphionLive-1.0-4B",
+      "revision": "5fc370e99a6cec1a69800f2159b5104b9fb4f3d6",
+      "files": [
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/config.json",
+          "sha256": "855a4a562e47f29d00ff0c06e244cd27319c381abff813d8461d1184894e97f5",
+          "size": 1593
+        },
+        {
+          "path": "duplex_config.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/duplex_config.json",
+          "sha256": "de53b401fc531662f8d3851db02fcb6a6cc8adeabcd6de9b2378b12ed07e1a71",
+          "size": 270
+        },
+        {
+          "path": "tokenizer_config.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/tokenizer_config.json",
+          "sha256": "1cc816812993bff176eb4f7495433b736f06fba9b6e7b05cac7b4a1780650c95",
+          "size": 692
+        },
+        {
+          "path": "tokenizer.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/tokenizer.json",
+          "sha256": "bcf03774334462d6e34b5005cb11120a62275f146ee2953e68731ecdbce84fbb",
+          "size": 11423222
+        },
+        {
+          "path": "chat_template.jinja",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/chat_template.jinja",
+          "sha256": "59a64ebb4df6d1489d09a91267cf3ceb106162d4a893c4f84833cfb8c897ff63",
+          "size": 3916
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model.safetensors.index.json",
+          "sha256": "270b62f098dc5ee499f2cd6e375dfdc2089565c269d32823915be791a6e8a5ee",
+          "size": 32855
+        },
+        {
+          "path": "model-00001-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00001-of-00005.safetensors",
+          "sha256": "f452247b55085926f6a3a0168635fa2ec72405e089fdcc19affb64558e4c06af",
+          "size": 1989095024,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00002-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00002-of-00005.safetensors",
+          "sha256": "0030b519e70196d3671bee956a59bf6c34d01563e2bbe8ae6616a391cc13457f",
+          "size": 1992409040,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00003-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00003-of-00005.safetensors",
+          "sha256": "77f144aa4861289b989c4322d3cf60175dd83355be333e12c478c094b8cb650f",
+          "size": 1997656952,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00004-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00004-of-00005.safetensors",
+          "sha256": "a18c226332fea93df5ea23a06f6e3c41ca736770afc4816939c0880b1b319e94",
+          "size": 1963572880,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00005-of-00005.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/model-00005-of-00005.safetensors",
+          "sha256": "bbd4b2d081fc66cc76bee182afb867d4490a924874b8164528088609d900a24c",
+          "size": 102247936,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "audio_proj.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/audio_proj.safetensors",
+          "sha256": "44709d0bd138e9c961584d92e7f1025ab5782f311e4d0caa747e6c615796125e",
+          "size": 36729344,
+          "quantize": false,
+          "dtype": "f32"
+        },
+        {
+          "path": "heads.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-4B/resolve/5fc370e99a6cec1a69800f2159b5104b9fb4f3d6/heads.safetensors",
+          "sha256": "277e4652c875fe8291bcf90c3568259302470d2c46f990337250578a49a65caa",
+          "size": 357035648,
+          "quantize": false,
+          "dtype": "f32"
+        },
+        {
+          "path": "encoder/config.json",
+          "url": "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b/resolve/ea30d66debe3740a08b573244286791d423d6b3e/config.json",
+          "sha256": "62d186fd91f518e00e7867500f1f5819225e8ee95ea3e21b546514bf2048e845",
+          "size": 1376
+        },
+        {
+          "path": "encoder/model.safetensors",
+          "url": "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b/resolve/ea30d66debe3740a08b573244286791d423d6b3e/model.safetensors",
+          "sha256": "9eebdd6590289cb3030f310858f3df93256600a800a3e8200c5993d5f967e174",
+          "size": 2552062944,
+          "only": "encoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "silero_vad.onnx.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+          "size": 1936861
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, OpenMDW-1.1, MIT"
+      },
+      "attribution": "AmphionLive 1.0 by the AmphionLive contributors (Apache-2.0), derived from Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0), its chat template from Xiaomi MiMo (MIT); the speech encoder of Nemotron 3.5 ASR Streaming by NVIDIA (OpenMDW-1.1); Silero VAD by the Silero Team (MIT)",
+      "working_memory_mb": 4096
+    },
+    {
+      "id": "amphionlive-1.0-9b",
+      "mode": "live",
+      "devices": [
+        "gpu"
+      ],
+      "name": "AmphionLive 1.0 9B",
+      "description": "A spoken conversation: it hears while it answers, stops when it is talked over, and hands work to a tool. It writes its words, which a text to speech model says. Better than the 4B at what to hand to the tool. For a GPU of 16 GB.",
+      "script": "component://framework/ml/amphionlive.js",
+      "settings": {
+        "quantize": "q8_0",
+        "quantize_gpu": "q8_0",
+        "slots": 16384,
+        "gpu_working_mb": 2048
+      },
+      "settings_offered": [
+        {
+          "name": "quantize_gpu",
+          "title": "Weights on a GPU",
+          "type": "choice",
+          "choices": [
+            "q8_0",
+            "q4_k"
+          ],
+          "description": "q8_0: 8 bits. q4_k: 4 bits, for a smaller card, less exact."
+        },
+        {
+          "name": "slots",
+          "title": "Longest conversation",
+          "type": "integer",
+          "min": 2048,
+          "max": 32768,
+          "description": "A slot for each 80 ms, and one for each token of its instructions, its tool calls and their results: 16384 is about 20 minutes. More take more memory."
+        },
+        {
+          "name": "reply_after",
+          "title": "Seconds of quiet before it must answer",
+          "type": "number",
+          "min": 0,
+          "max": 10,
+          "unset": "1.6",
+          "description": "It decides itself when to answer. After this long with no answer it is made to; 0 never makes it."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "AmphionLive/AmphionLive-1.0-9B",
+      "revision": "16d183e7e8d4d45f6e35b52343efc8d55fc02f2d",
+      "files": [
+        {
+          "path": "config.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/config.json",
+          "sha256": "d4476c357f4484c134bbf72f83d2fbe8aefa08593712c149752d401359a93a1b",
+          "size": 1981
+        },
+        {
+          "path": "duplex_config.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/duplex_config.json",
+          "sha256": "de53b401fc531662f8d3851db02fcb6a6cc8adeabcd6de9b2378b12ed07e1a71",
+          "size": 270
+        },
+        {
+          "path": "tokenizer_config.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/tokenizer_config.json",
+          "sha256": "7488550a894dcf741616126e322ea31d66cf9457b59ec5825f4c7efdced421f8",
+          "size": 1164
+        },
+        {
+          "path": "tokenizer.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/tokenizer.json",
+          "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523",
+          "size": 19989325
+        },
+        {
+          "path": "chat_template.jinja",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/chat_template.jinja",
+          "sha256": "59a64ebb4df6d1489d09a91267cf3ceb106162d4a893c4f84833cfb8c897ff63",
+          "size": 3916
+        },
+        {
+          "path": "model.safetensors.index.json",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model.safetensors.index.json",
+          "sha256": "2e1e25b0bacb71b1a4d670f12ed93c8790619bf5bef77a5739a017b1e3940f95",
+          "size": 42052
+        },
+        {
+          "path": "model-00001-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00001-of-00010.safetensors",
+          "sha256": "52ba02d77aae842f842034cb4c90038425480bc01f6bf7f1511925ba8bc81668",
+          "size": 2034237568,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00002-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00002-of-00010.safetensors",
+          "sha256": "a47ca457ca6efc4c9675375fad64b162cad76f41b46c601920d94a45487509e6",
+          "size": 2034237592,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00003-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00003-of-00010.safetensors",
+          "sha256": "53bf61b1d13d1711c31c87199178e39463bd5049c7bd739e36212a970b7e657a",
+          "size": 1965378120,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00004-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00004-of-00010.safetensors",
+          "sha256": "bf160d872f47f9dcba072f57d04f8060b9da2b3344af494a8f8395e3caf81600",
+          "size": 1998940424,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00005-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00005-of-00010.safetensors",
+          "sha256": "e55d7199a8088ce107732181169fb8ea37f271f69c4de9c1b0e22c88155060f0",
+          "size": 1998333688,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00006-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00006-of-00010.safetensors",
+          "sha256": "f17c65e12ec95eca67d7e416399adf70db80dc63fc9ff6ee010feaa14da5c6bf",
+          "size": 1965386568,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00007-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00007-of-00010.safetensors",
+          "sha256": "2002aad76d77f6fc2d88a2827f0dc7d2f3f10d5ae4ff94862a5d4b79efe842f4",
+          "size": 1931224240,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00008-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00008-of-00010.safetensors",
+          "sha256": "003e832f7fed5757b75c8aca2560ac412eaad18cacc40aee3328878c82e6c4a1",
+          "size": 1931240872,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00009-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00009-of-00010.safetensors",
+          "sha256": "40ad83dec35dd98c5764cb979b0a3efd1fa1d79330e9e1a6a38eda5d4b1339e0",
+          "size": 1973177136,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "model-00010-of-00010.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/model-00010-of-00010.safetensors",
+          "sha256": "82153c89311cb4637363e36ea54c6a821b731384a2d519c27fd7925e91335458",
+          "size": 75506064,
+          "dtype_on": {
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "audio_proj.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/audio_proj.safetensors",
+          "sha256": "4dd458c82fccf40e8084d423c971dbfbc6846b2f9d82b99ef63964fff79812aa",
+          "size": 83927552,
+          "quantize": false,
+          "dtype": "f32"
+        },
+        {
+          "path": "heads.safetensors",
+          "url": "https://huggingface.co/AmphionLive/AmphionLive-1.0-9B/resolve/16d183e7e8d4d45f6e35b52343efc8d55fc02f2d/heads.safetensors",
+          "sha256": "64607ebccbab242ee4bf5851f37a985a5fdb6fe70a5844d779cc90b6cb09d381",
+          "size": 382281344,
+          "quantize": false,
+          "dtype": "f32"
+        },
+        {
+          "path": "encoder/config.json",
+          "url": "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b/resolve/ea30d66debe3740a08b573244286791d423d6b3e/config.json",
+          "sha256": "62d186fd91f518e00e7867500f1f5819225e8ee95ea3e21b546514bf2048e845",
+          "size": 1376
+        },
+        {
+          "path": "encoder/model.safetensors",
+          "url": "https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b/resolve/ea30d66debe3740a08b573244286791d423d6b3e/model.safetensors",
+          "sha256": "9eebdd6590289cb3030f310858f3df93256600a800a3e8200c5993d5f967e174",
+          "size": 2552062944,
+          "only": "encoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "silero_vad.onnx.gz",
+          "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/silero_vad.onnx.gz",
+          "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+          "size": 1936861
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, OpenMDW-1.1, MIT"
+      },
+      "attribution": "AmphionLive 1.0 by the AmphionLive contributors (Apache-2.0), derived from MiMo-V2.6-Distill-Qwen-9B by Xiaomi MiMo (MIT) and through it from Qwen3.5-9B by the Qwen team, Alibaba Cloud (Apache-2.0); the speech encoder of Nemotron 3.5 ASR Streaming by NVIDIA (OpenMDW-1.1); Silero VAD by the Silero Team (MIT)",
+      "working_memory_mb": 4096
+    },
+    {
       "id": "qwen3-1.7b-q8_0",
       "mode": "chat",
       "name": "Qwen3 1.7B (Q8_0)",
@@ -2622,6 +3060,116 @@
           "max": {
             "reasoning_effort": "max"
           }
+        }
+      }
+    },
+    {
+      "id": "minicpm-o-5.5-q4_k_m",
+      "mode": "chat",
+      "name": "MiniCPM-o 5.5 (Q4_K_M)",
+      "description": "A chat model that sees and hears: images, sound and the frames of a video beside its text, and tool use. A mixture of experts (35B weights, about 3B active a token) at 4 bits. It also holds live conversations, in a voice of its own and with a camera or a screen to look at. For two GPUs of 16 GB, or one with 9 GB of RAM beside it. 32768 tokens of context.",
+      "script": "component://framework/ml/minicpm_o.js",
+      "settings": {
+        "places_itself": true,
+        "make_room": "step-aside",
+        "max_tokens": 32768,
+        "kv_cache": "auto",
+        "second_device": "auto",
+        "top_k": 20,
+        "batches": true,
+        "hears": true,
+        "live": {"speaks": true, "sees": true}
+      },
+      "repository": "openbmb/MiniCPM-o-5_5-gguf",
+      "revision": "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+      "files": [
+        {
+          "path": "MiniCPM-o-5_5-Q4_K_M.gguf",
+          "sha256": "20988ab7be8e2236c7d6fd3eed3647bb2ff240d09a8c02a3c0e94f63d194389b",
+          "size": 21166323776
+        },
+        {
+          "path": "audio/MiniCPM-o-5_5-audio-F16.gguf",
+          "sha256": "b7e0f0c105a0acfd4da33c858c50e69a2bb57f68f81d8fdf89f26cd386f45cef",
+          "size": 630791392
+        },
+        {
+          "path": "tts/MiniCPM-o-5_5-tts-F16.gguf",
+          "sha256": "124ecc2d496e5cd44a694bb47db9fbc2247d73be987e77ce979591f9be03f521",
+          "size": 837197888
+        },
+        {
+          "path": "token2wav-gguf/encoder.gguf",
+          "sha256": "b8184d7a78d5bc40ae88aee946fdec898f4dd07f10fc966258dc951dc5db93b8",
+          "size": 151338848
+        },
+        {
+          "path": "token2wav-gguf/flow_matching.gguf",
+          "sha256": "f8d710a1bd986f2a4e8e826df42580f10b7f700150a653c4f6534d0bb8b00ad7",
+          "size": 458250144
+        },
+        {
+          "path": "token2wav-gguf/flow_extra.gguf",
+          "sha256": "df73ff4e43f7b1f96b8ffcf546c5d0fc49fa177c3d9f6d5c4b9acfe9e61c4905",
+          "size": 13663232
+        },
+        {
+          "path": "token2wav-gguf/causal_hift.gguf",
+          "sha256": "9bbba4ea8d102c6c31d20d889c054c3845eb99c5180959acd8b5f234a8415a73",
+          "size": 83079104
+        },
+        {
+          "path": "token2wav-gguf/prompt_cache.gguf",
+          "sha256": "419aeed1da6d65e37453b93e3f71637176ac3fc04900f59151b8dd0aa6ed3486",
+          "size": 211612928
+        }
+      ],
+      "vision": {
+        "path": "mmproj-MiniCPM-o-5_5-vision-F16.gguf",
+        "url": "https://huggingface.co/openbmb/MiniCPM-o-5_5-gguf/resolve/002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b/vision/MiniCPM-o-5_5-vision-F16.gguf",
+        "sha256": "f7db92342114362372ad502159ff1ed2f457c04d2de0145a48ad57bfed8c7d6b",
+        "size": 1106898496
+      },
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "MiniCPM-o 5.5 by OpenBMB (Apache-2.0), as its makers' GGUF",
+      "languages": ["en", "zh"],
+      "devices": ["gpu"],
+      "keeps_up_on": ["cuda", "vulkan"],
+      "working_memory_mb": 12288,
+      "settings_offered": [
+        {"name": "contexts", "title": "Contexts on the GPUs", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPUs hold beside the weights, 2 to 8", "description": "Conversations held on the GPUs at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM. Each live conversation has one to itself until it ends; one is kept for the chats where there are two or more."},
+        {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on a GPU and f32 on the CPU; fp8 takes half of f16's memory, for 262144 tokens of context on two GPUs."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto tries another CUDA or discrete Vulkan GPU for the first layers when the primary GPU lacks room. Choose none to keep their experts in RAM."},
+        {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it, which takes 1 GiB of the first GPU."},
+        {"name": "slices", "title": "Slices of a large image", "type": "integer", "min": 1, "max": 9, "unset": "9", "description": "A large image is seen whole and in up to so many slices, which is what reads small text: about 64 tokens each. 1 sees it whole only."},
+        {"name": "encoder_device", "title": "Seeing and hearing", "type": "choice", "choices": ["auto", "cpu"], "unset": "auto", "description": "Where images and sound are turned into tokens. auto: the first GPU, 1.6 GiB of it. cpu: leaves that to the model, and takes about 5 seconds for a page."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "unset": "the server's ml@parked-mb (8192)", "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
+        {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
+        {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
+        {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area, and how long the other callers' replies wait for a step while a prompt runs."},
+        {"name": "make_room", "title": "When another model needs its GPU memory", "type": "choice", "choices": ["unload", "step-aside", "stay"], "description": "unload: an idle one is unloaded. step-aside: for a speech, embedding or reranking model it first moves the experts of as many layers to RAM as that needs, running or idle, and answers more slowly until they go back; it is unloaded where that is not enough. stay: neither."},
+        {"name": "reserve_others_mb", "title": "Kept for other models (MiB)", "type": "integer", "min": 0, "max": 262144, "unset": "8192 a GPU: the 1.7B speech models and the embedder", "description": "Memory on each GPU it uses that the contexts its plan chooses leave for the other models; the first context, and contexts set here, are not held to it."},
+        {"name": "decode_threads", "title": "Decode threads", "type": "integer", "min": 0, "max": 1024, "max_of": "cpus", "unset": "a quarter of the logical CPUs", "description": "The threads a decode step's work in RAM runs on; 0 is all of them."},
+        {"name": "enable_thinking", "title": "Thinking", "type": "boolean", "unset": "false", "description": "Whether it thinks when a call gives no reasoning effort (the agents' reasoning levels give one)."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "unset": "the model card's: 1.0 thinking, 0.7 not", "description": "Sampling temperature, when a call gives none."},
+        {"name": "top_k", "type": "integer", "min": 0, "max": 1000, "description": "Sampling from the most likely tokens only, when a call gives no top_k."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "unset": "the model card's: 0.95 thinking, 0.8 not", "description": "Sampling from the tokens of this much probability, when a call gives no top_p."},
+        {"name": "min_p", "type": "number", "min": 0, "max": 1, "unset": "0", "description": "Leaves out the tokens less likely than this share of the most likely one."},
+        {"name": "presence_penalty", "type": "number", "min": 0, "max": 2, "unset": "the model card's: 0 thinking, 1.5 not", "description": "Makes a token already in the reply less likely, when a call gives none."},
+        {"name": "repetition_penalty", "type": "number", "min": 0.5, "max": 2, "unset": "1 (none)", "description": "Divides the likelihood of a repeated token, when a call gives none."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 8000,
+        "reasoning": {
+          "none": {"enable_thinking": false},
+          "low": {"enable_thinking": false},
+          "medium": {"enable_thinking": true},
+          "high": {"enable_thinking": true},
+          "max": {"enable_thinking": true}
         }
       }
     },

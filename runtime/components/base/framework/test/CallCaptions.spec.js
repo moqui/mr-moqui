@@ -109,6 +109,23 @@ function provider(present) {
     })
 }
 
+/** A model of this server bound to live (the conversation is moqui-llm's and the worker's tests), or none. */
+function liveModel(present) {
+    sys(() => {
+        ec.entity.find("moqui.llm.LlmFeatureBinding").condition({featureId: "live", modelId: "SPEC_LIVE"}).deleteAll()
+        ec.entity.find("moqui.llm.LlmModel").condition("modelId", "SPEC_LIVE").deleteAll()
+        if (!present) return
+        for (const [entity, fields] of [
+            ["moqui.llm.LlmModel", {modelId: "SPEC_LIVE", llmEndpointId: "local", providerModel: "fake:live", tier: "fast"}],
+            ["moqui.llm.LlmFeatureBinding", {featureId: "live", modelId: "SPEC_LIVE", reasoningLevel: "none"}],
+        ]) {
+            const row = ec.entity.makeValue(entity)
+            row.setFields(fields, true, null, null)
+            row.create()
+        }
+    })
+}
+
 /** A WAV of `samples` of 16 kHz mono silence. */
 function silentWav(samples) {
     const bytes = new Uint8Array(44 + samples * 2)
@@ -404,13 +421,36 @@ feature("a host lets Assist listen and chooses the members who may ask it, never
             const restarted = captions(A, "start#CallAssist", theCall)
             const captionsOff = captions(B, "stop#Captions", theCall)
             const afterCaptionsOff = {row: row(), legs: agentLegs()}
+            // talking: with a model here bound to live and the built-in worker alone, and off with Assist
+            const talk = {callSessionId: id, live: true}
+            const noLive = captions(A, "start#CallAssist", talk)
+            liveModel(true)
+            const live = {}
+            try {
+                live.elsewhere = withConf("calls/agent@url", "ws://127.0.0.1:9", () => captions(A, "start#CallAssist", talk))
+                live.offered = captions(A, "get#CaptionState", theCall)
+                live.started = captions(A, "start#CallAssist", talk)
+                live.row = row()
+                live.stopped = captions(A, "stop#CallAssist", theCall)
+                live.after = row()
+                captions(A, "stop#Captions", theCall)
+            } finally { liveModel(false) }
             sys(() => ec.entity.find("moqui.call.CallParticipant").condition("callParticipantId", guestId).deleteAll())
             return {noRoom, byMember, noVoice, started, again, seenByA, seenByB, member, legs, switchedByMember, switched, view,
-                host, guest, stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff}
+                host, guest, stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff, noLive, live}
         }))
     },
     then({noRoom, byMember, noVoice, started, again, seenByA, seenByB, member, legs, switchedByMember, switched, view, host, guest,
-          stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff}) {
+          stoppedByMember, stopped, afterStop, restarted, captionsOff, afterCaptionsOff, noLive, live}) {
+        noLive.reasonCode == "noLive"
+        live.elsewhere.reasonCode == "noLive"
+        live.offered.captions.assistLiveAllowed == true
+        live.started.errors == ""
+        live.started.captions.assistLive == true
+        live.row.assistLive == "Y"
+        live.stopped.captions.assistLive == false
+        live.after.assistLive == "N"
+        started.captions.assistLive == false
         noRoom.reasonCode == "noRoom"
         byMember.reasonCode == "notAllowed"
         noVoice.reasonCode == "noVoice"
@@ -522,6 +562,54 @@ feature("a host lets Assist look at shared screens, and the one who shares turns
         after.stage == null
         after.row.assistLookOn == "N"
         after.looks.length == 1
+    }
+})
+
+feature("a host lets Assist watch while it talks, and each person refuses it for themselves", {
+    requires: ["llm"],
+    when() {
+        provider(true)
+        const id = theCall.callSessionId
+        const watch = (userId, on) => captions(userId, "set#CallAssistWatch", {callSessionId: id, watch: on})
+        const allow = (userId, on) => captions(userId, "allow#CallAssistWatch", {callSessionId: id, allow: on})
+        const row = () => sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", id).one())
+        const person = (userId) => sys(() => ec.entity.find("moqui.call.CallParticipant").condition({callSessionId: id, userId}).one())
+        return on(() => withConf("calls/agent@url", "local:", () => {
+            const early = watch(A, true)
+            captions(A, "start#CallAssist", theCall)
+            const silent = watch(A, true)
+            // as with a model that talks and sees, which this spec has none of
+            sys(() => { const it = row(); it.setFields({assistLive: "Y", assistWatchOn: "Y"}, true, null, null); it.update() })
+            const shown = captions(C, "get#CaptionState", theCall)
+            const refused = allow(B, false)
+            const kept = [person(B).assistWatchOff, person(A).assistWatchOff]
+            const own = captions(B, "get#CaptionState", theCall).myAssistWatch
+            const byMember = watch(B, false)
+            const outside = allow("john.doe", false)
+            const again = allow(B, true)
+            const stopped = watch(A, false)
+            sys(() => { const it = row(); it.set("assistWatchOn", "Y"); it.update() })
+            captions(A, "stop#CallAssist", theCall)
+            ec.factory.waitWorkerPoolEmpty()
+            const after = row().assistWatchOn
+            captions(A, "stop#Captions", theCall)
+            return {early, silent, shown, refused, kept, own, byMember, outside, again, back: person(B).assistWatchOff, stopped, after}
+        }))
+    },
+    then({early, silent, shown, refused, kept, own, byMember, outside, again, back, stopped, after}) {
+        early.reasonCode == "notListening"
+        silent.reasonCode == "noSight"
+        shown.captions.assistWatch == true
+        shown.myAssistWatch == true
+        refused.allowed == false
+        kept == ["Y", null]
+        own == false
+        byMember.reasonCode == "notAllowed"
+        outside.reasonCode == "notFound"
+        again.allowed == true
+        back == null
+        stopped.captions.assistWatch == false
+        after == "N"
     }
 })
 

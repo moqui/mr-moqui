@@ -21,6 +21,9 @@
 //! than its place in the cache. llama.cpp's `mtmd_image_tokens_get_decoder_pos` and transformers' `get_rope_index`
 //! have the same.
 //!
+//! What is laid out another way comes with its tokens' positions and the count it takes ([`Placed`]): MiniCPM-o's
+//! pictures, whose marks and slices have places on one canvas, and its sounds, which go on by one a token as text does.
+//!
 //! **Order.** Everything but the rotation goes by the place, not the position: the caches, what a token sees (the
 //! tokens before it, an image's too), the sparse attention's blocks of 4 (one may join text and image; its key turns
 //! to its first token's position), and the n-gram lookups, where an image's tokens are all the image token.
@@ -29,6 +32,8 @@
 //! hashes, and [`common_prefix`] is the only way to say how far two sequences are the same.
 
 use std::cell::RefCell;
+use std::ops::Range;
+use std::sync::Arc;
 
 use super::vision::ImageSpan;
 use crate::error::{Error, OpContext, Result};
@@ -36,13 +41,107 @@ use crate::tensor::{DType, Device, Tensor};
 
 const OP: &str = "qwen4.positions";
 
-/// An image a context holds: its place, its grid and its identity, without its embeddings.
+/// How the tokens of an image, or of a sound, lie.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Layout {
+    /// Rows and columns of image tokens, each with an embedding, their positions by the rule above.
+    Grid(usize, usize),
+    /// Tokens whose positions are given.
+    Placed(Arc<Placed>),
+}
+
+/// Tokens whose positions are given, some of them with an embedding in their place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// Each token's time, row and column, from the position its first would have as text.
+    positions: Vec<[i32; 3]>,
+    /// The positions they take: text after them goes on from there.
+    advance: usize,
+    /// Which of them are image tokens, as runs in order: the embeddings are theirs, one after another.
+    embedded: Vec<Range<usize>>,
+}
+
+impl Placed {
+    /// Tokens at `positions` that take `advance` positions, those of the runs `embedded` image tokens.
+    ///
+    /// # Errors
+    ///
+    /// They are none, take more positions than they are, or have runs that are empty, out of order or past them.
+    pub fn new(positions: Vec<[i32; 3]>, advance: usize, embedded: Vec<Range<usize>>) -> Result<Self> {
+        let n = positions.len();
+        if n == 0 || advance > n {
+            return Err(Error::invalid(
+                OP,
+                format!("{n} tokens do not take {advance} positions"),
+            ));
+        }
+        let mut at = 0;
+        for run in &embedded {
+            if run.start < at || run.start >= run.end || run.end > n {
+                let message = format!("the embeddings' run {run:?} is out of place among {n} tokens");
+                return Err(Error::invalid(OP, message));
+            }
+            at = run.end;
+        }
+        if embedded.is_empty() {
+            return Err(Error::invalid(OP, "none of the tokens has an embedding"));
+        }
+        Ok(Placed {
+            positions,
+            advance,
+            embedded,
+        })
+    }
+}
+
+impl Layout {
+    /// The tokens it takes in a prompt; a grid too large to count has `usize::MAX`.
+    pub fn tokens(&self) -> usize {
+        match self {
+            Layout::Grid(rows, cols) => rows.saturating_mul(*cols),
+            Layout::Placed(placed) => placed.positions.len(),
+        }
+    }
+
+    /// Those of its tokens that have an embedding: all of a grid's.
+    pub fn embedded(&self) -> usize {
+        match self {
+            Layout::Grid(..) => self.tokens(),
+            Layout::Placed(placed) => placed.embedded.iter().map(Range::len).sum(),
+        }
+    }
+
+    /// The runs of its tokens that are image tokens.
+    pub(super) fn runs(&self) -> Vec<Range<usize>> {
+        match self {
+            Layout::Grid(..) => std::iter::once(0..self.tokens()).collect(),
+            Layout::Placed(placed) => placed.embedded.clone(),
+        }
+    }
+
+    /// The positions it takes: less than a grid's tokens, but for a single row or column.
+    fn positions(&self) -> usize {
+        match self {
+            Layout::Grid(rows, cols) => *rows.max(cols),
+            Layout::Placed(placed) => placed.advance,
+        }
+    }
+
+    /// The position of its token `nth`, where its first would be at `from` as text.
+    fn at(&self, from: usize, nth: usize) -> [usize; 3] {
+        match self {
+            Layout::Grid(_, cols) => [from, from + nth / cols, from + nth % cols],
+            Layout::Placed(placed) => placed.positions[nth].map(|p| from.saturating_add_signed(p as isize)),
+        }
+    }
+}
+
+/// An image a context holds: its place, its layout and its identity, without its embeddings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldImage {
     /// The place of its first token.
     pub start: usize,
-    /// Its rows and columns of tokens.
-    pub grid: (usize, usize),
+    pub layout: Layout,
     /// [`EncodedImage::hash`](super::vision::EncodedImage::hash).
     pub hash: [u8; 32],
 }
@@ -50,12 +149,7 @@ pub struct HeldImage {
 impl HeldImage {
     /// The place after its last token.
     pub fn end(&self) -> usize {
-        self.start.saturating_add(self.grid.0 * self.grid.1)
-    }
-
-    /// The positions it takes: less than its tokens, but for a single row or column.
-    fn positions(&self) -> usize {
-        self.grid.0.max(self.grid.1)
+        self.start.saturating_add(self.layout.tokens())
     }
 }
 
@@ -63,7 +157,7 @@ impl From<&ImageSpan> for HeldImage {
     fn from(span: &ImageSpan) -> Self {
         HeldImage {
             start: span.start,
-            grid: span.image.grid,
+            layout: span.image.layout.clone(),
             hash: span.image.hash,
         }
     }
@@ -130,10 +224,9 @@ impl Images {
         let mut behind = 0;
         for image in self.0.iter().take_while(|i| i.start <= place) {
             if place < image.end() {
-                let (from, nth) = (image.start - behind, place - image.start);
-                return [from, from + nth / image.grid.1, from + nth % image.grid.1];
+                return image.layout.at(image.start - behind, place - image.start);
             }
-            behind += image.end() - image.start - image.positions();
+            behind += image.end() - image.start - image.layout.positions();
         }
         [place - behind; 3]
     }
@@ -171,22 +264,30 @@ pub(super) fn write_embeds(rows: &Tensor, at: usize, place: usize, n: usize, spa
     let (_, d) = rows.dims2().op(OP, &[("embeds", rows)])?;
     for span in spans {
         let range = span.range();
-        let (from, to) = (range.start.max(place), range.end.min(place + n));
-        if from >= to {
+        if range.start >= place + n || range.end <= place {
             continue;
         }
-        let embeds = &span.image.embeds;
+        let (embeds, layout) = (&span.image.embeds, &span.image.layout);
         let operands = [("rows", rows), ("image", embeds)];
-        if embeds.dims2().op(OP, &operands)? != (range.len(), d) {
+        if embeds.dims2().op(OP, &operands)? != (layout.embedded(), d) {
             let message = format!("the image at {} does not fit the decoder's {d}", range.start);
             return Err(Error::op(OP, &operands, message));
         }
-        (|| {
-            let part = embeds.narrow(0, from - range.start, to - from)?.contiguous()?;
-            let part = part.to_device(&rows.device())?.to_dtype(DType::F32)?;
-            rows.clone().slice_assign(&part, 0, at + from - place)
-        })()
-        .op(OP, &operands)?;
+        // the embeddings before the run's
+        let mut before = 0;
+        for run in layout.runs() {
+            let (first, past) = (range.start + run.start, range.start + run.end);
+            let (from, to) = (first.max(place), past.min(place + n));
+            if from < to {
+                (|| {
+                    let part = embeds.narrow(0, before + from - first, to - from)?.contiguous()?;
+                    let part = part.to_device(&rows.device())?.to_dtype(DType::F32)?;
+                    rows.clone().slice_assign(&part, 0, at + from - place)
+                })()
+                .op(OP, &operands)?;
+            }
+            before += run.len();
+        }
     }
     Ok(())
 }

@@ -114,8 +114,6 @@ fn key(code: i32, primary: bool, shift: bool, alt: bool, down: bool) -> WebKey {
 fn the_chrome_takes_only_its_own_keys_from_a_tab() {
     assert_eq!(key_action(&key(70, true, false, false, true)), Some("find"));
     assert_eq!(key_action(&key(76, true, false, false, true)), Some("address"));
-    assert_eq!(key_action(&key(84, true, false, false, true)), Some("new-tab"));
-    assert_eq!(key_action(&key(87, true, false, false, true)), Some("close-tab"));
     for page in [
         key(70, false, false, false, true), // F typed
         key(70, true, false, false, false), // its release

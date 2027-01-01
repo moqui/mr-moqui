@@ -184,6 +184,28 @@ pub struct ProbeResult {
     pub height: Option<u32>,
 }
 
+/// Which frames of a film are asked ([`super::frames`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FramesAt {
+    /// Those shown at these times, milliseconds, each later than the one before.
+    Times(Vec<u64>),
+    /// So many, evenly over the part from `start_ms` to `end_ms` (the film's end when none).
+    Even {
+        count: u32,
+        start_ms: Option<u64>,
+        end_ms: Option<u64>,
+    },
+}
+
+/// A frame of a film as a JPEG.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub at_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+}
+
 /// A thumbnail or a variant kept under `media@variant-location`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StoredMedia {
@@ -288,6 +310,8 @@ pub struct PoolStatusView {
     pub strips: bool,
     /// It takes the subtitles out of a film, and keeps streams as they are; one that is older does not.
     pub subtitles: bool,
+    /// It gives many frames of a film at once; one that is older does not.
+    pub frames: bool,
     pub workers: usize,
     pub ready_workers: usize,
     pub running: usize,

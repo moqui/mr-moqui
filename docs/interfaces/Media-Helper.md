@@ -10,7 +10,7 @@ helper's `media` subcommand is in moqui-gpl-helper, and the server's side is moq
 Contents: [the boundary](#the-boundary) · [the supervisor](#the-supervisor) · [framing](#framing) ·
 [versions](#versions) · [jobs](#jobs) · [sources in windows](#sources-in-windows) · [commands](#commands) ·
 [answers and progress](#answers-and-progress) · [values](#values) · [errors](#errors) · [the server's side](#the-servers-side) · [photos](#photos) ·
-[a copy without metadata](#a-copy-without-metadata) · [derived pictures](#derived-pictures) · [code and tests](#code-and-tests)
+[a copy without metadata](#a-copy-without-metadata) · [frames for a model](#frames-for-a-model) · [derived pictures](#derived-pictures) · [code and tests](#code-and-tests)
 
 ## The boundary
 
@@ -69,10 +69,10 @@ Each line is checked after it is read and refused as a field error when it break
   core dumps, the memory limit), which the readiness check tells and warns of in production. When the ranges do not meet
   it answers an `error` of code `version` and ends with exit code 2.
 - **mr-moqui checks the version agreed** is one it speaks (`HelperHello::agreed`); a hello with another ends the link.
-- **The version is 5**, and 1 to 4 are still spoken. A new optional field, a new line type or a new value of an open set
+- **The version is 6**, and 1 to 5 are still spoken. A new optional field, a new line type or a new value of an open set
   does not change it, unless mr-moqui must know that the helper heeds it: 2 is a transcode's `tags`, 3 a source in windows
   (`HelperHello::reads_windows`; an older helper is given a copy), 4 the command `strip` (`HelperHello::strips`), 5 the command `subtitles`, a transcode's
-  `keep_video` and `keep_audio`, and what a probe says of a stream for a player (`HelperHello::has_subtitles`).
+  `keep_video` and `keep_audio`, and what a probe says of a stream for a player (`HelperHello::has_subtitles`), 6 the command `frames` and the part of a `pcm` (`HelperHello::has_frames`).
 
 ## Jobs
 
@@ -136,7 +136,8 @@ mr-moqui to the helper, each with its `job`:
 | `transcode` | `dirs`, `input`, `preset`, `params`, `output` | `encoded` |
 | `compose` | `dirs`, `periods` or `periods_file`, `audio`, `width`, `height`, `frame_rate`, `preset`, `params`, `output` | `encoded` |
 | `waveform` | `dirs`, `input`, `peaks` (at most 4,000) | `peaks` |
-| `pcm` | `dirs`, `input`, `output` | `encoded`: 16 kHz mono signed 16-bit little-endian, no header |
+| `pcm` | `dirs`, `input`, `output`, `start_ms`, `end_ms` (a part, from version 6; each may be left out) | `encoded`: 16 kHz mono signed 16-bit little-endian, no header |
+| `frames` | `dirs`, `input`, `times_ms`, or `count` with `start_ms` and `end_ms`; `max_width`, `max_height`, `output` | `framed`: the frames of a film as JPEGs ([Frames for a model](#frames-for-a-model)) |
 | `strip` | `dirs`, `input`, `output` | `encoded`, its `container` saying what the copy is: `mp4`, `m4a`, `webm`, `matroska`, `ogg`, `wav` or `mp3` ([A copy without metadata](#a-copy-without-metadata)) |
 | `subtitles` | `dirs`, `input`, `output` | `encoded`, its `container` `subtitles`: every text track of a film, a JSON line for each cue ([The subtitles of a film](#the-subtitles-of-a-film)) |
 | `window` | `read`, `bytes` (left out: the source could not be read) | none; it answers the job's `read` |
@@ -182,6 +183,7 @@ The helper to mr-moqui:
 | `read` | `job`, `read`, `offset`, `bytes` | A part of the job's [source in windows](#sources-in-windows) is asked for |
 | `probed` | `job`, `info`: `container`, `duration_ms`, `bit_rate`, `streams`, `tags`, `chapters`, `cover_art` | What a file is |
 | `thumbnailed` | `job`, `output`, `width`, `height`, `at_ms`, `bytes` | The picture made |
+| `framed` | `job`, `output`, `frames` (each `at_ms`, `width`, `height`, `bytes`), `duration_ms` | The pictures made, one after the other in one file |
 | `encoded` | `job`, `output`, `bytes`, `duration_ms`, `width`, `height`, `container`, `video_codec`, `audio_codec` | The file made |
 | `peaks` | `job`, `peaks` (each 0 to 255), `duration_ms` | A waveform |
 | `accepted` | `job` | The answer to `shutdown` |
@@ -458,6 +460,25 @@ JSON in the order of the film: `{"s": 2, "b": 1000, "e": 3000, "t": "<i>Good mor
 milliseconds and the text as SubRip has it (`moqui-media`'s `SubtitleCue`). At most 64 MiB, 8 KiB a cue. The events of ASS lose their
 styles and drawings; bold, slanted, underlined and a place stay. Those of a DVD or a Blu-ray are pictures and are passed over.
 `prepare#Subtitles` keeps the file, and `read#Subtitles` reads one track of it.
+
+## Frames for a model
+
+A model that sees pictures is shown a film as frames of it, each with its time (`get#VideoFrames`). They are asked by their
+times, or as a count (`MAX_FRAMES`, 64) evenly over a part: each from the middle of its share, so neither the black first
+frame nor the last is among them. The frame of a time is the one shown then, the last that is not after it, and is given
+once where two times fall on it. All are turned as they are shown, within a box of 672 pixels unless the caller says
+another, up to 1280.
+
+The helper seeks to the keyframe before a time where that is ahead of what it read, so a few frames of a long film are read
+in little of it. In a film whose seeks go back, for want of an index or of keyframes, it reads through once. The pictures are in one
+file, so that a job has one output, and the server takes them apart by their lengths. Nothing of them is kept: they are asked again.
+
+An agent's read tool writes nothing, so under the read fence a probe is answered and not kept, and nothing is begun
+(`prepare#Subtitles`). `DocumentSourceServices.prepare#Film` does both as the user sends the film.
+
+A model that hears is given the sound of a part too (`get#SoundPart`): the job `pcm` with `start_ms` and `end_ms`, five minutes at
+most, cut by the server into WAV files of 10 seconds, so that each has its time: a model tells which piece it heard a thing in,
+and no closer. A helper older than version 6 would give the sound of the whole film, so it is not asked. Nothing is kept of it either.
 
 ## Subtitles
 

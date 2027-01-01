@@ -165,24 +165,26 @@ fn pass(
         });
     let mut buffer = [0u8; 16 * 1024];
     let mut sent = 0u64;
-    loop {
+    // whether the server is left in the middle of what it sends
+    let cut_off = loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             expired.store(true, Ordering::Release);
             tracing::warn!("SMTP {name}: the session passed its deadline and was closed");
-            break;
+            break true;
         }
         let _ = from_server.set_read_timeout(Some(left));
         match from_server.read(&mut buffer) {
-            Ok(0) => break,
+            Ok(0) => break false,
             Ok(read) => {
                 sent = sent.saturating_add(read as u64);
                 if sent > max_replies {
                     tracing::warn!("SMTP {name} sent more than {max_replies} bytes in one session; it was closed");
-                    break;
+                    break true;
                 }
+                // lettre has given up on the reply
                 if to_session.write_all(&buffer[..read]).is_err() {
-                    break;
+                    break true;
                 }
             }
             Err(err)
@@ -190,8 +192,13 @@ fn pass(
                     err.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) => {}
-            Err(_) => break,
+            Err(_) => break false,
         }
+    };
+    if cut_off {
+        // the last handle's close resets the connection: after a plain close a server that still writes to a full window
+        // learns nothing, and holds its side open until its own window probes give up
+        let _ = socket2::SockRef::from(&from_server).set_linger(Some(Duration::ZERO));
     }
     let _ = from_server.shutdown(Shutdown::Both);
     let _ = to_session.shutdown(Shutdown::Both);

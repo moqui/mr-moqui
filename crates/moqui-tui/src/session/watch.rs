@@ -21,6 +21,10 @@
 //! now: it is read again without a word, and one they may not see any more is gone. And a list that does not show what this
 //! session saved. None of these comes under the user's hands ([`Session::is_in_hand`]).
 //!
+//! A part with a list that the server cannot tell of ([`Part::every`]) is looked at by the clock too, while the session is in
+//! use. When goes by the time of its last look and by chance alone, never by anything that was written: that would tell the user
+//! of rows they may not see. Such a look says nothing before it found something, and leaves the waits after news as they are.
+//!
 //! A part is what one request loads: the leaf level, a level above it, the body of a dynamic container. Each has a scope (a
 //! name the server knows it by) and the number of the load it shows. Requests are marked as they go out
 //! ([`Session::take_requests`]), so whatever asks for a part needs to know nothing of this.
@@ -66,6 +70,14 @@ const FOLLOW: Duration = Duration::from_secs(2);
 /// After a look that the user's own save made another, news of others' changes that may be in it are waited for this long:
 /// the server tells of a change within half a second.
 const HEAR: Duration = Duration::from_secs(1);
+/// A look by the clock comes up to this part of its period early, in percent and by chance: the server's tabs do not look all at
+/// once, also after it was started again.
+const EARLY: u32 = 25;
+/// Where a look by the clock finds other numbers and nothing else, they may be of a clock that runs, as the hours that someone
+/// works now: they are looked at again after this long, in which hours with two decimals are others.
+const RUNS: Duration = Duration::from_secs(40);
+/// How often in a row a list may be another at each of two looks before the clock lets the part be.
+const ROUNDS: u8 = 3;
 /// The people named on the title line.
 const NAMED: usize = 3;
 /// The records of one change kept to say who made it.
@@ -96,6 +108,8 @@ struct Told {
     changed: bool,
     /// By what this session saved.
     own: bool,
+    /// Nobody told: it is looked at by the clock.
+    by_clock: bool,
     /// The records the screen is about that were changed: entity and id.
     records: Vec<((String, String), By)>,
 }
@@ -104,6 +118,7 @@ impl Told {
     fn add(&mut self, more: Told) {
         self.changed |= more.changed;
         self.own |= more.own;
+        self.by_clock &= more.by_clock;
         self.records.extend(more.records);
         let over = self.records.len().saturating_sub(MAX_RECORDS);
         self.records.drain(..over);
@@ -124,6 +139,10 @@ enum Why {
 struct Part {
     scope: String,
     load: u64,
+    /// The load that what is shown is of, as far as is known: a look by the clock that left something out is a later one.
+    shown: u64,
+    /// When the server registered it last.
+    registered: Instant,
     mark: Mark,
     /// What the user sees of it.
     look: Option<Look>,
@@ -142,7 +161,20 @@ struct Part {
     own_until: Option<(Instant, u64)>,
     /// Another look than the one shown, to be seen a second time before it counts: some screens are another each time.
     doubt: Option<Look>,
-    restless: bool,
+    /// How often in a row it was another at each look after news that name no record. From [`ROUNDS`] on such news say nothing.
+    restless: u8,
+    /// So by the clock, which lets it be from then on: news of it count as before.
+    rounds: u8,
+    /// The most time between two looks by the clock, of a part with a list that is not held, and the part of it in percent that
+    /// the next comes early ([`EARLY`]).
+    every: Option<Duration>,
+    early: u32,
+    /// Its numbers run on by themselves, as far as is known: how it was at the last look by the clock, which goes by the rest.
+    runs: Option<Look>,
+    /// It writes as it is made, so it cannot be looked at, nor registered again.
+    refuses: bool,
+    /// The look that is on its way is to register it again before its time is up.
+    renews: bool,
     /// What waits for F5.
     changed: Option<Told>,
     /// What the terminal's size added to the request ([`SIZED`]).
@@ -157,6 +189,8 @@ impl Part {
         Self {
             scope,
             load,
+            shown: load,
+            registered: now,
             sized,
             live,
             mark: watched.mark,
@@ -170,9 +204,65 @@ impl Part {
             failed: 0,
             own_until: None,
             doubt: None,
-            restless: false,
+            restless: 0,
+            rounds: 0,
+            every: None,
+            early: some_percent(),
+            runs: None,
+            refuses: false,
+            renews: false,
             changed: None,
         }
+    }
+
+    /// When it is looked at by the clock.
+    fn by_clock(&self) -> Option<Instant> {
+        let every = self.every.filter(|_| self.rounds < ROUNDS && !self.refuses)?;
+        Some(self.at + every * (100 - self.early) / 100)
+    }
+
+    /// What a look by the clock found, which nobody told of: only what is another beside the forms counts, seen twice.
+    fn found_by_clock(&mut self, look: Look) -> Found {
+        let before = self.doubt.take();
+        let Some(shown) = &self.look else {
+            return Found::Nothing;
+        };
+        let is_numbers = shown.alike_beside_numbers(&look);
+        if shown.alike_beside_forms(&look) {
+            self.rounds = 0;
+            return Found::Nothing;
+        }
+        if let Some(last) = self.runs.as_mut().filter(|_| is_numbers) {
+            // a clock that runs does not stand still from one look to the next: they were changes, of which this is the last
+            let is_long = self.every.is_some_and(|every| every * (100 - EARLY) / 100 >= RUNS);
+            if is_long && last.alike_beside_forms(&look) {
+                self.runs = None;
+                return Found::Another;
+            }
+            *last = look;
+            return Found::Nothing;
+        }
+        let Some(before) = before else {
+            self.doubt = Some(look);
+            return Found::Again(if is_numbers { RUNS } else { Duration::ZERO });
+        };
+        if before.alike_beside_forms(&look) {
+            self.rounds = 0;
+            return Found::Another;
+        }
+        if before.alike_beside_numbers(&look) {
+            self.rounds = 0;
+            self.runs = Some(look);
+            return if is_numbers { Found::Nothing } else { Found::Another };
+        }
+        if shown.alike_beside_numbers(&before) {
+            // a row came between the two
+            self.doubt = Some(look);
+            return Found::Again(Duration::ZERO);
+        }
+        // two that came within a moment, or a screen that is another each time: the next look says which
+        self.rounds = self.rounds.saturating_add(1);
+        Found::Nothing
     }
 
     fn is_watched(&self) -> bool {
@@ -200,6 +290,15 @@ impl Part {
         let due = waited.map_or(now, |at| at.max(now)) + Duration::from_millis(200) + part_of(spread);
         self.due = Some(self.due.map_or(due, |set| set.min(due)));
     }
+}
+
+/// What a look by the clock comes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    Nothing,
+    /// It is looked at once more, after that long.
+    Again(Duration),
+    Another,
 }
 
 /// A request on its way that loads or looks at a part.
@@ -267,6 +366,8 @@ pub(super) struct Watch {
     followed: u64,
     /// When a part was looked at last.
     looked: Option<Instant>,
+    /// The page the session is in is out of view: nothing is looked at by the clock.
+    hidden: bool,
 }
 
 impl Default for Watch {
@@ -295,6 +396,7 @@ impl Default for Watch {
             shared: BTreeSet::new(),
             followed: 0,
             looked: None,
+            hidden: false,
         }
     }
 }
@@ -310,6 +412,11 @@ fn new_tab() -> String {
 fn part_of(spread: Duration) -> Duration {
     let millis = u64::try_from(spread.as_millis()).unwrap_or(0);
     Duration::from_millis(RandomState::new().build_hasher().finish() % (millis + 1))
+}
+
+fn some_percent() -> u32 {
+    let number = RandomState::new().build_hasher().finish() % u64::from(EARLY + 1);
+    u32::try_from(number).unwrap_or(0)
 }
 
 pub(super) fn text_of(value: &Json, name: &str) -> String {
@@ -358,6 +465,7 @@ fn told_of(news: &Json) -> Told {
         // the terminal shows no document as it is written, so a save of one is a change
         changed: flag_of(news, "changed") || documents,
         own: flag_of(news, "own"),
+        by_clock: false,
         records: records
             .map(|record| {
                 let by = match record.get("by").and_then(Json::as_str) {
@@ -411,7 +519,9 @@ impl Watch {
         let load = self.loads;
         let shown = self.parts.get(&key).filter(|_| !navigates);
         let looks = shown.filter(|_| check).map(|part| part.load);
-        let live = check && shown.is_some_and(|part| part.live);
+        // what a look by the clock finds is said, not shown
+        let by_clock = |part: &Part| part.told.as_ref().is_some_and(|told| told.by_clock);
+        let live = check && shown.is_some_and(|part| part.live && !by_clock(part));
         let scope = match shown {
             Some(part) => part.scope.clone(),
             None => {
@@ -442,7 +552,12 @@ impl Watch {
     /// The first part that is due, or that is to be registered again, and when.
     fn next(&self, now: Instant) -> Option<(Key, Instant)> {
         let idle = now.duration_since(self.used) > IDLE;
-        let renew = |part: &Part| part.at + self.expire.saturating_sub(RENEW_BEFORE);
+        let renew = |part: &Part| {
+            let from = if part.refuses { part.registered } else { part.at };
+            let renew = from + self.expire.saturating_sub(RENEW_BEFORE);
+            let by_clock = part.by_clock().filter(|_| !self.hidden);
+            by_clock.map_or(renew, |at| at.min(renew))
+        };
         // a page others write may be in two parts, as the dialog that edits it: both reads of it are not at once
         let live = self.parts.values().any(|part| part.live);
         let from = self.looked.filter(|_| live).map(|last| last + FOLLOW);
@@ -518,6 +633,7 @@ impl Session {
         if on && self.shell.entity_watch != Some(false) {
             if !self.watch.on {
                 self.watch.begin();
+                self.watch.hidden = self.window != Window::Shown;
             }
         } else {
             self.watch_end();
@@ -657,6 +773,10 @@ impl Session {
                 {
                     self.watch.expire = Duration::from_secs(minutes * 60);
                 }
+                for part in self.watch.parts.values_mut() {
+                    let seconds = message.get("look").and_then(|look| look.get(&part.scope)?.as_u64());
+                    part.every = seconds.filter(|seconds| *seconds > 0).map(Duration::from_secs);
+                }
                 // what the server has nothing for: after its restart every terminal asks, so not all at once
                 for scope in message.get("missing").and_then(Json::as_array).into_iter().flatten() {
                     let told = Told {
@@ -723,7 +843,7 @@ impl Session {
             return;
         };
         let others = told.changed;
-        if load == 0 || load >= part.load {
+        if load == 0 || load >= part.shown {
             part.tell(told, why, spread, now);
         } else if others && part.own_until.is_some_and(|(_, from)| load >= from) {
             // of the load before the look, which has the change in it
@@ -743,6 +863,10 @@ impl Session {
         let before = std::mem::replace(&mut self.window, window);
         if before != window && (before == Window::Gone || window == Window::Gone) {
             self.together_window(Instant::now());
+        }
+        if before != window && self.watch.on {
+            self.watch.hidden = window != Window::Shown;
+            self.watch_schedule();
         }
     }
 
@@ -803,9 +927,20 @@ impl Session {
             self.watch_schedule();
             return;
         }
-        part.due = None;
-        part.looked = Some(now);
-        part.step = (part.step + 1).min(WAITS.len() - 1);
+        let is_told = part.due.take().is_some();
+        part.renews = !is_told && now >= part.registered + self.watch.expire.saturating_sub(RENEW_BEFORE);
+        if !is_told && part.every.is_some() {
+            part.early = some_percent();
+            part.told.get_or_insert(Told {
+                by_clock: true,
+                ..Told::default()
+            });
+        }
+        // the waits are for news alone: after any number of looks by the clock these are looked at as soon
+        if is_told && !part.told.as_ref().is_some_and(|told| told.by_clock) {
+            part.looked = Some(now);
+            part.step = (part.step + 1).min(WAITS.len() - 1);
+        }
         // of a screen with something shown once all that is asked is whether the user may still see it
         match call.filter(|_| part.mark == Mark::Watched || part.lapsed) {
             Some(call) => {
@@ -896,7 +1031,9 @@ impl Session {
         ) = (part, &flown.key, result, &watched)
         {
             let same = part.look.as_ref().is_some_and(|shown| shown.alike(look));
-            (part.load, part.at, part.look) = (flown.load, Instant::now(), Some(look.clone()));
+            let now = Instant::now();
+            (part.load, part.at, part.look) = (flown.load, now, Some(look.clone()));
+            (part.shown, part.registered) = (flown.load, now);
             (part.told, part.changed, part.failed) = (None, None, 0);
             part.live = has_live(&model.c);
             if !same {
@@ -992,8 +1129,14 @@ impl Session {
             // a screen that cannot be looked at quietly
             watched => {
                 part.at = now;
+                part.refuses = watched.mark == Mark::Refused;
                 if watched.mark == Mark::Once {
-                    part.load = flown.load;
+                    (part.load, part.shown, part.registered) = (flown.load, flown.load, now);
+                }
+                if part.refuses && part.renews {
+                    // The server lets it go soon, and would then ask for it as for one that it knows nothing of: that is no
+                    // change. It is named no more until it is read again.
+                    part.mark = Mark::None;
                 }
                 let told = Some(told).filter(|told| told.changed);
                 self.watch_changed(&flown.key, told);
@@ -1001,10 +1144,15 @@ impl Session {
             }
         };
         let shown = std::mem::replace(&mut part.load, flown.load);
-        part.at = now;
-        if part.look.as_ref().is_some_and(|shown| shown.alike(&look)) {
+        (part.at, part.registered) = (now, now);
+        let is_same = part.look.as_ref().is_some_and(|shown| shown.alike(&look));
+        if is_same || !told.by_clock {
+            part.shown = flown.load;
+        }
+        if is_same {
             part.look = Some(look);
             (part.doubt, part.own_until) = (None, None);
+            part.restless = 0;
             // someone took it back
             part.changed = None;
             self.watch_name_changer();
@@ -1016,6 +1164,15 @@ impl Session {
                 (part.told, part.lapsed, part.due) = (Some(told), true, Some(now + FOLLOW));
             } else {
                 self.watch_redraw(&flown.key);
+            }
+            return;
+        }
+        if told.by_clock {
+            match part.found_by_clock(look) {
+                // not taken for seen: news of it are compared with what is shown
+                Found::Nothing => {}
+                Found::Again(wait) => (part.told, part.due) = (Some(told), Some(now + wait)),
+                Found::Another => self.watch_changed(&flown.key, Some(told)),
             }
             return;
         }
@@ -1033,23 +1190,19 @@ impl Session {
         }
         part.own_until = None;
         if told.records.is_empty() {
-            if part.restless {
+            if part.restless >= ROUNDS {
                 return;
             }
             // of something it shows, or of nothing (the server was started again): seen twice before it counts
-            match part.doubt.take() {
-                None => {
-                    part.doubt = Some(look);
-                    part.told = Some(told);
-                    part.due = Some(now);
-                    return;
+            let before = part.doubt.take();
+            if !before.as_ref().is_some_and(|before| before.alike(&look)) {
+                part.restless += u8::from(before.is_some());
+                if part.restless < ROUNDS {
+                    (part.doubt, part.told, part.due) = (Some(look), Some(told), Some(now));
                 }
-                Some(before) if !before.alike(&look) => {
-                    part.restless = true;
-                    return;
-                }
-                Some(_) => {}
+                return;
             }
+            part.restless = 0;
         }
         part.doubt = None;
         self.watch_changed(&flown.key, Some(told));

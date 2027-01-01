@@ -386,6 +386,12 @@ to Rust:
   returns the error for the caller to throw; Mantle's `EntityLib.denied(reason, message)` throws by itself, so never
   trade one for the other without changing the calls.
   Copies drift: Products had three versions of the empty-value check and two date conversions with different results.
+- Read the list of a page with `checkedFind` (or an `entity-find` with no `disable-authz`): only then is an open page told at once of a
+  new row, and else up to two minutes later ([Entity-Watch, Lists](../logic/Entity-Watch.md#lists)). In a service that runs with the
+  authorization off, Mantle's `EntityLib.withoutAuthz()` gives such a read back its caller's rights (`asCaller`). First compare the filter
+  of the user's groups with the condition of the list: it hides rows without a word where the list goes by a parent (a campaign, an order)
+  or shows a parent organization's records and the filter goes by the row's own organization, or where the view has Party as a member. Such
+  a list keeps its find and its own check. So does a find that decides, posts or sums. In mr-boss add the list to `test/HeldLists.spec.js`.
 - Put an app's own shared helpers in one library module (`ProductsLib.js`: `forCall`, `blankToNull`, `enumOptions`),
   not a copy in each file.
 - Per-call state (the app route, cached access, record reads) lives in an object made for the call

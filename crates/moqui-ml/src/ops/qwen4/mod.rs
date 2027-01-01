@@ -21,7 +21,11 @@
 //! Each follows llama.cpp's `src/models/qwen4exp.cpp`, since a GGUF's tensors are laid out for it, and is checked
 //! against transformers' `modeling_qwen4_moe.py` where the two are written differently. They take and give the
 //! engine's tensors, `(T, ...)` with `T` the tokens of one sequence.
+//!
+//! Qwen3.5's MoE (`qwen35moe`, the language model of MiniCPM-o 5.5) runs here too, placed and stepped the same: its mixers
+//! and experts are these, with the ordinary residual, no n-gram embedding and no indexer ([`arch`]).
 
+pub mod arch;
 pub mod attention;
 pub mod context;
 pub mod delta_net;
@@ -41,16 +45,17 @@ pub mod vision;
 
 pub use attention::{Attention, AttentionState};
 pub use context::{Context, Parked};
-pub use delta_net::{DeltaState, GatedDeltaNet};
+pub(crate) use delta_net::{delta_rule, RuleWeights};
+pub use delta_net::{DeltaState, GatedDeltaNet, Projections};
 pub use engram::{EngramTable, ENGRAM_TENSOR};
-pub use hyper::{combine, HyperConnection, Mix};
-pub use model::{Placement, Qwen4, Qwen4State};
+pub use hyper::{combine, Before, HyperConnection, Mix};
+pub use model::{Engram, Placement, Qwen4, Qwen4State};
 pub use moe::{Expert, Experts, Moe};
 pub use mtp::{DraftStats, GenerateOptions, Mtp, MtpState};
 pub use ngram::{NgramHash, NgramHistory};
 pub use placement::{ContextsLimit, KvCache, ModelSizes, PlacementConfig, Plan, VisionPlace, VisionSizes};
 pub use ple::{Ple, PleState};
-pub use positions::{common_prefix, HeldImage, Images, Rope};
+pub use positions::{common_prefix, HeldImage, Images, Layout, Placed, Rope};
 pub use qsa::{Indexer, IndexerState};
 pub use row_cache::{CacheStats, RowCache};
 pub use vision::{check_spans, EncodedImage, ImageSpan};

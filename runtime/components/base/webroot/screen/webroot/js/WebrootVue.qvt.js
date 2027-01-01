@@ -1254,7 +1254,7 @@
         });
     };
     // The Quasar Notify action of a message with a link: a button that follows it.
-    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open") : "Open"), noCaps: true,
+    moqui.linkNotifyAction = (link, linkText) => ({ label: linkText || (moqui.l10n ? moqui.l10n.localize("Open##Verb") : "Open"), noCaps: true,
         handler: () => moqui.openLink(link) });
 
     // The messages, errors and validation errors of an answer as notifications. A message is a text or a map
@@ -3535,7 +3535,7 @@
         // shownUrl is the URL of the screen that is shown, curUrl that of the one asked for, which may still load
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", shownUrl: "" }; },
         // mInPlace: a page drawn in place draws nothing of the screen in it, which gives its own when it is drawn so too (inPlace.component)
-        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id), mAnswer: this.answer || this.mAnswer, mInPlace: null }; },
+        provide() { return { mScreen: moqui.urlScreen(() => this.curUrl, this.id), mAnswer: this.answer || this.mAnswer, mInPlace: null, mQueued: null }; },
         template: '<component :is="curComponent" ref="screen"></component>',
         methods: {
             // The shell's refresh of a container it keeps (a tray tab, on a shellCounts push and the poll while the socket is down):
@@ -3648,7 +3648,7 @@
             openDialog: { type: Boolean, default: false }, dynamicParams: { type: Object, default: null }, buttonIcon: { type: String, default: "open_in_new" },
             tooltip: String, shortcut: String, keepOpen: Boolean, keepValues: String },
         data() { return { curComponent: moqui.EmptyComponent, curUrl: "", loadedUrl: "", shownUrl: "", isShown: false, reopened: false }; },
-        provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null, mInPlace: null }; },
+        provide() { return { mScreen: moqui.urlScreen(() => this.loadedUrl, this.id), mKeepOpen: this.keepOpen ? this : null, mInPlace: null, mQueued: null }; },
         template:
             '<span>' +
                 '<q-btn dense unelevated no-caps :icon="buttonIcon" :label="buttonText" :class="moqui.tonalClass(color, buttonClass)" @click="isShown = true" :data-dialog-id="id || undefined"' +
@@ -4576,6 +4576,19 @@
         if (button && !button.disabled) button.click();
     }
 
+    // The scan inputs there are (m-scan-input). scansTaken(form): the form's save took its scans and the page was drawn in place, so they
+    // start again as those of a page loaded anew; true when the cursor goes back to the first for the next scan. Not while the user is
+    // on with the next one already.
+    const scanInputs = new Set();
+    const scansTaken = (form) => {
+        const own = Array.from(scanInputs).filter((scan) => scan.mForm === form);
+        const taken = own.filter((scan) => scan.isTaken());
+        taken.forEach((scan) => scan.startAgain());
+        return taken.length > 0 && own.every((scan) => !scan.last && !scan.text);
+    };
+    qvt.scansTaken = scansTaken;
+    qvt.scanInputs = scanInputs;
+
     // The fields and the buttons of a form. The value a field starts with is the fields-initial, and a changed field is
     // tinted by the widget through fieldChanged.
     component("m-form", {
@@ -4586,7 +4599,7 @@
         // and the dialog that stays open after a successful submit (keep-open: moqui.keepOpen), whose kept values start the form
         // and the dialog around it, whose opener has the focus after a save (focusBack)
         inject: { mSubmitHide: { default: null }, mWizard: { default: null }, mKeepOpen: { default: null }, mScreen: { default: null },
-            mAnswer: { default: null }, mDialog: { default: null }, mInPlace: { default: null } },
+            mAnswer: { default: null }, mDialog: { default: null }, mInPlace: { default: null }, mQueued: { default: null } },
         props: { disable: Boolean, fieldsInitial: Object, action: { type: String, required: true }, method: { type: String, default: "POST" }, readOnly: { type: Boolean, default: false },
             // submitStay (background-submit): the screen stays as it is when the answer is this screen again (staysAfter)
             submitStay: Boolean, submitMessage: String, submitReloadId: String, submitHideId: String, focusField: String, noValidate: Boolean, excludeEmptyFields: Boolean, recentAuth: Boolean,
@@ -4678,7 +4691,11 @@
                 if (!going) return;
                 // recent-auth: the transition needs a recent sign-in, so the user is asked before the form, and a file in it, is
                 // sent; the server checks too, and its refusal asks as any form's does
-                if (!this.recentAuth || !moqui.reauth) { this.send(going); return; }
+                if (!this.recentAuth || !moqui.reauth) {
+                    // in an m-queued it waits for a network where there is none
+                    if (!(this.mQueued && this.mQueued.takes(this, going))) this.send(going);
+                    return;
+                }
                 this.sendOnce(moqui.reauth.ensure(), going, false, (err) => {
                     if (this.mWizard) this.mWizard.stepRefused(this);
                     if (!err || err.reasonCode !== "cancelled") notify(Object.assign({}, moqui.notifyOptsError, { message: String((err && (err.errors || err.message)) || err) }));
@@ -4868,7 +4885,8 @@
                 const el = this.$refs.qForm && this.$refs.qForm.$el;
                 if (!el || !el.isConnected || this.mDialog) return;
                 if (this.$refs.qForm.resetValidation) this.$refs.qForm.resetValidation();
-                const target = formFocus.target(el, this.refocusField || this.focusField);
+                const scanned = scansTaken(this);
+                const target = formFocus.target(el, this.refocusField || this.focusField) || (scanned && el.querySelector(".m-scan-text"));
                 const at = root.document.activeElement;
                 if (target && target.focus && (!at || at === root.document.body || el.contains(at))) {
                     target.focus({ preventScroll: true });
@@ -5895,18 +5913,26 @@
     };
     // On a q-select's input: an ENTER or TAB typed while the options of the search are not there yet waits for them
     // (quickKeyWaits), then goes to the q-select, which takes the highlighted option (the first match), and a TAB then
-    // moves to the next field (Shift+TAB the one before). At other times the keys are q-select's own.
+    // moves to the next field (Shift+TAB the one before). At other times the keys are q-select's own. One that waited is dropped
+    // when the user has left the field meanwhile. Answers {typed: when text was last typed, chosen(): an option was chosen, so
+    // nothing typed is waited for, and an ESC that comes next ends the choice, as in a drop-down without a search: it does not
+    // close the dialog that the field is in}.
     const quickEntry = (holder, input, loading) => {
         let lastKey = 0;
-        input.addEventListener("input", () => { lastKey = Date.now(); });
+        let isChosen = false;
+        input.addEventListener("input", () => { lastKey = Date.now(); isChosen = false; });
         holder.addEventListener("keydown", (event) => {
             if (event.moquiReplay || event.target !== input) return;
+            const endsChoice = isChosen && event.key === "Escape";
+            isChosen = false;
+            if (endsChoice) { event.preventDefault(); event.stopPropagation(); return; }
             if (event.key !== "Enter" && event.key !== "Tab") { lastKey = Date.now(); return; }
             if (!qvt.quickKeyWaits(loading(), lastKey, Date.now())) return;
             event.preventDefault();
             event.stopPropagation();
             const started = Date.now();
             const check = () => {
+                if (root.document.activeElement !== input) return;
                 if (qvt.quickKeyWaits(loading(), lastKey, Date.now()) && Date.now() - started < 10000) { root.setTimeout(check, 50); return; }
                 const replay = new root.KeyboardEvent("keydown", { key: event.key, keyCode: event.keyCode || (event.key === "Enter" ? 13 : 9),
                     shiftKey: event.shiftKey, bubbles: true, cancelable: true });
@@ -5916,7 +5942,9 @@
             };
             check();
         }, true);
+        return { get typed() { return lastKey; }, chosen() { isChosen = lastKey > 0; lastKey = 0; } };
     };
+    qvt.quickEntry = quickEntry;
 
     // The form defaults Big-Reviews1 4.3 and 4.4 change are in force: a copy of moqui_lib::form_defaults::FORM_DEFAULTS_V2,
     // which a moqui-core test holds this to. With them a server search starts at no letters (serverMinLength) and its
@@ -6019,10 +6047,18 @@
                 }
             },
             handleInput(value) {
+                this.endSearch();
                 if (this.onSelectGoTo && this.onSelectGoTo.length) {
                     if (value && value[this.onSelectGoTo]) this.$root.setUrl(value[this.onSelectGoTo]);
                 } else this.$emit("update:modelValue", value);
                 this.maybeSubmit();
+            },
+            // An option was chosen: a search still to be sent (the q-select's delay after a key) or answered would open the list again.
+            endSearch() {
+                if (this.multiple || !this.quick_) return;
+                this.searchEnds_ = this.serverSearch && this.quick_.typed ? this.quick_.typed + this.serverDelay + 50 : 0;
+                this.choices_ = (this.choices_ || 0) + 1;
+                this.quick_.chosen();
             },
             maybeSubmit() {
                 if (this.submitOnSelect && this.mForm && this.mForm.submitForm) this.$nextTick(() => this.mForm.submitForm());
@@ -6033,6 +6069,7 @@
                     if (search && search.length && ref.getOptionIndex() === -1 && ref.options && ref.options.length) ref.moveOptionSelection(1, true);
                 });
                 if (this.serverSearch) {
+                    if (!search && this.searchEnds_ > Date.now()) { abortFn(); return; }
                     if (this.lastSearch === search || (this.serverMinLength && (search ? search.length : 0) < this.serverMinLength)) doneFn();
                     else {
                         this.lastSearch = search;
@@ -6075,12 +6112,14 @@
                     return;
                 }
                 this.loading = true;
-                const { starts } = this;
+                const { starts, choices_ } = this;
                 const method = String(this.optionsMethod || "").toUpperCase() === "GET" ? "GET" : "POST";
                 moqui.request(this.optionsUrl, { method, params: reqData, load: moqui.loadFor(this) }).then((result) => {
                     // of the page as it was before
                     if (starts !== this.starts) { if (abortFn) abortFn(); return; }
                     this.loading = false;
+                    // the search of a list that an option was chosen from meanwhile: the next opening asks again
+                    if (doneFn && choices_ !== this.choices_) { this.lastSearch = null; if (abortFn) abortFn(); return; }
                     const data = result.json;
                     const list = Array.isArray(data) ? data : data && data.options;
                     if (!list) return;
@@ -6160,7 +6199,7 @@
         },
         mounted() {
             const input = this.$el && this.$el.querySelector && this.$el.querySelector("input");
-            if (input) quickEntry(this.$el, input, () => this.loading);
+            if (input) this.quick_ = quickEntry(this.$el, input, () => this.loading);
             if (this.serverSearch && !this.optionsUrl) console.error("m-drop-down in form " + this.form + " has no options-url but has server-search");
             if (this.optionsUrl && this.optionsUrl.length) {
                 if (this.fields) {
@@ -6287,7 +6326,8 @@
     // chooser (the number keys or a click pick one, Escape goes back); none is named under the field, the text selected for the
     // next scan. A double scan of the intent filled or in flight says Already scanned. After a submit the text clears and the field
     // keeps the focus; an answer without errors for the form clears the scan's fields, so a later submit of the form does not
-    // reuse the scan id as its operation key. Outside a form it emits update:modelValue with the id. It emits resolved with
+    // reuse the scan id as its operation key, and once the page is drawn in place the form's first scan field has the cursor and
+    // the same text is a new scan (scansTaken). Outside a form it emits update:modelValue with the id. It emits resolved with
     // {match, parsed, scanId, scanText} for a .qvue host.
     component("m-scan-input", {
         name: "mScanInput",
@@ -6479,10 +6519,21 @@
             // the form's answer: one without errors took the scan, so its fields go and a later submit carries no scan id
             onFormAnswer(answer) {
                 if (answer && answer.ok && answer.form === this.mForm && this.done) this.clearScan();
+            },
+            // the last scan is in the form, and nothing was typed since
+            isTaken() { return !!this.last && this.done === this.last.id && (!this.text || this.text.trim() === this.last.text); },
+            startAgain() {
+                this.text = "";
+                this.last = this.done = this.parsed = null;
+                this.say("");
             }
         },
-        created() { this.offFormAnswer = moqui.onFormAnswer((answer) => this.onFormAnswer(answer)); },
+        created() {
+            this.offFormAnswer = moqui.onFormAnswer((answer) => this.onFormAnswer(answer));
+            scanInputs.add(this);
+        },
         beforeUnmount() {
+            scanInputs.delete(this);
             root.document.removeEventListener("keydown", this.onChooserKey, true);
             if (this.offFormAnswer) this.offFormAnswer();
         },
@@ -8350,6 +8401,74 @@
     // The marks and notes of a person in a book or an audiobook (docs/ui/Qvt-Client.md, Marks and notes): loaded by a page that has some
     const marks = moqui.mediaMarks = moqui.mediaMarks || {};
     marks.ready = () => moqui.loadScript("/js/WebrootMediaMarks.js", null, () => !!marks.open).then(() => marks);
+
+    // Changes that wait in a page for a network (docs/ui/Qvt-Client.md, Changes that wait): js/WebrootPageQueue.js is loaded by a page that uses
+    // them, and for what was kept here. Until then what a page gives it waits for the file.
+    const queue = moqui.pageQueue = moqui.pageQueue || {};
+    queue.state = root.Vue && root.Vue.shallowReactive ? root.Vue.shallowReactive({ items: [] }) : { items: [] };
+    queue.ready = () => moqui.loadScript("/js/WebrootPageQueue.js", null, () => !!queue.start).then(() => queue);
+    queue.waiting = () => queue.state.items.slice(0, 0);
+    queue.send = (change) => { const pressedDate = Date.now(); return queue.ready().then(() => queue.send(Object.assign({ pressedDate }, change))); };
+    ["register", "watch"].forEach((name) => {
+        queue[name] = (...args) => {
+            let end = null, isEnded = false;
+            queue.ready().then(() => { if (!isEnded) end = queue[name](...args); }).catch((err) => console.warn("What a page has for changes that wait was not taken", err));
+            return () => { isEnded = true; if (end) end(); };
+        };
+    });
+    // The shell sends what is kept, whatever app is open: as it starts, once the connection is back, and with another tab's
+    const startQueue = () => {
+        if (queue.start || !moqui.keepsUnsent()) return;
+        try { if (!moqui.storageKeys(root.localStorage, moqui.UNSENT_CHANGES + moqui.unsentOwner + "/").length) return; } catch (err) { return; }
+        queue.ready().then(() => queue.start()).catch((err) => console.warn("What waits was not sent", err));
+    };
+    if (root.addEventListener) {
+        root.addEventListener("online", startQueue);
+        root.addEventListener("storage", (event) => { if (event.newValue && String(event.key).startsWith(moqui.scopedKey(moqui.UNSENT_CHANGES))) startQueue(); });
+    }
+    // Around the buttons of a record: the transition that one of them posts waits here while there is no network, and the row says so. label: the
+    // record in words. quiet: another m-queued of the record says what waits. What needs a recent sign-in, has a file or goes elsewhere is posted as ever.
+    component("m-queued", {
+        name: "mQueued",
+        props: { record: { type: String, required: true }, label: { type: String, default: "" }, by: { type: String, default: "" }, second: { type: String, default: "replace" }, quiet: Boolean },
+        provide() { return { mQueued: this }; },
+        data: () => ({ isReady: !!queue.components }),
+        watch: { record() { this.follow(); } },
+        created() {
+            this.unfollow = null;
+            queue.ready().then(() => { this.isReady = true; }, () => null);
+        },
+        mounted() { this.follow(); },
+        beforeUnmount() { if (this.unfollow) this.unfollow(); },
+        methods: {
+            follow() {
+                if (this.unfollow) this.unfollow();
+                this.unfollow = this.quiet ? null : queue.watch(this.record, null, this);
+            },
+            // whether a form's submit (going: what it takes, m-form) is left to the queue
+            takes(form, going) {
+                if (form.recentAuth || form.coEdit || form.mWizard || going.method !== "POST" || moqui.actLoad || Array.from(going.formData.values()).some((value) => !moqui.isString(value))) return false;
+                // as it was pressed: the row may be of another record by the time the file is here
+                const { record, by, second, label } = this, { button } = going;
+                // as m-form does it: a second tap is none. One that arrived is on again as the page is drawn, or after a moment
+                if (button) disableButton(button);
+                const again = (kind) => { if (kind === "arrived") form.placeSave(null); else if (button) enableButton(button); };
+                queue.ready().then(() => {
+                    const made = queue.press({ record, by, second, label }, going, again);
+                    if (Object.keys(going.sent).length) form.settle(going.sent);
+                    inPlace.closeAround(form, this);
+                    return made;
+                }, () => form.send(going)).catch((err) => { again("failed"); console.error("a change was not taken", err); moqui.notifyMessages(null, locText("This was not saved. Try it again.")); });
+                return true;
+            }
+        },
+        render() {
+            const { h } = root.Vue, Rows = this.isReady && !this.quiet && queue.components["m-queued-rows"];
+            // no box of its own, so that the buttons stand as they would without it
+            return h("div", { class: "m-queued", style: { display: "contents" } }, [this.$slots.default ? this.$slots.default() : null,
+                this.quiet ? null : h("div", { role: "status" }, Rows ? [h(Rows, { record: this.record, label: this.label })] : [])]);
+        }
+    });
 
     // An e-book to read (docs/ui/Qvt-Client.md, Book reader): js/WebrootBookReader.js, its style sheet and the library of positions, as those above
     if (root.Vue && root.Vue.defineAsyncComponent) component("m-book-reader", root.Vue.defineAsyncComponent({
@@ -17657,7 +17776,7 @@
                 event.preventDefault();
                 const unsent = this.signingOut ? 0 : moqui.unsentCount();
                 if (!unsent) return this.signOutNow();
-                return moqui.confirmAction(locText("This browser keeps drafts or messages you have not sent, and signing out removes them: {count}. Sign out?")
+                return moqui.confirmAction(locText("This browser keeps drafts, messages or changes you have not sent, and signing out removes them: {count}. Sign out?")
                     .replace("{count}", String(unsent)), event.currentTarget).then((confirmed) => (confirmed ? this.signOutNow() : undefined));
             },
             // One sign-out at a time: a second click waits for the first one's answer. Asked again, the server would say that nobody
@@ -17868,7 +17987,11 @@
                 const { token, userId } = event.data || {};
                 if (!token || !userId) return;
                 if (this.userId && this.userId !== userId) this.leaveToUser();
-                else if (this.moquiSessionToken !== token) this.setSessionToken(token, false);
+                else if (!this.ofUserBefore) {
+                    if (this.moquiSessionToken !== token) this.setSessionToken(token, false);
+                    // it may be that the person signed in again there
+                    if (moqui.pageQueue.signedIn) moqui.pageQueue.signedIn(true);
+                }
             },
             // Another user has signed in in this browser: this page has no session token from now on, so the server refuses what it
             // would write. It says so at its top edge, what is behind to be read and copied, and loads as the user of now: by
@@ -17906,6 +18029,7 @@
                 this.addNotify(msg, "positive");
                 // the new session may be another user's view of the apps
                 this.loadShellData();
+                if (moqui.pageQueue.signedIn) moqui.pageQueue.signedIn();
             },
             reLoginSubmit() {
                 moqui.request(this.appRootPath + "/rest/login", { method: "POST", params: { username: this.username, password: this.reLoginPassword } })
@@ -18394,12 +18518,15 @@
                 this.notificationClient.onState((state) => {
                     if (state !== "open") return;
                     if (opened) this.loadShellIndicators();
+                    if (opened && moqui.pageQueue.start) moqui.pageQueue.start(true);
                     opened = true;
                 });
                 if (moqui.watch) moqui.watch.start(this);
             }
             // the chat store: presence, status, heartbeat, the chat pushes (WebrootChat.js)
             if (moqui.chat) moqui.chat.start(this);
+            // the changes made in a page that waited for a network (WebrootPageQueue.js)
+            startQueue();
             // Assist: its bootstrap, the keys, follow and the run signals (WebrootAssist.js)
             if (moqui.assist) moqui.assist.start(this);
             // calls: the pushes of the user's calls and the calls going on after a reload (WebrootCall.js)

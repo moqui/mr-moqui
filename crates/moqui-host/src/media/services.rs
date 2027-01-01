@@ -35,7 +35,7 @@ use moqui_core::extension::RustServiceFn;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value, ValueMap};
 
-use super::{JobError, KnownContent, MediaParams, MediaSource, MediaStatus, StoredMedia};
+use super::{FramesAt, JobError, KnownContent, MediaParams, MediaSource, MediaStatus, StoredMedia};
 
 moqui_core::extension::submit! {
     moqui_core::extension::Extension {
@@ -47,6 +47,8 @@ moqui_core::extension::submit! {
 fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, probe_media)?;
     moqui_core::rust_service!(map, make_thumbnail)?;
+    moqui_core::rust_service!(map, get_video_frames)?;
+    moqui_core::rust_service!(map, get_sound_part)?;
     moqui_core::rust_service!(map, transcode_media)?;
     moqui_core::rust_service!(map, get_media_variant)?;
     moqui_core::rust_service!(map, copy_media_without_metadata)?;
@@ -295,6 +297,141 @@ fn make_thumbnail(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     }
 }
 
+/// `get#VideoFrames`.
+fn get_video_frames(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let source = match source(parameters) {
+        Ok(source) => source,
+        Err(refused) => return refused,
+    };
+    let (at, side) = match frames_asked(parameters).and_then(|at| Ok((at, small(parameters, "size")?))) {
+        Ok((at, side)) => (at, side.unwrap_or(super::FRAME_SIDE)),
+        Err(why) => return refuse("badRequest", &why),
+    };
+    match super::frames(&*factory()?, &source, &at, side) {
+        Ok((looks, duration_ms)) => {
+            let looks = looks.into_iter().map(|look| {
+                Value::Map(ValueMap::from_iter([
+                    ("atMs".to_string(), big(look.at_ms)),
+                    ("width".to_string(), optional(Some(look.width))),
+                    ("height".to_string(), optional(Some(look.height))),
+                    ("content".to_string(), Value::Bytes(look.bytes)),
+                ]))
+            });
+            Ok(BTreeMap::from([
+                ("frameList".to_string(), Value::List(looks.collect())),
+                ("durationMs".to_string(), duration_ms.map_or(Value::Null, big)),
+            ]))
+        }
+        Err(error) => outcome(&error),
+    }
+}
+
+/// The most frames of a call, as the helper's protocol has it.
+const FRAMES_MOST: u32 = 64;
+
+fn frames_asked(parameters: &Parameters) -> Result<FramesAt, String> {
+    let (start_ms, end_ms) = (number(parameters, "startMs")?, number(parameters, "endMs")?);
+    let count = small(parameters, "count")?;
+    let most = || format!("At most {FRAMES_MOST} frames are given at once");
+    if let Some(Value::List(times)) = parameters.get("timesMs") {
+        if count.is_some() || start_ms.is_some() || end_ms.is_some() {
+            return Err("Name timesMs, or a count and a part".to_string());
+        }
+        let times = times.iter().map(|time| to_plain_string(time).parse::<u64>());
+        let mut times: Vec<u64> = times
+            .collect::<Result<_, _>>()
+            .map_err(|_| "timesMs are whole numbers".to_string())?;
+        times.sort_unstable();
+        times.dedup();
+        if times.is_empty() || times.len() > FRAMES_MOST as usize {
+            return Err(most());
+        }
+        return Ok(FramesAt::Times(times));
+    }
+    let count = count.unwrap_or(8);
+    if count == 0 || count > FRAMES_MOST {
+        return Err(most());
+    }
+    if end_ms.is_some_and(|end| end <= start_ms.unwrap_or(0)) {
+        return Err("The part ends before it starts".to_string());
+    }
+    Ok(FramesAt::Even {
+        count,
+        start_ms,
+        end_ms,
+    })
+}
+
+/// The length of a piece of [`get_sound_part`]: a model may cite each with its time.
+const PIECE_MS: u64 = 10_000;
+/// The rate of [`super::sound`]'s samples.
+const PCM_RATE: u32 = 16_000;
+
+/// `get#SoundPart`.
+fn get_sound_part(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    let source = match source(parameters) {
+        Ok(source) => source,
+        Err(refused) => return refused,
+    };
+    let part = number(parameters, "startMs").and_then(|start| Ok((start.unwrap_or(0), number(parameters, "endMs")?)));
+    let (start_ms, end_ms) = match part {
+        Ok((start, Some(end))) if end > start && end - start <= super::SOUND_MOST_MS => (start, end),
+        Ok(_) => {
+            let most = super::SOUND_MOST_MS / 1000;
+            return refuse(
+                "badRequest",
+                &format!("Name a part of at most {most} seconds, startMs to endMs"),
+            );
+        }
+        Err(why) => return refuse("badRequest", &why),
+    };
+    match super::sound(&*factory()?, &source, start_ms, end_ms) {
+        Ok(samples) => {
+            let bytes_in_ms = PCM_RATE as usize * 2 / 1000;
+            let pieces = samples
+                .chunks(PIECE_MS as usize * bytes_in_ms)
+                .enumerate()
+                .map(|(at, piece)| {
+                    let from = start_ms + at as u64 * PIECE_MS;
+                    Value::Map(ValueMap::from_iter([
+                        ("startMs".to_string(), big(from)),
+                        (
+                            "endMs".to_string(),
+                            big(from + (piece.len() / bytes_in_ms).max(1) as u64),
+                        ),
+                        ("content".to_string(), Value::Bytes(wav(piece))),
+                    ]))
+                });
+            Ok(BTreeMap::from([(
+                "soundList".to_string(),
+                Value::List(pieces.collect()),
+            )]))
+        }
+        Err(error) => outcome(&error),
+    }
+}
+
+/// `samples` ([`super::sound`]'s) as a WAV file.
+fn wav(samples: &[u8]) -> Vec<u8> {
+    let size = samples.len() as u32;
+    let mut file = Vec::with_capacity(44 + samples.len());
+    file.extend_from_slice(b"RIFF");
+    file.extend_from_slice(&(36 + size).to_le_bytes());
+    file.extend_from_slice(b"WAVEfmt ");
+    file.extend_from_slice(&16u32.to_le_bytes());
+    // PCM, one channel
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&1u16.to_le_bytes());
+    file.extend_from_slice(&PCM_RATE.to_le_bytes());
+    file.extend_from_slice(&(PCM_RATE * 2).to_le_bytes());
+    file.extend_from_slice(&2u16.to_le_bytes());
+    file.extend_from_slice(&16u16.to_le_bytes());
+    file.extend_from_slice(b"data");
+    file.extend_from_slice(&size.to_le_bytes());
+    file.extend_from_slice(samples);
+    file
+}
+
 /// `transcode#Media`.
 fn transcode_media(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let source = match source(parameters) {
@@ -523,6 +660,7 @@ fn status_value(status: &MediaStatus) -> Value {
     map.insert("tags".to_string(), Value::Bool(pool.tags));
     map.insert("strips".to_string(), Value::Bool(pool.strips));
     map.insert("subtitles".to_string(), Value::Bool(pool.subtitles));
+    map.insert("frames".to_string(), Value::Bool(pool.frames));
     for (key, value) in [
         ("workers", pool.workers),
         ("readyWorkers", pool.ready_workers),

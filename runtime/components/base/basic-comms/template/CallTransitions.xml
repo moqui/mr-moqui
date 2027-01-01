@@ -307,7 +307,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Assist in calls (plans/archive/Machine-Learning.md §2.8): a host turns it on or off and switches members on as directors -->
     <transition name="startCallAssist" method="post">
         <actions><script><![CDATA[
-            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#CallAssist').parameters({callSessionId: callSessionId || ''}).requireNewTransaction(true).disableAuthz().call() || {}
+            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.start#CallAssist').parameters({callSessionId: callSessionId || '', live: String(live) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
@@ -341,6 +341,27 @@ along with this software (see the LICENSE.md file). If not, see
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
             ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- a host lets Assist watch while it talks, and each person refuses it for themselves -->
+    <transition name="setAssistWatch" method="post">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.set#CallAssistWatch').parameters({callSessionId: callSessionId || '',
+                watch: String(watch) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, captions: out.captions || null})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="allowAssistWatch" method="post">
+        <actions><script><![CDATA[
+            const out = ec.service.sync().name('org.moqui.call.CallCaptionServices.allow#CallAssistWatch').parameters({callSessionId: callSessionId || '',
+                allow: String(allow) === 'true'}).requireNewTransaction(true).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : null
+            ec.message.clearErrors()
+            ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, errors, allowed: out.allowed === true})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -398,7 +419,7 @@ along with this software (see the LICENSE.md file). If not, see
                 .requireNewTransaction(true).disableAuthz().call() || {}
             ec.message.clearErrors()
             ec.web.sendJsonResponse({reasonCode: out.reasonCode || null, captions: out.captions || {allowed: false, on: false},
-                myTranscriptConsent: out.myTranscriptConsent || null, assistLooks: out.assistLooks || []})
+                myTranscriptConsent: out.myTranscriptConsent || null, myAssistWatch: out.myAssistWatch !== false, assistLooks: out.assistLooks || []})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>

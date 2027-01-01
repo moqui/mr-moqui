@@ -305,6 +305,11 @@ pub fn makes_images(protocol: u32) -> bool {
     protocol >= crate::MAKES_IMAGES
 }
 
+/// Whether a helper welcomed to `protocol` has live conversations ([`crate::LIVE`]).
+pub fn converses(protocol: u32) -> bool {
+    protocol >= crate::LIVE
+}
+
 /// Whether a helper welcomed to `protocol` says its status, unasked, once its engine is ready after the configure
 /// ([`crate::READY_STATUS`]); one before it does not, and the server takes it as ready once the configure is sent.
 pub fn says_ready_status(protocol: u32) -> bool {
@@ -426,13 +431,18 @@ impl Body {
     fn samples(&self) -> Option<Samples<'_>> {
         match self {
             Body::Call {
-                request: Request::Transcribe { pcm, .. } | Request::Push { pcm },
+                request: Request::Transcribe { pcm, .. } | Request::Push { pcm } | Request::Hear { pcm, .. },
                 ..
             } => Some(match pcm {
                 Pcm::F32(samples) => Samples::F32(samples),
                 Pcm::I16(samples) => Samples::I16(samples),
             }),
             Body::Chunk(Chunk::Frame { pcm, .. }) => Some(Samples::F32(pcm)),
+            Body::Done(Response::Heard { pcm, .. }) if !pcm.is_empty() => Some(Samples::F32(pcm)),
+            Body::Call {
+                request: Request::See { picture },
+                ..
+            } => Some(Samples::Bytes(picture)),
             Body::Done(Response::Embeddings { vectors }) => Some(Samples::Rows(vectors)),
             Body::Done(Response::Image { pixels, .. }) | Body::Chunk(Chunk::Pictures { pixels, .. }) => {
                 Some(Samples::Bytes(pixels))
@@ -450,7 +460,7 @@ impl Body {
         let wrong = |what: &str| format!("{what} cannot take {kind:?} samples");
         match self {
             Body::Call {
-                request: Request::Transcribe { pcm, .. } | Request::Push { pcm },
+                request: Request::Transcribe { pcm, .. } | Request::Push { pcm } | Request::Hear { pcm, .. },
                 ..
             } => {
                 *pcm = match samples {
@@ -470,7 +480,17 @@ impl Body {
                 image::check(sizes.iter().map(|n| usize::try_from(*n).unwrap_or(usize::MAX)))?;
                 *images = split_rows(files, sizes)?;
             }
-            Body::Chunk(Chunk::Frame { pcm, .. }) => match samples {
+            Body::Call {
+                request: Request::See { picture },
+                ..
+            } => {
+                let Decoded::Bytes(file) = samples else {
+                    return Err(wrong("a picture"));
+                };
+                image::check([file.len()])?;
+                *picture = file;
+            }
+            Body::Chunk(Chunk::Frame { pcm, .. }) | Body::Done(Response::Heard { pcm, .. }) => match samples {
                 Decoded::F32(samples) => *pcm = samples,
                 Decoded::I16(_) | Decoded::Bytes(_) => return Err(wrong("a speech frame")),
             },

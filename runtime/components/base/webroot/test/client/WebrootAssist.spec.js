@@ -24,6 +24,14 @@ browser.runInPage({
     test: "/files/component/webroot/test/client/pages/WebrootAssistModes.page.js",
 })
 
+// Talking with Assist (js/WebrootAssistLive.js), in the drawer mounted with Vue and Quasar.
+browser.runInPage({
+    styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
+    scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/WebrootSpeech.js", "/js/WebrootAssist.js",
+        "/js/WebrootAssistLive.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js", "/files/component/webroot/test/client/pages/settled.js"],
+    test: "/files/component/webroot/test/client/pages/WebrootAssistLive.page.js",
+})
+
 // The card of an agent's workers (js/WebrootAssistWorkers.js), in the drawer mounted with Vue and Quasar.
 browser.runInPage({
     styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
