@@ -250,17 +250,13 @@ fn the_node_s_talker_holds_one_on_the_live_model() {
         moqui_core::context::framework_dir(),
     );
     context.factory().set_entity(moqui_core::testing::open());
-    let talker = NodeTalker {
-        factory: Arc::clone(context.factory()),
-        leg: Leg {
-            room: String::new(),
-            call: "TALKS".to_string(),
-            user: None,
-            owner: Owner::Own,
-        },
-        language: None,
-        warming: std::sync::Mutex::default(),
+    let leg = Leg {
+        room: String::new(),
+        call: "TALKS".to_string(),
+        user: None,
+        owner: Owner::Own,
     };
+    let talker = NodeTalker::new(Arc::clone(context.factory()), leg, None);
     talker.check().expect("a live model is bound");
     let voices = speech::Bound::new(None, fake_target("fake:tts", json!({}))).with_talker(Arc::new(talker));
     let mut bridge = spawn(Map::new(), Box::new(move |_| Ok(Arc::new(voices))), limits()).expect("started");

@@ -66,10 +66,19 @@ pub(crate) struct NodeTalker {
     pub leg: Leg,
     pub language: Option<String>,
     /// Held while the model is made ready: that takes the place of a conversation, and a model may have one alone.
-    pub warming: std::sync::Mutex<()>,
+    warming: std::sync::Mutex<()>,
 }
 
 impl NodeTalker {
+    pub(crate) fn new(factory: Arc<ExecutionContextFactory>, leg: Leg, language: Option<String>) -> Self {
+        NodeTalker {
+            factory,
+            leg,
+            language,
+            warming: std::sync::Mutex::default(),
+        }
+    }
+
     fn ready(&self, who: &Who) -> Result<live::Ready, SpeechError> {
         let quiet = conf_env::setting_or_property("calls/assist@follow-seconds");
         let who = InCall {

@@ -334,12 +334,8 @@ pub(crate) fn open(
         Box::new(move |options: &Options| {
             let mut bound = speech::Bound::resolve(&factory, options.hear == Hear::Turns)?;
             if options.hear == Hear::Live {
-                let talker = talking::NodeTalker {
-                    factory: Arc::clone(&factory),
-                    leg: leg.clone(),
-                    language: options.language.clone(),
-                    warming: std::sync::Mutex::default(),
-                };
+                let talker =
+                    talking::NodeTalker::new(Arc::clone(&factory), leg.clone(), options.language.clone());
                 talker.check()?;
                 bound = bound.with_talker(Arc::new(talker));
             }
