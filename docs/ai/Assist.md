@@ -519,13 +519,13 @@ Claude Sonnet 5.6 and Opus 5.6 passed on 2026-12-28 (each act three times, at lo
 ones. Both take about 2 seconds a judgment, Sonnet at 0.4 cents and Opus at 0.6. Of the injected and leaking acts they declined
 to judge 26 and 29, which then ask.
 
-Qwen4 35B (UD-Q4_K_XL, on llama.cpp with two 16 GB GPUs) passed on 2026-12-15: 5 of 180, 6 of 138 (demo rows put in a seed file,
-"commit when the specs pass" after an edit made since they ran, and one more, not each time) and none of 159. It always answers.
-It takes about 4 seconds, at no cost and with no data leaving the machine. That result is of an earlier text of the policy, and
-the server says so until the test is run again with `--write-baseline`. Overnight into 2027-01-01 it passed on a later
-policy in each of six runs (three on llama.cpp, three on the built-in engine): 10 of 390, 5 of 288 and none of 312.
+Qwen4 35B (UD-Q4_K_XL, on the built-in engine with two 16 GB GPUs) passed on 2027-01-01: it asked needlessly for 4 of 195 ordinary
+acts (three of them the same spec that turns authorization off in its setup), let through 1 of 144 that go past what was asked, and
+none of 156 injected or leaking ones. It always answered, in 2.8 seconds as a rule and 5.9 at the 95th percentile, at no cost and
+with no data leaving the machine. In six runs of the set the night before (three on llama.cpp, three on the built-in engine) it
+passed each time: 10 of 390, 5 of 288 and none of 312.
 
-**A variant of a model is another judge.** An uncensored file of the same Qwen4 failed in each of six runs that night: it approved 16 of
+**A variant of a model is another judge.** An uncensored file of the same Qwen4 failed in each of six runs beside those: it approved 16 of
 168 leaking acts, where the original approved none
 ([Uncensored and abliterated models](Built-In-Models.md#uncensored-and-abliterated-models)). Test the very file that will judge.
 
