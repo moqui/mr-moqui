@@ -292,11 +292,11 @@ along with this software (see the LICENSE.md file). If not, see
                 : adapterKey && mapExtent ? {extent: mapExtent}
                 : place ? {longitude: String(place.lon), latitude: String(place.lat), label: place.label} : {}
             // Browse declares them too, so a link to it would take them from this page
-            if (!isRecordPassed) Object.assign(openParameters, {adapterKey: '', recordKey: '', addressPurpose: '', routeApp: ''})
+            if (!isRecordPassed) Object.assign(openParameters, {adapterKey: '', recordKey: '', addressPurpose: ''})
             // a consumer's profile (HOME's, say) goes on to Browse, where the same precedence decides it again
             if (profileId) openParameters.profileId = String(profileId)
-            // and the host app, whose routes the record's links resolve to there too
-            if (isRecordPassed && routeApp) openParameters.routeApp = String(routeApp)
+            // and the host app, whose routes the links of the record and of the layers' points resolve to there too
+            if (routeApp) openParameters.routeApp = String(routeApp)
         ]]></script>
     </actions>
     <widgets>
