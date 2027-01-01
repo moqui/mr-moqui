@@ -990,12 +990,13 @@ function effectiveConfig(p) {
                         recordVersion: text(out.recordVersion) || null,
                         permittedActions: Array.from(out.permittedActions || [])
                             .map(text)
-                            .filter(action => ["view", "chooseLocation"].includes(action)),
+                            .filter(action => ["view", "chooseLocation", "removeLocation"].includes(action)),
                         links: Array.from(out.links || [])
                             .filter(link => link && typeof link === "object" && text(link.route))
                             .slice(0, 20)
                             .map(link => ({label: text(link.label), route: text(link.route), parameters: link.parameters || {}})),
-                        located: !!geometry
+                        located: !!geometry,
+                        inherited: out.isInherited === true
                     }
                     // the links a registered route (moqui.maps.MapRoute) of the host app (routeApp), else of no app, resolves
                     // to a screen the user's own grants open (MapRoutes.js); record.links stay as the adapter named them

@@ -558,10 +558,10 @@ plain `longitude`, `latitude` and `label` (with `pick=true` to let the user choo
 `countryGeoId` (an address with no point), and `dialogId` when the dialog's id is not `LocalMapDialog` (a list with one
 per row). Optional for any of them: `profileId`, a consumer's map profile (HOME's), which the effective configuration's
 precedence weighs as any consumer's (a profile the user may not be offered falls back), and `routeApp`, the host app
-whose routes the record's [links](#record-links) resolve to; Open in Maps carries both to Browse. With `passRecord` false
+whose routes the record's [links](#record-links) and those of the layers' points resolve to; Open in Maps carries both to Browse. With `passRecord` false
 Open in Maps carries the place and not the record (its point, or an approximate one's area): for a wrapper whose
 records are read only under its app's own root, which Browse is not. With `passApproximate` false Choose location starts with no
-point where the place shown is a postal area, so that a save alone does not make the area's middle a chosen point.
+point where the place shown is a postal area or another record's (the adapter's `isInherited`), so that a save alone makes neither a chosen point.
 
 - **A record.** LocalMap reads the record's place in its actions through `get#EffectiveConfig`, which calls the
   registered adapter's `get#RecordMapContext` as the user; the adapter checks access first (no record layer's adapter
@@ -575,6 +575,9 @@ point where the place shown is a postal area, so that a save alone does not make
   services. The form posts in the background in every client: on success the dialog closes (`background-hide-id`, the
   dialog's id) and the page behind it reloads in place (`background-reload-id="_screen"`); a refusal stays in the
   dialog with its reason.
+- **Remove from the map** shows only when `permittedActions` include `removeLocation`, which an adapter names for a record with a
+  point of its own that it can take away. It posts to `storeLocation` too, and `store#RecordLocation` is called with `removePoint` and
+  the version read, and no point. An adapter that names it never is never asked.
 - **An address with no point.** An adapter that has an address but no point answers its `postalCode` and `countryGeoId`
   with no geometry, and a plain address passes them to the dialog: the map shows the code's local postal-area position
   ([Postal lookup](#postal-lookup)), labeled "Approximate location — postal area", with its broad extent, its source and
@@ -624,7 +627,7 @@ authority, and the dialog does not need the app's other grants or System's.
 
 A component registers an adapter as a `moqui.maps.MapAdapter` seed row: a key and its services, which implement
 `org.moqui.maps.MapServices` `get#RecordMapContext` (label, geometry, precision, source, `recordVersion`,
-`permittedActions` of `view` and `chooseLocation`, links; with no geometry, the address's `postalCode` and `countryGeoId`
+`permittedActions` of `view`, `chooseLocation` and `removeLocation`, `isInherited`, links; with no geometry, the address's `postalCode` and `countryGeoId`
 for the postal fallback), `store#RecordLocation` (answering `applied` false with
 `STALE_VERSION`, `PERMISSION_DENIED` or `RECORD_UNAVAILABLE`) and `find#LayerFeatures` for a record layer (a `MapLayer`
 with format `MLF_ADAPTER`). The component grants its adapter services to the users who open the dialog; a browser sends

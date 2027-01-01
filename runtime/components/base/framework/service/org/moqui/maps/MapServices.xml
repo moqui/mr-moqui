@@ -58,7 +58,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="recordVersion"><description>The version read (a lastUpdatedStamp, a revision, an address
                 fingerprint), handed back to store#RecordLocation</description></parameter>
             <parameter name="permittedActions" type="List"><description>What the caller may do here, of: view, chooseLocation
-                (only when store#RecordLocation would permit the write)</description></parameter>
+                (only when store#RecordLocation would permit the write), removeLocation (only when it would take away with
+                removePoint the point that the record has: an adapter that cannot names it never)</description></parameter>
+            <parameter name="isInherited" type="Boolean"><description>True when the position is another record's (of the place it is in,
+                of its address) and no point that somebody chose for this one</description></parameter>
             <parameter name="links" type="List"><description>Each {label, route, parameters}: route a key the application
                 showing the map resolves, never a URL</description></parameter>
             <parameter name="reasonCode"><description>Set, with nothing else, when the record is not shown</description></parameter>
@@ -85,7 +88,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="recordKey" type="Map" required="true"/>
             <parameter name="addressPurpose"/>
             <parameter name="recordVersion" required="true"><description>The version get#RecordMapContext answered</description></parameter>
-            <parameter name="point" type="Map" required="true"><description>{longitude, latitude}, WGS84, each in range</description></parameter>
+            <parameter name="point" type="Map"><description>{longitude, latitude}, WGS84, each in range; required but with removePoint</description></parameter>
+            <parameter name="removePoint" type="Boolean"><description>True to take the record's own point away in place of saving one, asked of an
+                adapter that answered removeLocation for the record alone</description></parameter>
             <parameter name="precisionEnumId" default-value="GPP_USER_CONFIRMED"/>
         </in-parameters>
         <out-parameters>
