@@ -129,7 +129,7 @@ impl PromptPairs<'_> {
         if last > 0 {
             self.h.push(h.narrow(0, 0, last).op(OP, &[("h", h)])?);
         }
-        *self.last = Some(h.narrow(0, last, 1).op(OP, &[("h", h)])?);
+        *self.last = Some(last_row(h)?);
         self.read(model, held)
     }
 
@@ -794,7 +794,7 @@ impl Context {
                 if let (Call::Pending(token), Some((h, logits))) = (&call, pass) {
                     self.pending = None;
                     self.tokens.push(*token);
-                    self.last_h = Some(h);
+                    self.last_h = Some(last_row(&h)?);
                     self.logits = Some(logits);
                 }
                 let logits = self
@@ -813,6 +813,8 @@ impl Context {
             }
         };
         let (h, l) = pass.ok_or_else(|| Error::op(OP, &[], "a check without the model's call"))?;
+        // the rows kept below are of these few, not of a step with the others' tokens
+        let h = h.copy().op(OP, &[("h", &h)])?;
         let drafts = drafted.len();
         // The drafts kept, and the main model's token after them.
         let (kept, after) = if greedy {

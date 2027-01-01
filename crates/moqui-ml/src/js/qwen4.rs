@@ -210,6 +210,9 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
         config.kv_cache = KvCache::parse(&name).map_err(|e| Fail::Range(format!("Qwen4: kv_cache: {e}")))?;
     }
     config.mtp = get_bool(s, o, "mtp", true)?;
+    if let Some(n) = get_num(s, o, "drafts")? {
+        config.drafts = n.max(0.0) as usize;
+    }
     if let Some(n) = get_num(s, o, "prefill_chunk")? {
         config.prefill_chunk = n.max(1.0) as usize;
     }

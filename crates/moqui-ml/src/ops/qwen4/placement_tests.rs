@@ -185,7 +185,18 @@ fn each_context_on_the_device_has_its_caches() {
         ..sizes.clone()
     };
     let fixed = |c: &PlacementConfig| Plan::new(c, &with_state, None).unwrap().fixed;
-    assert_eq!(fixed(&two) - fixed(&one), GIB + 100 * STEP_STATES);
+    assert_eq!(fixed(&two) - fixed(&one), GIB + 100 * 4);
+    // one for each draft more, with the block
+    let drafting = |contexts: usize, drafts: usize| PlacementConfig {
+        contexts: Some(contexts),
+        mtp: true,
+        drafts,
+        ..one.clone()
+    };
+    for drafts in [1, 3] {
+        let more = fixed(&drafting(2, drafts)) - fixed(&drafting(1, drafts));
+        assert_eq!(more, GIB + 100 * (4 + drafts as u64));
+    }
 }
 
 #[test]
@@ -514,6 +525,16 @@ fn the_working_area_holds_a_chunk_and_each_contexts_step_beside_it() {
     let rows = 1 + super::super::context::MAX_DRAFTS as u64;
     assert_eq!(at(512, 1) - at(0, 1), WORK_PER_TOKEN * (512 + rows));
     assert_eq!(at(512, 4) - at(512, 1), WORK_PER_TOKEN * 3 * rows);
+    // CUDA's pool holds more than is in use once calls share a step
+    let on = |device: &str, contexts: usize| {
+        let config = PlacementConfig {
+            device: device.to_string(),
+            ..config(64 * GIB)
+        };
+        working_bytes(&config, contexts)
+    };
+    assert_eq!(on("cuda:0", 1), on("vulkan:0", 1));
+    assert_eq!(on("cuda:0", 2), on("vulkan:0", 2) + POOL_SLACK);
 }
 
 /// A tower of a quarter of a GiB: 1.0 with the largest image.

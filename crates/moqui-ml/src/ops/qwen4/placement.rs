@@ -49,6 +49,12 @@ pub const WORK_PER_TOKEN: u64 = 384 << 10;
 /// libraries' workspaces, loaded at first use (0.20-0.23 GiB measured on the reference box after a prompt).
 pub const RUNTIME: u64 = GIB / 4;
 
+/// What CUDA's memory pool holds past the tensors in use on each GPU with more than one context, beyond what
+/// [`PlacementConfig::reserve`] covers: the calls' states, kept among the large tensors of others' prompts, leave parts of
+/// its blocks free that no other tensor fits. On the reference box (2027-01-01) the pool held up to 285 MiB more than was in
+/// use with one context, and 500 to 830 with two to four; a step of three ran out of memory with the reserve alone.
+pub const POOL_SLACK: u64 = GIB / 2;
+
 /// How far past the RAM the system counts as available a load on a GPU that shares it may go: idle programs' pages are
 /// compressed for that much with next to no swapping (on an M1 Pro of 32 GB, about 2 GB over swapped 90 MB).
 pub const SHARED_SLACK: u64 = GIB * 3 / 2;
@@ -143,6 +149,8 @@ pub struct PlacementConfig {
     /// Whether to load the multi-token prediction block, to draft tokens: on the device, with its cache for the
     /// context ([`ModelSizes::mtp`]).
     pub mtp: bool,
+    /// The most tokens the block drafts a step, whose check keeps a state for each ([`step_states`]).
+    pub drafts: usize,
     /// The attention cache's element type ([`KvCache`]).
     pub kv_cache: KvCache,
     /// The vision tower to place too; `None` for a model that sees no images.
@@ -168,6 +176,7 @@ impl Default for PlacementConfig {
             second_device: None,
             auto_vulkan_second: false,
             mtp: false,
+            drafts: 3,
             kv_cache: KvCache::Auto,
             vision: None,
             others: Vec::new(),
@@ -523,6 +532,7 @@ impl PlacementConfig {
         self.context = self.context.min(TOKENS);
         self.prefill_chunk = self.prefill_chunk.min(TOKENS);
         self.contexts = self.contexts.map(|n| n.min(CONTEXTS));
+        self.drafts = self.drafts.min(super::context::MAX_DRAFTS);
         self.engram_cache = self.engram_cache.min(BYTES);
         self.reserve = self.reserve.min(BYTES);
         self.reserve_others = self.reserve_others.min(BYTES);
@@ -577,10 +587,12 @@ fn caches(config: &PlacementConfig, sizes: &ModelSizes) -> u64 {
     (cache_bytes(config, sizes.kv_per_token) + sizes.layer_index_per_token.iter().sum::<u64>()) * tokens + mtp
 }
 
-/// The recurrent states a context past the first holds in a batched step: its own, and those its check of drafts
-/// records (the pending token's and two drafts', `ml/qwen4.js`'s default; a step of 8 contexts ran out of memory
-/// without them).
-const STEP_STATES: u64 = 4;
+/// The recurrent states a context past the first holds in a batched step: as `ml/qwen4.js` keeps it, its empty one, its
+/// snapshot where the messages end and its own, and those the step makes: one, or with the block one for the pending
+/// token and each draft, which their check records. The first context's are within what the working area is calibrated to.
+fn step_states(config: &PlacementConfig) -> u64 {
+    3 + if config.mtp { 1 + config.drafts as u64 } else { 1 }
+}
 
 /// The most rows a call of the model runs: a prompt's chunk and, beside it, each context's pending token and drafts (a
 /// prompt run a piece a step takes the chunk less those, but at least half of it: `Context::step_many`). None counted
@@ -592,19 +604,24 @@ fn working_rows(config: &PlacementConfig) -> u64 {
     (config.prefill_chunk + contexts_of(config) * (1 + super::context::MAX_DRAFTS)) as u64
 }
 
-/// What a step of `contexts` contexts takes on a GPU beyond what the model holds there: its working area and the run's
-/// own ([`RUNTIME`]).
+/// What a step of `contexts` contexts takes on a GPU beyond what the model holds there: its working area, the run's
+/// own ([`RUNTIME`]) and the pool's ([`POOL_SLACK`]).
 pub fn working_bytes(config: &PlacementConfig, contexts: usize) -> u64 {
     let at = PlacementConfig {
         contexts: Some(contexts),
         ..config.clone()
     };
-    WORK_PER_TOKEN * working_rows(&at) + RUNTIME
+    let slack = if contexts > 1 && config.device.starts_with("cuda") {
+        POOL_SLACK
+    } else {
+        0
+    };
+    WORK_PER_TOKEN * working_rows(&at) + RUNTIME + slack
 }
 
 /// What the contexts past the first add of a layer's recurrent state `state`.
 fn more_states(config: &PlacementConfig, state: u64) -> u64 {
-    state * STEP_STATES * (contexts_of(config) as u64 - 1)
+    state * step_states(config) * (contexts_of(config) as u64 - 1)
 }
 
 /// The MTP block on the device, with its cache for the context, where the config loads it.

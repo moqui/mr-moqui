@@ -202,8 +202,9 @@ a revision and names the files its script reads.
   the model for one context first, then takes the most contexts that move no layer (no experts off the GPU, no layer
   to the second GPU) and leave `reserve_others_mb` (8192) free on each GPU it uses for the other models; the first
   context, and contexts set by hand, are not held to the reserve (`Plan::new`, `Plan::split` and `Plan::shared` in
-  `ops/qwen4/placement.rs`; a context's memory is its caches and, past the first, the four recurrent states a batched
-  step keeps). The default reserve holds the framework's GPU variants beside it: Qwen3-ASR 1.7B (4.4 GiB at bf16 and
+  `ops/qwen4/placement.rs`; a context's memory is its caches and, past the first, the recurrent states kept of it:
+  an empty one, its snapshot, its own, and one for the pending token and each draft of `mtp_drafts`; with more than one, 512 MiB more
+  on each CUDA GPU for what the driver's memory pool holds past what is in use). The default reserve holds the framework's GPU variants beside it: Qwen3-ASR 1.7B (4.4 GiB at bf16 and
   1 GiB of working memory), Qwen3-TTS 1.7B (4.2 GiB, 1.5 GiB) and the embedder (1.1 GiB, 1 GiB), 13.2 GiB in all, laid
   on two GPUs as TTS on one and ASR with the embedder on the other: the larger, 7.5 GiB, rounded up. The reserve is
   kept beside the GPU's free memory as the plan reads it, so a model already loaded on that GPU is counted twice (in

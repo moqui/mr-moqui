@@ -228,16 +228,19 @@ impl Tensor {
         }
     }
 
-    /// A copy with a storage of its own. candle's Metal `copy` shares the buffer (its storage's `try_clone` clones the
-    /// buffer's `Arc`), so a write in place ([`Tensor::slice_assign`]) into one would show in the other: there the copy
-    /// is made into a new buffer.
+    /// A copy with a storage of its own, of this tensor's elements alone. candle's `copy` is neither: on Metal it shares
+    /// the buffer (its storage's `try_clone` clones the buffer's `Arc`), so a write in place ([`Tensor::slice_assign`])
+    /// into one would show in the other, and elsewhere it copies all that a view is a part of, and holds it.
     #[inline]
     pub fn copy(&self) -> Result<Tensor> {
         match self {
             #[cfg(any(feature = "cuda", feature = "metal"))]
             Tensor(t) if super::gpu_lacks(&[t]) => super::on_candle_host(&[self], |h| h[0].copy()),
-            Tensor(t) if t.device().is_metal() => Ok(Tensor(t.force_contiguous()?)),
-            Tensor(t) => Ok(Tensor(t.copy()?)),
+            // a strided copy of fp8 needs sm_89: an older CUDA device copies the whole
+            Tensor(t) if t.device().is_cuda() && t.dtype() == candle_core::DType::F8E4M3 && !t.is_contiguous() => {
+                Ok(Tensor(t.copy()?))
+            }
+            Tensor(t) => Ok(Tensor(t.force_contiguous()?)),
         }
     }
 

@@ -140,6 +140,7 @@ function load(weights, conf, senses) {
         contexts_least: c.contexts_least,
         kv_cache: c.kv_cache,
         mtp: drafts > 0,
+        drafts,
         prefill_chunk: c.prefill_chunk,
         cpu_expert_layers: c.cpu_expert_layers,
         engram_cache_mb: c.engram_cache_mb,

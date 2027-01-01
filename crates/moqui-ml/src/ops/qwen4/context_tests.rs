@@ -155,6 +155,47 @@ fn a_dropped_pending_token_leaves_the_block_where_the_context_is() {
     assert!(read > PAIRS_HELD, "the block read some on the way: {read}");
 }
 
+/// A context beside another's prompt keeps the residuals of its own tokens, not the step's rows that they were among.
+#[test]
+fn a_context_keeps_no_more_than_its_own_rows_of_a_step() {
+    let (_files, mut model) = model("rows", true);
+    model.prefill_chunk = 64;
+    let greedy = SampleOptions {
+        temperature: 0.0,
+        ..SampleOptions::default()
+    };
+    let row = model.hc * model.d;
+    let held = |t: &Tensor| {
+        let t = t.as_candle().unwrap();
+        let (storage, _) = t.storage_and_layout();
+        match &*storage {
+            candle_core::Storage::Cpu(candle_core::CpuStorage::F32(v)) => v.len() / row,
+            _ => panic!("another storage"),
+        }
+    };
+    for drafts in [0, 2] {
+        let (mut replying, mut prompting) = (model.context(512, 1).unwrap(), model.context(512, 2).unwrap());
+        replying.prefill(&model, &[97; 50]).unwrap();
+        assert_eq!(held(replying.last_h.as_ref().unwrap()), 1, "after its prompt");
+        replying.step(&model, &greedy, 0).unwrap();
+        prompting.queue(&[98; 300]).unwrap();
+        while prompting.queued() > 0 {
+            Context::step_many(
+                &model,
+                &mut [(&mut replying, &greedy, drafts), (&mut prompting, &greedy, 0)],
+            )
+            .unwrap();
+            let kept = replying.pend_h.iter().chain(&replying.last_h).map(held).max().unwrap();
+            assert!(kept <= 1 + drafts, "{kept} rows held, drafting {drafts}");
+        }
+        assert_eq!(
+            held(prompting.last_h.as_ref().unwrap()),
+            1,
+            "after a prompt beside another"
+        );
+    }
+}
+
 /// Text takes the same bits whether the model's file knows of images or not, through pieces, a batch, drafts and a
 /// park, and a file that does not refuses an image.
 #[test]
