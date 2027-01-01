@@ -1731,6 +1731,22 @@ fn resource_digests_archives_and_line_windows() {
             catch (e) { return !ec.resource.getLocationReference(dir + "/zipover" + i + "/docs/a.txt").exists }
         })"#,
     );
+    // entries: those asked for alone, by path or file name; none there, or none that can be written, is refused
+    holds(
+        r#"[["tree.zip", "docs/win/b#1.txt", "docs/win/b_1.txt"], ["tree.zip", "a.txt", "docs/a.txt"], ["archive.tar.gz", "rows.sql", "dump/rows.sql"],
+            ["archive.tar.gz", "dump/rows.sql", "dump/rows.sql"]].every(([name, entry, path], i) => {
+            const at = dir + "/wanted" + i, out = ec.resource.extractArchive(dir + "/" + name, at, {entries: [entry, "nope.csv"]});
+            return out.entries.map(e => e.path).join() === path && !out.skipped.length && !out.folders.length
+                && ec.resource.getLocationReference(at + "/" + path).exists;
+        })"#,
+    );
+    holds(
+        r#"["tree.zip", "archive.tar.gz"].every(name => [[["nope.csv"], "has no entry named nope.csv"], [["link"], "has no usable entry named link"],
+            ["a.txt", "must be a list"]].every(([entries, said]) => {
+            try { ec.resource.extractArchive(dir + "/" + name, dir + "/unwanted", {entries}); return false }
+            catch (e) { return String(e.message).includes(said) && !ec.resource.getLocationReference(dir + "/unwanted").exists }
+        }))"#,
+    );
     let _ = std::fs::remove_dir_all(&dir);
     clear_context_stack();
 }
