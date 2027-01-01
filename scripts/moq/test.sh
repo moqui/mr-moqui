@@ -260,9 +260,12 @@ task_test_baseline() {
 
 # The logical CPUs of this machine.
 test_cpus() { nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 1; }
-# The workers of moqui test in test-framework, test-apps and test-all: MOQ_TEST_WORKERS, else as many as keep every CPU
-# busy, one for two logical CPUs, since a worker's server and its PostgreSQL work at once.
-TEST_WORKERS=${MOQ_TEST_WORKERS:-$((($(test_cpus) + 1) / 2))}
+# The workers of moqui test in test-framework, test-apps and test-all: MOQ_TEST_WORKERS, else one for two logical CPUs, since a
+# worker's server and its PostgreSQL work at once, and at most four: twelve, on 24 CPUs, took longer
+# in all and put components over their time budgets.
+TEST_WORKERS=$((($(test_cpus) + 1) / 2))
+[ "$TEST_WORKERS" -le 4 ] || TEST_WORKERS=4
+TEST_WORKERS=${MOQ_TEST_WORKERS:-$TEST_WORKERS}
 
 # parse_suite_opts <task> <args...>: the package options and --nobuild into SUITE_MOQ_OPTS.
 parse_suite_opts() {
@@ -1237,7 +1240,7 @@ each commit: that takes the crate tests and specs you touched. It runs:
   scripts/moq-test.sh               the tests of this script
   moqui test <components> --workers N
                                     the specs of components/base and components/dev (test/*.spec.js),
-                                    a worker for each two CPUs (MOQ_TEST_WORKERS)
+                                    a worker for each two CPUs, at most 4 (MOQ_TEST_WORKERS)
   moqui test-client --serve --proofs <components>
                                     their security proofs (test/proofs/), each against the server its
                                     test/proofs/suite.js declares, with the summary by requirement
@@ -1276,7 +1279,7 @@ COMPONENT --spec ...). It runs:
   moqui test <components> --workers N
                                     the specs (test/*.spec.js) of each component under
                                     runtime/components/addon that has them, a worker for
-                                    each two CPUs (MOQ_TEST_WORKERS)
+                                    each two CPUs, at most 4 (MOQ_TEST_WORKERS)
   moqui test-client --serve <components>
                                     their client specs, each against the server its
                                     test/client/suite.js declares

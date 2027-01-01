@@ -1242,6 +1242,16 @@ mod cluster {
         }
     }
 
+    /// How often a program of an install that is still open for writing is tried again.
+    const BUSY_TRIES: usize = 50;
+
+    /// Whether `err` is ETXTBSY, by its text, all that the crate keeps of it: an install just unpacked is open for writing for a
+    /// moment longer in a child process that another thread started meanwhile. It is `initdb` that is busy, or the `postgres` that
+    /// `initdb` asks its version through a shell before it makes anything.
+    fn busy(err: &postgresql_embedded::Error) -> bool {
+        cfg!(unix) && err.to_string().contains("Text file busy")
+    }
+
     /// The cluster with its postmaster up. Its roles and database are [`roles::prepare`]'s.
     fn launch(
         dir: &Path,
@@ -1313,7 +1323,14 @@ mod cluster {
             replication_password: String::new(),
         };
         let server = &mut *cluster.server;
-        let set_up = server.setup();
+        let mut set_up = server.setup();
+        for _ in 0..BUSY_TRIES {
+            if !set_up.as_ref().is_err_and(busy) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            set_up = server.setup();
+        }
         drop(initdb_guard);
         set_up.map_err(|err| embedded("setup embedded postgres", data_dir, err))?;
         // A TCP connection has no TLS (Windows reaches the cluster that way; Unix has no TCP listener). initdb's host

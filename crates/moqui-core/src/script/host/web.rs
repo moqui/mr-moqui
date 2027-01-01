@@ -240,6 +240,7 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "webSendRedirect", [Text], web_send_redirect),
     method!("tools", "webForward", [Int, Value, Value], web_forward),
     method!("tools", "restOpen", [Value], rest_open),
+    method!("tools", "restDownload", [Value, Text, OptValue], rest_download),
     method!("tools", "restReadBody", [Int, OptInt], rest_read_body),
 ];
 
@@ -690,8 +691,7 @@ fn multipart_body(parts: &moqui_lib::object::ValueMap) -> Result<(String, bytes:
     ))
 }
 
-/// `RestClient.send()`: the request sent, the status and headers back, the body kept on the server by its number.
-/// Whether a request of `ec.service.rest()` (`call()` or `send()`) refuses internal addresses (loopback, private,
+/// Whether a request of `ec.service.rest()` (`call()`, `send()` or `download()`) refuses internal addresses (loopback, private,
 /// link-local), redirects included: when the script said `denyInternal()`, which wins, or on a production instance unless
 /// it said `allowInternal()` (plans/archive/Security-Review-Low.md SEC-SCR-07). A link-local or metadata address is refused
 /// either way (`outbound`).
@@ -700,10 +700,8 @@ pub(super) fn rest_denies_internal(request: &moqui_lib::object::ValueMap) -> boo
     flag("denyInternal") || (!flag("allowInternal") && crate::web::is_production())
 }
 
-fn rest_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let Value::Map(request) = call.value_or_null(0) else {
-        return Err(HostError::message("rest request is not an object"));
-    };
+/// The request of `send()` and `download()`, sent: the URL it went to and the response, its body still to be read.
+fn rest_opened(request: &moqui_lib::object::ValueMap) -> Result<(String, crate::outbound::OpenResponse), HostError> {
     let text = |name: &str| match request.get(name) {
         Some(Value::Null) | None => None,
         Some(value) => Some(moqui_lib::object::to_plain_string(value)),
@@ -716,8 +714,8 @@ fn rest_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
         .ok_or_else(|| HostError::message("no URI specified for REST call"))?;
     let mut headers = request.get("headers").map(header_pairs).unwrap_or_default();
     // a header or a query parameter from a property: sent to this URL only, so no redirect is followed
-    let held = property_headers(&request, &url)?;
-    let keyed = property_parameters(&request, &url)?;
+    let held = property_headers(request, &url)?;
+    let keyed = property_parameters(request, &url)?;
     let follow_redirects =
         held.is_empty() && keyed.is_none() && !matches!(request.get("followRedirects"), Some(Value::Bool(false)));
     let url = keyed.unwrap_or(url);
@@ -761,17 +759,23 @@ fn rest_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
         body,
         timeout,
         follow_redirects,
-        deny_internal: rest_denies_internal(&request),
+        deny_internal: rest_denies_internal(request),
         connect_timeout: None,
     })
-    .map_err(|err| {
-        HostError::message(format!(
-            "Error calling HTTP request to {}: {}",
-            crate::outbound::redacted(&url),
-            err.message()
-        ))
-    })?;
-    let mut map = indexmap::IndexMap::default();
+    .map_err(|err| rest_failed(&url, err.message()))?;
+    Ok((url, opened))
+}
+
+fn rest_failed(url: &str, message: &str) -> HostError {
+    HostError::message(format!(
+        "Error calling HTTP request to {}: {message}",
+        crate::outbound::redacted(url)
+    ))
+}
+
+/// The status and the headers of a response, as the shim's `RestResponse` takes them.
+fn rest_head(opened: &crate::outbound::OpenResponse) -> moqui_lib::object::ValueMap {
+    let mut map = moqui_lib::object::ValueMap::default();
     map.insert("statusCode".to_string(), Value::I64(i64::from(opened.status)));
     map.insert(
         "reasonPhrase".to_string(),
@@ -786,6 +790,16 @@ fn rest_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         ),
     );
+    map
+}
+
+/// `RestClient.send()`: the request sent, the status and headers back, the body kept on the server by its number.
+fn rest_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let Value::Map(request) = call.value_or_null(0) else {
+        return Err(HostError::message("rest request is not an object"));
+    };
+    let (_, opened) = rest_opened(&request)?;
+    let mut map = rest_head(&opened);
     map.insert(
         "length".to_string(),
         opened
@@ -798,9 +812,147 @@ fn rest_open(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Value::Map(map).into())
 }
 
-/// The whole body of a response `send()` kept, as `{text, bytes}`.
-/// A kept response body read whole: at most the second argument's bytes when given (a larger body is an error, and is
-/// not read past that), else at most [`MAX_READ_BODY`].
+/// The most of a body that `download()` reads and does not write: what an answer that is not a 2xx says.
+const MAX_REFUSAL: u64 = 64 * 1024;
+
+/// `RestClient.download(location, options)`: the body of a 2xx response written to a server location as it is read, whole
+/// or not at all ([`crate::context::ResourceFacade::write_whole`]), its size and MD5 checked on the way. Any other
+/// response writes nothing and comes back with the start of its text.
+fn rest_download(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    use std::io::Read as _;
+    let Value::Map(request) = call.value_or_null(0) else {
+        return Err(HostError::message("rest request is not an object"));
+    };
+    let location = call.text_or_empty(1);
+    if location.is_empty() || location.contains('#') {
+        return Err(HostError::message("download needs a plain server file location"));
+    }
+    let options = match call.value(2) {
+        Some(Value::Map(map)) => Some(map.clone()),
+        _ => None,
+    };
+    let option = |name: &str| {
+        let value = options.as_ref().and_then(|map| map.get(name));
+        value
+            .filter(|value| !value.is_null())
+            .map(moqui_lib::object::to_plain_string)
+    };
+    let max_bytes = match option("maxBytes") {
+        Some(value) => value
+            .parse::<u64>()
+            .ok()
+            .filter(|limit| *limit > 0)
+            .ok_or_else(|| HostError::message("download maxBytes must be a positive integer"))?,
+        None => 4 * 1024 * 1024 * 1024,
+    };
+    let md5 = option("md5").map(|md5| md5.trim().to_ascii_lowercase());
+    if md5
+        .as_ref()
+        .is_some_and(|md5| md5.len() != 32 || !md5.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Err(HostError::message("download md5 must be 32 hexadecimal digits"));
+    }
+    let (url, opened) = rest_opened(&request)?;
+    let mut map = rest_head(&opened);
+    if !(200..300).contains(&opened.status) {
+        let mut bytes = Vec::new();
+        opened
+            .reader
+            .take(MAX_REFUSAL)
+            .read_to_end(&mut bytes)
+            .map_err(|err| rest_failed(&url, &err.to_string()))?;
+        map.insert("text".to_string(), Value::string(String::from_utf8_lossy(&bytes)));
+        map.insert("bytes".to_string(), Value::Bytes(bytes));
+        map.insert("downloaded".to_string(), Value::Bool(false));
+        return Ok(Value::Map(map).into());
+    }
+    if let Some(length) = opened.length.filter(|length| *length > max_bytes) {
+        return Err(rest_failed(
+            &url,
+            &format!("the response body is {length} bytes, more than the {max_bytes}-byte limit"),
+        ));
+    }
+    let mut body = DownloadReader {
+        inner: opened.reader,
+        hasher: md5::Digest::new(),
+        count: 0,
+        max: max_bytes,
+        length: opened.length,
+        expected: md5,
+        digest: String::new(),
+    };
+    let size = with_ec(|ec| ec.factory().resource().write_whole(&location, &mut body))?
+        .map_err(|err| rest_failed(&url, err.message()))?;
+    map.insert("text".to_string(), Value::string(""));
+    map.insert("bytes".to_string(), Value::Bytes(Vec::new()));
+    map.insert("downloaded".to_string(), Value::Bool(true));
+    map.insert("location".to_string(), Value::string(&location));
+    map.insert("size".to_string(), i64::try_from(size).map_or(Value::Null, Value::I64));
+    map.insert("md5".to_string(), Value::string(body.digest));
+    Ok(Value::Map(map).into())
+}
+
+/// A download's body as it is written: its read fails past `max` bytes, and at the end of a body that is not of the
+/// `length` the server said or not of the `expected` MD5.
+struct DownloadReader<R> {
+    inner: R,
+    hasher: md5::Md5,
+    count: u64,
+    max: u64,
+    length: Option<u64>,
+    expected: Option<String>,
+    /// The MD5 of the body, once it was read to its end.
+    digest: String,
+}
+
+impl<R> DownloadReader<R> {
+    fn finish(&mut self) -> Result<(), String> {
+        use md5::Digest as _;
+        let count = self.count;
+        if let Some(length) = self.length.filter(|length| *length != count) {
+            return Err(format!(
+                "the response ended after {count} bytes, not its {length} bytes"
+            ));
+        }
+        let digest = self.hasher.clone().finalize();
+        self.digest = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        match &self.expected {
+            Some(expected) if *expected != self.digest => {
+                Err(format!("the response MD5 is {}, not {expected}", self.digest))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for DownloadReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        use md5::Digest as _;
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        // one byte past the limit is asked for, to tell a body of that size from a larger one
+        let room = self.max.saturating_sub(self.count);
+        let want = usize::try_from(room.saturating_add(1)).map_or(buffer.len(), |want| want.min(buffer.len()));
+        let count = self.inner.read(&mut buffer[..want])?;
+        if count == 0 {
+            self.finish().map_err(std::io::Error::other)?;
+            return Ok(0);
+        }
+        if count as u64 > room {
+            let max = self.max;
+            return Err(std::io::Error::other(format!(
+                "the response body is larger than {max} bytes"
+            )));
+        }
+        self.hasher.update(&buffer[..count]);
+        self.count += count as u64;
+        Ok(count)
+    }
+}
+
+/// The whole body of a response `send()` kept, as `{text, bytes}`: at most the second argument's bytes when given (a
+/// larger body is an error, and is not read past that), else at most [`MAX_READ_BODY`].
 fn rest_read_body(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let max = call
         .int(1)

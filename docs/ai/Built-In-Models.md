@@ -1074,7 +1074,8 @@ environment name, `moqui_conf__ml__download=auto`):
   tokens a second in all; together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8. That is plain text. A reply held to a
   response schema drafts in its thought, up to its end, and then goes a token a step, the model run for all the calls at once and
   each token chosen under its call's mask: 83 tokens a second for one caller and 112 in all for three, against 111 and 136 for plain
-  text (a Qwen4 of UD-Q4_K_XL's size on CUDA, 2027-01-01, about 3,100 tokens of prompt included). Three at once then take over twice as
+  text (a Qwen4 of UD-Q4_K_XL's size on CUDA, 2027-01-01, about 3,100 tokens of prompt included). On Vulkan it is 75 for one and 87 in
+  all for three, against 105 for three of plain text; on the CPU, with a prompt of 330 tokens, 12 and 20, against 21. Three at once then take over twice as
   long each, which a short time limit, as Auto-approve's, may not allow.
   A call's prompt runs a piece a step in the same call as the others' tokens (the model's `prefill_chunk`, 512 tokens
   less theirs), so a long prompt holds up no other reply: beside a prompt of 32,800 tokens a streaming reply's longest

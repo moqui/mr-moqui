@@ -824,6 +824,11 @@ macro_rules! tools_js {
         // a body `send()` left on the server, read by the first text() or bytes(), or passed on by response.forward
         this.bodyId = sent.bodyId ?? null;
         this.contentLength = sent.length ?? null;
+        // download(): whether the body was written to a server location, and where; no body is kept in the script
+        this.downloaded = sent.downloaded === true;
+        this.location = sent.location ?? null;
+        this.size = sent.size ?? null;
+        this.md5 = sent.md5 ?? null;
         // the headers by lower case name, each with the list of its values, and as sent in order
         this.headerMap = {};
         this.headerPairs = sent.headers || [];
@@ -976,7 +981,7 @@ macro_rules! tools_js {
     RestClient.prototype.multipart = function (parts) { this.bodyMultipart = parts; this.bodyFromRequest = false; this.bodyText = null; this.bodyBinary = null; return this; };
     // The body of the web request being handled, sent as it came without passing through the script (a proxy).
     RestClient.prototype.streamFrom = function () { this.bodyFromRequest = true; this.bodyText = null; this.bodyBinary = null; return this; };
-    // false passes a redirect back as the 3xx response instead of following it; only send() reads it.
+    // false passes a redirect back as the 3xx response instead of following it; send() and download() read it.
     RestClient.prototype.followRedirects = function (follow) { this.followRedirectsFlag = follow !== false; return this; };
     // Refuse a host that is or resolves to an internal address (loopback, private, link-local), redirects included: for a
     // URL from outside, such as a mail's link. It wins over allowInternal().
@@ -985,18 +990,25 @@ macro_rules! tools_js {
     // the conf or an administrator set, such as an upstream beside the server (SEC-SCR-07). Elsewhere it changes nothing.
     // A link-local or metadata address is refused either way.
     RestClient.prototype.allowInternal = function (allow) { this.allowInternalFlag = allow !== false; return this; };
+    // the request of send() and download(), as the host takes it
+    const restOpened = (client) => {
+        let uri = client.uriString;
+        if (!uri) throw new Error("No URI set in RestClient");
+        const query = restQuery(client.bodyParameterList);
+        if (query) uri += (uri.includes("?") ? "&" : "?") + query;
+        return { method: client.methodName, uri: uri, headers: client.headerList.slice(), body: client.bodyText,
+            bodyBytes: client.bodyBinary, multipart: client.bodyMultipart, bodyFromRequest: client.bodyFromRequest, followRedirects: client.followRedirectsFlag,
+            timeoutSeconds: client.timeoutSeconds, denyInternal: client.denyInternalFlag, allowInternal: client.allowInternalFlag,
+            propertyHeaders: client.propertyHeaderList.slice(), propertyParameters: client.propertyParameterList.slice() };
+    };
     // As call(), with the headers only as given (no Content-Type or Accept added) and the body of the response left on
     // the server until text() or bytes() reads it, or response.forward(up) sends it on to the client as it comes.
-    RestClient.prototype.send = function () {
-        let uri = this.uriString;
-        if (!uri) throw new Error("No URI set in RestClient");
-        const query = restQuery(this.bodyParameterList);
-        if (query) uri += (uri.includes("?") ? "&" : "?") + query;
-        const sent = host.restOpen({ method: this.methodName, uri: uri, headers: this.headerList.slice(), body: this.bodyText,
-            bodyBytes: this.bodyBinary, multipart: this.bodyMultipart, bodyFromRequest: this.bodyFromRequest, followRedirects: this.followRedirectsFlag,
-            timeoutSeconds: this.timeoutSeconds, denyInternal: this.denyInternalFlag, allowInternal: this.allowInternalFlag,
-            propertyHeaders: this.propertyHeaderList.slice(), propertyParameters: this.propertyParameterList.slice() });
-        return new RestResponse(this, sent);
+    RestClient.prototype.send = function () { return new RestResponse(this, host.restOpen(restOpened(this))); };
+    // As send(), with the body of a 2xx response written to a server file as it comes, never whole in script memory.
+    // options: {maxBytes, md5}, checked as it is read. Any other answer writes nothing and has its status and the start of its text.
+    RestClient.prototype.download = function (location, options) {
+        if (!location) throw new Error("No location given to download");
+        return new RestResponse(this, host.restDownload(restOpened(this), String(location), options || {}));
     };
     RestClient.prototype.call = function () {
         if (this.bodyMultipart) return this.send();

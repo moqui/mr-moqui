@@ -489,6 +489,30 @@ fn io_error(location: &str, err: &std::io::Error) -> Error {
     Error::new(format!("{location}: {err}"))
 }
 
+/// A file that [`ResourceFacade::write_whole`] writes before it is whole, removed when it is dropped (one that was renamed
+/// is no longer there).
+struct PartFile(PathBuf);
+
+impl PartFile {
+    /// A new file in `dir` with a name no other has: as the system makes a file when it `is_kept`, else of this user alone.
+    fn create(dir: &Path, is_kept: bool) -> std::io::Result<(Self, std::fs::File)> {
+        let path = dir.join(format!(".part-{}", moqui_lib::private_fs::random_suffix()?));
+        let mut options = if is_kept {
+            std::fs::OpenOptions::new()
+        } else {
+            moqui_lib::private_fs::file_options()
+        };
+        let file = options.write(true).create_new(true).open(&path)?;
+        Ok((Self(path), file))
+    }
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// The factory's entity facade as it is when it is asked for: the host installs it after boot.
 #[derive(Clone)]
 pub struct EntitySlot(Arc<RwLock<Option<EntityFacade>>>);
@@ -835,6 +859,53 @@ impl ResourceFacade {
         let mut file = std::fs::File::create(&path).map_err(|err| io_error(location, &err))?;
         std::io::copy(input, &mut file).map_err(|err| io_error(location, &err))?;
         Ok(())
+    }
+
+    /// Write a file from `input`, whole or not at all: when reading it fails, whatever was at the location is still there as
+    /// it was. Gives the bytes written. A file on disk takes its name once it is complete. Other storage is given the
+    /// complete content from a temporary file, so it makes one version of it and is told its size.
+    pub fn write_whole(&self, location: &str, input: &mut dyn std::io::Read) -> Result<u64, Error> {
+        crate::entity::fence::check_effect(crate::entity::fence::Effect::Resource, location)?;
+        refuse_cut_write(location)?;
+        self.check_lock(location, false)?;
+        let is_file = self.provider(location)?.is_none() && scheme_of(location) != "dbresource";
+        // through a link, the file it names is replaced and not the link
+        let target = if is_file {
+            let path = self.writable_path(location)?;
+            Some(std::fs::canonicalize(&path).unwrap_or(path))
+        } else {
+            None
+        };
+        let dir = match target.as_deref() {
+            // beside the file, as a rename does not leave a disk
+            Some(path) => match path.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+                _ => PathBuf::from("."),
+            },
+            None => self.runtime_dir.join("tmp").join("write-whole"),
+        };
+        let made = if is_file {
+            std::fs::create_dir_all(&dir)
+        } else {
+            moqui_lib::private_fs::create_dir_all(&dir)
+        };
+        made.map_err(|err| io_error(location, &err))?;
+        let (part, mut file) = PartFile::create(&dir, is_file).map_err(|err| io_error(location, &err))?;
+        let size = std::io::copy(input, &mut file).map_err(|err| io_error(location, &err))?;
+        let Some(target) = target else {
+            drop(file);
+            let mut content = std::fs::File::open(&part.0).map_err(|err| io_error(location, &err))?;
+            self.write_from(location, &mut content, Some(size))?;
+            return Ok(size);
+        };
+        if let Ok(meta) = std::fs::metadata(&target) {
+            file.set_permissions(meta.permissions())
+                .map_err(|err| io_error(location, &err))?;
+        }
+        file.sync_all().map_err(|err| io_error(location, &err))?;
+        drop(file);
+        std::fs::rename(&part.0, &target).map_err(|err| io_error(location, &err))?;
+        Ok(size)
     }
 
     /// The kind, size, and last-modified milliseconds of a location, or `None` when nothing is there.
