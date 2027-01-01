@@ -545,7 +545,7 @@ pub fn format_value(value: &Value, pattern: Option<&str>) -> Result<String, Erro
 }
 
 /// [`format_value`] in the locale given (`en_US`, `zh_CN`), else the session's. A hyphen is stored as an underscore.
-/// A language of `zh` prints `1月` and `周一` and counts week fields from Monday.
+/// The names in a date and its week fields are those of the locale's language ([`moqui_lib::datefmt`]).
 ///
 /// # Errors
 ///

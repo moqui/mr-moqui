@@ -1141,7 +1141,7 @@ fn truncate(local: DateTime, unit: CalendarUnit) -> Result<DateTime, Error> {
 }
 
 /// The display text of a bucket key: the Java pattern in the zone and the session locale, or ISO-8601
-/// with no pattern. A language of `zh` prints `1月` and counts weeks from Monday.
+/// with no pattern. The names are those of the locale's language ([`moqui_lib::datefmt`]).
 ///
 /// # Errors
 ///

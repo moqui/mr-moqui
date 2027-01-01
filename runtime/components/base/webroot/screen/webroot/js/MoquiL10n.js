@@ -270,16 +270,46 @@
 
     // ---- date patterns ----
 
-    const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    const ZH_MONTHS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
-    // Index 0 is Sunday, the same order as f.weekday.
-    const ZH_WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    // The words a language writes in a date, and how it counts weeks: LANGUAGES of datefmt.rs, which the server writes with, so
+    // another language is another table in both. English is first: a locale of a language with no table here uses it. Weekdays
+    // are from Sunday, as f.weekday; dayPeriods are before noon and from noon.
+    const DATE_NAMES = [
+        {
+            language: "en",
+            months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+            shortMonths: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+            weekdays: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+            shortWeekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+            dayPeriods: ["AM", "PM"],
+            mondayWeeks: false
+        },
+        {
+            language: "zh",
+            months: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+            shortMonths: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+            weekdays: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+            shortWeekdays: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"],
+            dayPeriods: ["AM", "PM"],
+            mondayWeeks: true
+        },
+        {
+            language: "es",
+            months: ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"],
+            shortMonths: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"],
+            weekdays: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"],
+            shortWeekdays: ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"],
+            dayPeriods: ["a.\u00a0m.", "p.\u00a0m."],
+            mondayWeeks: false
+        }
+    ];
 
-    // A locale whose language is Chinese (zh, zh_CN, zh-CN).
-    const chineseLocale = (locale) => String(locale || "").split(/[_-]/)[0].toLowerCase() === "zh";
-    // Days from the week's first day: Monday is 0 for Chinese, otherwise Sunday is 0. sundayZero is 0 for Sunday.
-    const weekOrigin = (sundayZero, chinese) => (chinese ? (sundayZero + 6) % 7 : sundayZero);
+    // The names of a locale's language (zh, zh_CN, es-MX), else the English ones.
+    const dateNames = (locale) => {
+        const language = String(locale || "").split(/[_-]/)[0].toLowerCase();
+        return DATE_NAMES.find((names) => names.language === language) || DATE_NAMES[0];
+    };
+    // Days from the week's first day: Monday is 0 when mondayWeeks is set, otherwise Sunday is 0. sundayZero is 0 for Sunday.
+    const weekOrigin = (sundayZero, mondayWeeks) => (mondayWeeks ? (sundayZero + 6) % 7 : sundayZero);
 
     const pad = (value, width) => {
         const text = String(Math.abs(value));
@@ -300,19 +330,19 @@
 
     const dayOfYear = (year, month, day) => Math.round((Date.UTC(year, month - 1, day) - Date.UTC(year, 0, 1)) / 86400000) + 1;
     const isLeap = (year) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-    // The week year and week of a date (datefmt.rs week_of_year): week 1 holds January 1. Weeks start on Monday for a zh
-    // locale and on Sunday otherwise.
-    const weekOfYear = (f, chinese) => {
-        const origin = weekOrigin(f.weekday, chinese);
+    // The week year and week of a date (datefmt.rs week_of_year): week 1 holds January 1. Weeks start on Monday when
+    // mondayWeeks is set and on Sunday otherwise.
+    const weekOfYear = (f, mondayWeeks) => {
+        const origin = weekOrigin(f.weekday, mondayWeeks);
         const doy = dayOfYear(f.year, f.month, f.day);
         if (doy - origin + 6 > (isLeap(f.year) ? 366 : 365)) return [f.year + 1, 1];
-        const jan1 = weekOrigin(new Date(Date.UTC(f.year, 0, 1)).getUTCDay(), chinese);
+        const jan1 = weekOrigin(new Date(Date.UTC(f.year, 0, 1)).getUTCDay(), mondayWeeks);
         return [f.year, Math.floor((doy - 1 + jan1) / 7) + 1];
     };
 
     // fields: { year, month, day, hour, minute, second, nano, weekday (0 Sunday), offset (seconds), zone }
     const formatFields = (f, pattern) => {
-        const chinese = chineseLocale(state.locale);
+        const names = dateNames(state.locale);
         const chars = Array.from(pattern);
         let out = "";
         let index = 0;
@@ -352,25 +382,20 @@
                 case "y": case "u": out += count === 2 ? pad(((f.year % 100) + 100) % 100, 2) : pad(f.year, count); break;
                 case "M": case "L":
                     if (count <= 2) out += pad(f.month, count);
-                    else if (chinese) out += ZH_MONTHS[f.month - 1];
-                    else if (count === 3) out += MONTHS[f.month - 1].slice(0, 3);
-                    else out += MONTHS[f.month - 1];
+                    else out += (count === 3 ? names.shortMonths : names.months)[f.month - 1];
                     break;
                 case "d": out += pad(f.day, count); break;
                 case "D": out += pad(dayOfYear(f.year, f.month, f.day), count); break;
                 case "F": out += pad(Math.floor((f.day - 1) / 7) + 1, count); break;
-                case "W": out += pad(Math.floor((f.day - 1 + weekOrigin(new Date(Date.UTC(f.year, f.month - 1, 1)).getUTCDay(), chinese)) / 7) + 1, count); break;
-                case "w": out += pad(weekOfYear(f, chinese)[1], count); break;
+                case "W": out += pad(Math.floor((f.day - 1 + weekOrigin(new Date(Date.UTC(f.year, f.month - 1, 1)).getUTCDay(), names.mondayWeeks)) / 7) + 1, count); break;
+                case "w": out += pad(weekOfYear(f, names.mondayWeeks)[1], count); break;
                 case "Y": {
-                    const year = weekOfYear(f, chinese)[0];
+                    const year = weekOfYear(f, names.mondayWeeks)[0];
                     out += count === 2 ? pad(((year % 100) + 100) % 100, 2) : pad(year, count);
                     break;
                 }
-                case "E":
-                    if (chinese) out += ZH_WEEKDAYS[f.weekday];
-                    else out += count >= 4 ? WEEKDAYS[f.weekday] : WEEKDAYS[f.weekday].slice(0, 3);
-                    break;
-                case "a": out += f.hour < 12 ? "AM" : "PM"; break;
+                case "E": out += (count >= 4 ? names.weekdays : names.shortWeekdays)[f.weekday]; break;
+                case "a": out += names.dayPeriods[f.hour < 12 ? 0 : 1]; break;
                 case "H": out += pad(f.hour, count); break;
                 case "k": out += pad(f.hour === 0 ? 24 : f.hour, count); break;
                 case "K": out += pad(f.hour % 12, count); break;
@@ -392,6 +417,7 @@
     };
 
     const zoneFormatters = {};
+    // The parts are read, not shown, so they are in English whatever the locale.
     const zonedFields = (instant, zone) => {
         let formatter = zoneFormatters[zone];
         if (!formatter) {
@@ -413,7 +439,7 @@
         const offset = Math.round((asUtc - Math.floor(instant.getTime() / 1000) * 1000) / 1000);
         return {
             year, month, day, hour, minute, second, nano: ((instant.getTime() % 1000) + 1000) % 1000 * 1000000,
-            weekday: WEEKDAYS.indexOf(parts.weekday), offset, zone, zoneName: parts.timeZoneName
+            weekday: DATE_NAMES[0].weekdays.indexOf(parts.weekday), offset, zone, zoneName: parts.timeZoneName
         };
     };
 

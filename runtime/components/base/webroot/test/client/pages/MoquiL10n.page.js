@@ -14,7 +14,7 @@ test("the shared vectors format the same way as the server", async () => {
     try {
         for (const vector of vectors) {
             const locale = vector.locale || "en_US";
-            // Date patterns read the formatter's locale (1月 and weeks from Monday for zh).
+            // Date patterns read the formatter's locale (the names of its language, and weeks from Monday for zh).
             l10n.setLocale(locale);
             let got;
             if (vector.kind === "number") got = l10n.formatNumber(vector.value, vector.pattern, locale);

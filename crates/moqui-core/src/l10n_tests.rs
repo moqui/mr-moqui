@@ -236,6 +236,34 @@ fn a_chinese_session_prints_month_numbers_and_weeks_from_monday() {
 }
 
 #[test]
+fn a_spanish_session_reads_back_the_dates_it_writes() {
+    let context = entity_context();
+    let _entered = context.enter();
+    crate::user::session::set_time_zone(Some("UTC"));
+    crate::user::session::set_locale(Some("es_MX"));
+    let pattern = Some("EEE, MMM d, yyyy h:mm a");
+    let march = Value::Timestamp("2024-03-06T14:07:00Z".parse().unwrap());
+    let text = format_value(&march, pattern).unwrap();
+    assert_eq!(text, "mié, mar 6, 2024 2:07 p.\u{a0}m.");
+    for text in [text.as_str(), "Wed, Mar 6, 2024 2:07 PM"] {
+        assert_eq!(
+            super::parse_timestamp_format(text, pattern),
+            Some(march.clone()),
+            "{text}"
+        );
+    }
+    let day = Value::Date(jiff::civil::date(2024, 8, 3));
+    let text = format_value(&day, Some("EEEE d MMMM yyyy")).unwrap();
+    assert_eq!(text, "sábado 3 agosto 2024");
+    assert_eq!(super::parse_date_format(&text, Some("EEEE d MMMM yyyy")), Some(day));
+    let time = Value::Time(jiff::civil::time(21, 30, 0, 0));
+    let text = format_value(&time, Some("h:mm a")).unwrap();
+    assert_eq!(text, "9:30 p.\u{a0}m.");
+    // with no pattern too: a form may not name the one it showed
+    assert_eq!(super::parse_time_format(&text, None), Some(time));
+}
+
+#[test]
 fn parse_by_pattern_number_by_locale_and_round_by_the_currency() {
     use std::str::FromStr;
     let context = ExecutionContextFactory::test_context();
