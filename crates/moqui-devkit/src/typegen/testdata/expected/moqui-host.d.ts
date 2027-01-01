@@ -1677,6 +1677,8 @@ interface MoquiRestClient {
     call(): MoquiRestResponse;
     /** As `call()`, with the headers only as given and the body left on the server until it is read or forwarded. */
     send(): MoquiRestResponse;
+    /** Streams a 2xx body into a server file (never whole in script memory), checking options.maxBytes (4 GiB) and options.md5 as it is written; only a complete body is moved into place, replacing a file already there, and a failure removes the partial file. A non-2xx answer writes nothing and comes back with its status, headers and bounded text (downloaded false). */
+    download(location: string, options?: { maxBytes?: number | null; md5?: string | null } | null): MoquiRestResponse;
     /** The call is made now, on this thread; the future holds its response. */
     callFuture(): { get(): MoquiRestResponse; isDone(): boolean };
 }
@@ -1713,6 +1715,14 @@ interface MoquiRestResponse {
     getHeaders(): Record<string, string[]>;
     getContentType(): string | null;
     getUri(): string | null;
+    /** `download()`: whether the body was written to a server file; false for any other response and for a non-2xx answer. */
+    readonly downloaded: boolean;
+    /** `download()`: the server file the 2xx body was written to. */
+    readonly location: string | null;
+    /** `download()`: the bytes written. */
+    readonly size: number | null;
+    /** `download()`: MD5 of the bytes written, lower-case hex; an integrity check of a published digest, not a signature. */
+    readonly md5: string | null;
 }
 
 /** A named framework cache, from `ec.cache.getCache(name)`. Keys are text. */

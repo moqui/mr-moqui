@@ -477,11 +477,8 @@ fn resource_stream_reads_a_window() {
 }
 
 fn set_dir(dir: &std::path::Path) {
-    crate::script::set_context_name(
-        "dir",
-        moqui_lib::object::Value::string(format!("file://{}", dir.display())),
-    )
-    .unwrap();
+    // a plain path, not a `file://` URL: on Windows a drive letter would read as the URL's authority
+    crate::script::set_context_name("dir", moqui_lib::object::Value::string(dir.display().to_string())).unwrap();
 }
 
 #[test]
@@ -1734,6 +1731,179 @@ fn resource_digests_archives_and_line_windows() {
             catch (e) { return !ec.resource.getLocationReference(dir + "/zipover" + i + "/docs/a.txt").exists }
         })"#,
     );
+    let _ = std::fs::remove_dir_all(&dir);
+    clear_context_stack();
+}
+
+/// A loopback HTTP stub answering each connection with the next of `replies` (whole HTTP response text). It stops
+/// when `stop` is set or the replies run out, and gives back the requests' headers as read.
+#[cfg(feature = "http")]
+fn http_stub(
+    replies: Vec<String>,
+) -> (
+    String,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    std::thread::JoinHandle<Vec<String>>,
+) {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let port = listener.local_addr().expect("addr").port();
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let stop_flag = std::sync::Arc::clone(&stop);
+    let handle = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        let mut queue: std::collections::VecDeque<String> = replies.into();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !stop_flag.load(Ordering::SeqCst) && !queue.is_empty() && std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 1024];
+                    while !request.windows(4).any(|window| window == b"\r\n\r\n") && request.len() < 65_536 {
+                        match stream.read(&mut buffer) {
+                            Ok(0) | Err(_) => break,
+                            Ok(count) => request.extend_from_slice(&buffer[..count]),
+                        }
+                    }
+                    seen.push(String::from_utf8_lossy(&request).into_owned());
+                    let reply = queue.pop_front().unwrap_or_default();
+                    let _ = stream.write_all(reply.as_bytes());
+                    let _ = stream.flush();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+        seen
+    });
+    (format!("http://127.0.0.1:{port}"), stop, handle)
+}
+
+/// `RestClient.download()`: a 2xx body streams into the file (never a script string), checked for its MD5 and byte
+/// limit, and a failed download leaves neither a half file nor a stale target.
+#[test]
+#[cfg(feature = "http")]
+fn rest_download_streams_to_a_file_with_limits_and_md5() {
+    use std::sync::atomic::Ordering;
+    let dir = std::env::temp_dir().join(format!("moqui-download-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = "LOINC_NUM,LONG_COMMON_NAME\n1234-5,Test";
+    let digest = {
+        use md5::Digest as _;
+        md5::Md5::digest(body.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let ok_reply = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let big = "x".repeat(200);
+    let replies = vec![
+        ok_reply.clone(),
+        ok_reply.clone(),
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            big.len(),
+            big
+        ),
+        format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{big}"),
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 13\r\nConnection: close\r\n\r\nno such loinc".to_string(),
+        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/nowhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_string(),
+        "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nreplaced".to_string(),
+        ok_reply.clone(),
+    ];
+    let (base, stop, server) = http_stub(replies);
+    std::fs::write(dir.join("kept.bin"), "kept").unwrap();
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    clear_context_stack();
+    set_dir(&dir);
+    let script = format!(
+        r#"(function () {{
+            const base = {base:?};
+            const md5 = {digest:?};
+            const first = ec.service.rest().uri(base + "/ok").basicAuth("loinc-user", "s3cret")
+                .download(dir + "/body.csv", {{md5: md5}});
+            if (!(first.statusCode === 200 && first.downloaded === true && first.location === dir + "/body.csv"
+                && first.size === {length} && first.md5 === md5 && first.text() === "" && first.bytes().length === 0))
+                return "first " + JSON.stringify({{status: first.statusCode, downloaded: first.downloaded,
+                    size: first.size, md5: first.md5, text: first.text()}});
+            let said = "";
+            try {{ ec.service.rest().uri(base + "/bad-md5")
+                .download(dir + "/bad.bin", {{md5: "00000000000000000000000000000000"}}); return "bad-md5 accepted"; }}
+            catch (e) {{ said = String(e.message); if (!said.includes("MD5")) return "bad-md5 " + said; }}
+            if (ec.resource.getLocationReference(dir + "/bad.bin").exists) return "bad-md5 wrote";
+            try {{ ec.service.rest().uri(base + "/over-length").download(dir + "/over.bin", {{maxBytes: 10}});
+                return "over-length accepted"; }}
+            catch (e) {{ said = String(e.message);
+                if (!said.includes("more than the 10-byte limit")) return "over-length " + said; }}
+            if (ec.resource.getLocationReference(dir + "/over.bin").exists) return "over-length wrote";
+            try {{ ec.service.rest().uri(base + "/over-stream").download(dir + "/stream.bin", {{maxBytes: 10}});
+                return "over-stream accepted"; }}
+            catch (e) {{ said = String(e.message);
+                if (!said.includes("larger than 10 bytes")) return "over-stream " + said; }}
+            if (ec.resource.getLocationReference(dir + "/stream.bin").exists) return "over-stream wrote";
+            const missing = ec.service.rest().uri(base + "/missing").download(dir + "/kept.bin", {{}});
+            if (!(missing.statusCode === 404 && missing.downloaded === false
+                && missing.text() === "no such loinc")) return "missing " + missing.statusCode + " " + missing.text();
+            if (ec.resource.getLocationText(dir + "/kept.bin") !== "kept") return "missing wrote";
+            const moved = ec.service.rest().uri(base + "/moved").followRedirects(false)
+                .download(dir + "/moved.bin", {{}});
+            if (!(moved.statusCode === 302 && moved.downloaded === false)) return "moved " + moved.statusCode;
+            if (ec.resource.getLocationReference(dir + "/moved.bin").exists) return "moved wrote";
+            let denied = false;
+            try {{ ec.service.rest().uri("http://127.0.0.1:9/denied").denyInternal()
+                .download(dir + "/denied.bin", {{}}); }}
+            catch (e) {{ denied = true; }}
+            if (!denied) return "denyInternal accepted";
+            if (ec.resource.getLocationReference(dir + "/denied.bin").exists) return "denyInternal wrote";
+            const replaced = ec.service.rest().uri(base + "/replace").download(dir + "/body.csv", {{}});
+            if (!(replaced.downloaded === true && replaced.size === 8
+                && ec.resource.getLocationText(dir + "/body.csv") === "replaced"))
+                return "replace " + JSON.stringify({{downloaded: replaced.downloaded, size: replaced.size,
+                    text: ec.resource.getLocationText(dir + "/body.csv")}});
+            try {{ ec.service.rest().uri(base + "/keep")
+                .download(dir + "/body.csv", {{md5: "00000000000000000000000000000000"}}); return "keep accepted"; }}
+            catch (e) {{ said = String(e.message); if (!said.includes("MD5")) return "keep " + said; }}
+            if (ec.resource.getLocationText(dir + "/body.csv") !== "replaced") return "keep wrote";
+            return true;
+        }})()"#,
+        length = body.len(),
+    );
+    let result = eval_condition(&script);
+    stop.store(true, Ordering::SeqCst);
+    let seen = server.join().expect("server thread");
+    let ok = result.unwrap();
+    assert!(ok, "{ok}");
+    assert_eq!(std::fs::read_to_string(dir.join("body.csv")).unwrap(), "replaced");
+    assert_eq!(std::fs::read_to_string(dir.join("kept.bin")).unwrap(), "kept");
+    let authorization = seen[0]
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("authorization:"))
+        .and_then(|line| line.split_once(':').map(|(_, value)| value.trim().to_string()));
+    assert_eq!(
+        authorization.as_deref(),
+        Some("Basic bG9pbmMtdXNlcjpzM2NyZXQ="),
+        "{seen:?}"
+    );
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".part-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
     let _ = std::fs::remove_dir_all(&dir);
     clear_context_stack();
 }

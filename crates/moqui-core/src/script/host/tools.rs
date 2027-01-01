@@ -824,6 +824,11 @@ macro_rules! tools_js {
         // a body `send()` left on the server, read by the first text() or bytes(), or passed on by response.forward
         this.bodyId = sent.bodyId ?? null;
         this.contentLength = sent.length ?? null;
+        // download(): whether the body was written to a server location, and where; no body is kept in the script
+        this.downloaded = sent.downloaded === true;
+        this.location = sent.location ?? null;
+        this.size = sent.size ?? null;
+        this.md5 = sent.md5 ?? null;
         // the headers by lower case name, each with the list of its values, and as sent in order
         this.headerMap = {};
         this.headerPairs = sent.headers || [];
@@ -976,7 +981,7 @@ macro_rules! tools_js {
     RestClient.prototype.multipart = function (parts) { this.bodyMultipart = parts; this.bodyFromRequest = false; this.bodyText = null; this.bodyBinary = null; return this; };
     // The body of the web request being handled, sent as it came without passing through the script (a proxy).
     RestClient.prototype.streamFrom = function () { this.bodyFromRequest = true; this.bodyText = null; this.bodyBinary = null; return this; };
-    // false passes a redirect back as the 3xx response instead of following it; only send() reads it.
+    // false passes a redirect back as the 3xx response instead of following it; send() and download() read it.
     RestClient.prototype.followRedirects = function (follow) { this.followRedirectsFlag = follow !== false; return this; };
     // Refuse a host that is or resolves to an internal address (loopback, private, link-local), redirects included: for a
     // URL from outside, such as a mail's link. It wins over allowInternal().
@@ -996,6 +1001,21 @@ macro_rules! tools_js {
             bodyBytes: this.bodyBinary, multipart: this.bodyMultipart, bodyFromRequest: this.bodyFromRequest, followRedirects: this.followRedirectsFlag,
             timeoutSeconds: this.timeoutSeconds, denyInternal: this.denyInternalFlag, allowInternal: this.allowInternalFlag,
             propertyHeaders: this.propertyHeaderList.slice(), propertyParameters: this.propertyParameterList.slice() });
+        return new RestResponse(this, sent);
+    };
+    // Stream a 2xx response body into a server file location, never whole in script memory. options: {maxBytes, md5};
+    // the MD5 is verified while writing. A non-2xx answer writes nothing and returns its status and bounded error text.
+    RestClient.prototype.download = function (location, options) {
+        if (!location) throw new Error("No location given to download");
+        let uri = this.uriString;
+        if (!uri) throw new Error("No URI set in RestClient");
+        const query = restQuery(this.bodyParameterList);
+        if (query) uri += (uri.includes("?") ? "&" : "?") + query;
+        const sent = host.restDownload({ method: this.methodName, uri: uri, headers: this.headerList.slice(), body: this.bodyText,
+            timeoutSeconds: this.timeoutSeconds, denyInternal: this.denyInternalFlag, allowInternal: this.allowInternalFlag,
+            followRedirects: this.followRedirectsFlag,
+            propertyHeaders: this.propertyHeaderList.slice(), propertyParameters: this.propertyParameterList.slice() },
+            String(location), options || {});
         return new RestResponse(this, sent);
     };
     RestClient.prototype.call = function () {

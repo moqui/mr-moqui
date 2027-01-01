@@ -1103,11 +1103,12 @@ A future:
 | `streamFrom()` | The body of the web request being handled, sent on without passing through the script |
 | `addBodyParameter(name, value)`, `addBodyParameters(map)` | Parameters, sent in the query string |
 | `timeout(seconds)` | The timeout, 30 by default |
-| `followRedirects(follow)` | With false a redirect comes back as the 3xx response; `send()` only |
-| `denyInternal()` | Refuses a host that is or resolves to an internal address (loopback, private, link-local), redirects included, in `call()` and `send()`; it wins over `allowInternal()` |
+| `followRedirects(follow)` | With false a redirect comes back as the 3xx response; `send()` and `download()` only |
+| `denyInternal()` | Refuses a host that is or resolves to an internal address (loopback, private, link-local), redirects included, in `call()`, `send()` and `download()`; it wins over `allowInternal()` |
 | `allowInternal(allow)` | On a production instance (`instance@purpose` production) a request to an internal address is refused unless the script calls this (`allowInternal(false)` undoes it): for an address the conf or an administrator set, such as an upstream beside the server. Another instance allows internal addresses either way. A link-local or metadata address is refused always. A request that refuses internal addresses (production's default, or `denyInternal()`) goes direct, never through a proxy named in `HTTP_PROXY` or `HTTPS_PROXY` |
 | `call()` | Sends the request; a response |
 | `send()` | As `call()`, with the headers only as given and the body of the response left on the server until `text()` or `bytes()` reads it or `ec.web.response.forward()` passes it on |
+| `download(location, options)` | Streams a 2xx response body into the server file at `location` (never whole into script memory, so a large file such as a release archive is fine), with `options.maxBytes` (4 GiB by default) and `options.md5` (32 hex digits) checked as it is written. `md5` checks a published digest of the bytes; it is not a signature. Only a complete body that passes both is moved into place, replacing a file already there; a limit passed, a mismatch, a network error or a non-2xx answer leaves the target and the disk as they were, the partial file removed. A non-2xx answer writes nothing and comes back as a response with `statusCode`, the headers, `text()` of at most 64 KiB and `downloaded` false. The client's URI, headers, `basicAuth`, `addPropertyHeader`, timeout, `denyInternal()`/`allowInternal()` and `followRedirects(false)` apply as in `send()`. A successful response has `downloaded` true, `location`, `size`, `md5`, and an empty `text()`/`bytes()` |
 | `callFuture()` | Makes the call and returns `{get(), isDone(), isCancelled(), cancel()}` holding the response |
 
 The URI builder of `uri()`:
@@ -1139,6 +1140,7 @@ A response:
 | `headers()`, `getHeaders()` | The headers by lower case name, each with the list of its values |
 | `getContentType()` | The `Content-Type` header |
 | `getUri()`, `getClient()` | The URL of the request; the client |
+| `downloaded`, `location`, `size`, `md5` | Of a `download()` response: whether the body was written to a server file, its location, its bytes, and the MD5 of those bytes |
 
 ```js
 const response = ec.service.rest().method("POST").uri("https://api.example.com/v1/orders")
@@ -1572,7 +1574,7 @@ Members Moqui Java does not have.
 | `ec.resource` | `makeChangeSet`, `putContent`, `getLastChange`, `getChildChanges`, `getChangeLog`, `getTreeSize`, `getContentAddress`, `getPublicTag`, `walkChanges`, `getStorageStatus`, `getUnlisted`, `isStorageReadOnly`, `getDiskRoots`, `isDiskWithin`, `restoreVersion`, `getVersionBytes`, `textDiff`, `readLines`, `digest`, `digestBytes`, `protectContent`, `readProtectedContent`, `readObservedContent`, `releaseProtectedContent`, `digestText`, `hmac`, `gunzip`, `extractArchive`, `writeZip`, `writeTarGz`, `extractText`, `readSheetPreview`, `readSheet`, `readSqlite`, `makeThumbnail`, `makeStickerThumbnail`, `makePdfPreview`, `imageAvailable`, `makeGrant`, `checkGrant`, `writePrivateFile`, `markdownHtml`, `code128Svg`, `barcodeSvg`, `parseGs1`, `isValidGs1CheckDigit`, `theme`; version notes on a reference's `putText`, `putBytes` and `putStream`, and `getVersionDiff` |
 | `ec.artifactExecution` | `runAsSystem`, `runAsLogin`, `runAsUser`, `isPermitted`, `isPermittedOwn` |
 | `ec.entity` | `checkTables`, `runSqlStatement`, `testConfConnection`, `runSqlCountConf`, `runSqlUpdateConf`, `addJsonKeyIndex`, `dropJsonKeyIndex`; EntityFind `forNoKeyUpdate`, `purge`; the `forNoKeyUpdate` argument of `findRelated` and `findRelatedOne`; EntityValue `getEntityNamePretty`, and fields and relationships as properties; EntityList as an array with the Array methods |
-| `ec.service` | `throwOnError`, `nextCronExecution`, `restApi.resolveService`, `passAuthority`, `ssoAvailable`; RestClient `addPropertyHeader`, `addPropertyParameter`, `bodyBytes`, `multipart`, `streamFrom`, `followRedirects`, `denyInternal`, `allowInternal`, `send`; response `bytes` |
+| `ec.service` | `throwOnError`, `nextCronExecution`, `restApi.resolveService`, `passAuthority`, `ssoAvailable`; RestClient `addPropertyHeader`, `addPropertyParameter`, `bodyBytes`, `multipart`, `streamFrom`, `followRedirects`, `denyInternal`, `allowInternal`, `send`, `download`; response `bytes`, `downloaded`, `location`, `size` |
 | `ec.screen` | `render(options)`, `renderBytes`, `isRenderModeBinary`, `isAgentRender`, `staticReport`, `getTransitionInfo`; a screen test's `header`, `clientModes`, `withStaticData`, `agent`, and a result's `status`, `headers`, `header` |
 | `ec.web` | `rotateSession`, `renewSession`, `declineSession`, `noteAuthFailure`, `getPageMessages`, `request.bodyText`, `request.bodyBytes`, `request.headerPairs`, `response.write`, `response.forward` |
 | `ec.factory` | `hasFeature`, `getStartupReport`, `getInstanceId`, `getThreadList` |
