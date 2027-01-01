@@ -6558,7 +6558,11 @@
             // (at once, not on the next tick, so a second scan field mounted after it sees the focus taken)
             const active = root.document.activeElement;
             const input = this.$refs.input;
-            if ((!active || active === root.document.body) && input && input.focus) input.focus();
+            if ((active && active !== root.document.body) || !input || !input.focus) return;
+            // in a dialog that opens Quasar gives the focus later (focus() waits for it), which would take it from the form's focus-field
+            const wanted = this.mForm && this.mForm.focusField;
+            if (wanted && wanted !== this.name && input.nativeEl) input.nativeEl.focus();
+            else input.focus();
         }
     });
 

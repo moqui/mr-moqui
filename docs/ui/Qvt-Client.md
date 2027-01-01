@@ -2235,7 +2235,7 @@ Confirm button while the focus stays in the field: Enter on the same text, or th
 Several matches open a chooser (a click or the number keys); none is named under the field, the text selected for the next scan.
 After a submit the field clears and keeps the focus, and an answer without errors for the form empties the scan's fields, so a
 later submit of the form (another quantity, say) carries no scan id and is not answered as the scan's operation. The field takes
-the focus on mount when nothing else has it.
+the focus on mount when nothing else has it, and the `focus-field` of its form goes before it, in a dialog too.
 
 A transition passes the scan id on as its operation key, so a double scan or a second Confirm that does reach it answers the first;
 the key is chosen by the client, so its lookup is scoped to the user. It reads the GS1 fields again from `name_scanText` rather than
