@@ -32,6 +32,18 @@ fn the_identifier_name_and_schemes_are_those_of_tauri_conf() {
     let mut ours = links::SCHEMES.to_vec();
     ours.push(links::APP_SCHEME);
     assert_eq!(schemes, ours);
+    // the redirect URI a server allows by default
+    assert_eq!(links::sso_redirect(), moqui_client::sso::DESKTOP_REDIRECT);
+}
+
+#[test]
+fn a_build_time_name_is_taken_unless_it_is_empty() {
+    assert_eq!(
+        super::own_or(Some("org.example.app"), "org.moqui.desktop"),
+        "org.example.app"
+    );
+    assert_eq!(super::own_or(Some(""), "org.moqui.desktop"), "org.moqui.desktop");
+    assert_eq!(super::own_or(None, "org.moqui.desktop"), "org.moqui.desktop");
 }
 
 /// SEC-CLI-05: the Comms app the OS's links open is read from the node's conf (the repository's runtime here, merged

@@ -363,13 +363,11 @@ The dialogs are `rfd`; on Linux they need the desktop portal (or zenity or kdial
 
 ## Signing and updates
 
-`./moq desktop build` signs and adds updates only when the variables are set (`./moq help desktop`); without them the
-bundles are unsigned (the macOS app signed ad hoc) and the app has no updater.
+`./moq desktop build` makes a development build, with no production signature (the macOS app is signed ad hoc), no
+updater and the id `org.moqui.desktop`. To sign and distribute an app of your own, with your keys, your name and your id
+(`MOQUI_DESKTOP_APP_ID`, `MOQUI_DESKTOP_APP_NAME`, which `src/os/mod.rs` and `entries.rs` take at build time), see
+[Signed-Builds](../../docs/Signed-Builds.md).
 
-- **macOS signing:** `APPLE_SIGNING_IDENTITY`, or `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` (a .p12). The
-  bundler signs the app, the `moqui` sidecar and the CEF helpers.
-- **Notarization:** `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`, or `APPLE_API_KEY` and `APPLE_API_ISSUER` (and
-  `APPLE_API_KEY_PATH`); the Tauri CLI also reads `APPLE_PROVIDER_SHORT_NAME`, for an Apple ID in more than one team.
 - **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (from `cargo tauri signer generate`) and `MOQUI_DESKTOP_UPDATER_ENDPOINT`
   (https URLs), with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to sign the artifacts. When
   the release check finds a newer release the feed is asked; installing stops the node first, replaces the app and its
@@ -379,7 +377,7 @@ bundles are unsigned (the macOS app signed ad hoc) and the app has no updater.
   default) compare the app's version with the latest `v*` tag of the release repository
   (`moqui_client::release_check`, [Privacy](../../docs/Privacy.md)). A newer release is notified once, and the tray
   item opens its release page. `MOQUI_RELEASE_REPO` at build time names another repository, or with an empty value
-  turns the check off.
+  turns the check off, as in an app with an id of its own that names none.
 
 ## Run
 

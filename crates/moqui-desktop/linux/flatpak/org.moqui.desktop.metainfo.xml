@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- @VERSION@ and @DATE@ are filled in by desktop_flatpak_tree (scripts/moq/desktop.sh). -->
+<!-- The version, the date and the notice are filled in by desktop_flatpak_tree (scripts/moq/desktop.sh), and the id, the
+     names and the addresses replaced for an app with an id of its own (docs/Signed-Builds.md). -->
 <component type="desktop-application">
   <id>org.moqui.desktop</id>
   <name>MR Moqui</name>
@@ -14,6 +15,7 @@
       MR Moqui runs business applications, mail, chat and calls. This app is a whole MR Moqui on your own computer, with
       its database, or a client of a server you sign in to.
     </p>
+    <p>@NOTICE@</p>
   </description>
   <launchable type="desktop-id">org.moqui.desktop.desktop</launchable>
   <url type="homepage">https://www.moqui.org</url>

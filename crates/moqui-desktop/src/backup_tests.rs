@@ -48,7 +48,8 @@ fn the_default_folder_is_in_documents_except_in_a_development_run() {
     let documents = Path::new("/home/me/Documents");
     assert_eq!(
         default_folder(false, false, Some(documents)),
-        Some(documents.join(DEFAULT_FOLDER))
+        Some(documents.join("MR-Moqui Backups")),
+        "named for the app"
     );
     assert_eq!(default_folder(true, false, Some(documents)), None);
     assert_eq!(

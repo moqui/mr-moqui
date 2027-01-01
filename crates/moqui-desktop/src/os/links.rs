@@ -23,9 +23,16 @@ use tauri::Url;
 /// [`APP_SCHEME`] they are `plugins.deep-link.desktop.schemes` in tauri.conf.json, registered with the OS.
 pub(crate) const SCHEMES: [&str; 3] = ["mailto", "tel", "sip"];
 
-/// The app's own scheme: the server's hand-back of an SSO sign-in (`org.moqui.desktop:/sso?code=…`, RFC 8252), for the
-/// client of a server (`crate::client`).
-pub(crate) const APP_SCHEME: &str = "org.moqui.desktop";
+/// The app's own scheme, its identifier: the server's hand-back of an SSO sign-in (`org.moqui.desktop:/sso?code=…`, RFC
+/// 8252), for the client of a server (`crate::client`).
+pub(crate) const APP_SCHEME: &str = super::IDENTIFIER;
+
+/// The app's redirect URI for that sign-in, which the server allows by default for the project's identifier and for
+/// another's when `webapp-list/webapp[webroot]@app-redirect-uris` lists it.
+pub(crate) fn sso_redirect() -> &'static str {
+    static REDIRECT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{APP_SCHEME}:/sso"));
+    &REDIRECT
+}
 
 /// The Comms app when `comms@app-root` is not set, as in the node's own links (basic-comms/MoquiConf.xml).
 pub(crate) const DEFAULT_COMMS_ROOT: &str = "/qapps/BasicComms";

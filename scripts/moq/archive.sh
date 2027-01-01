@@ -270,6 +270,27 @@ archive_binary() {
         [ -z "$ml_downloads" ] || archive_ml_helper_downloads "$(dirname "$out")" "$bin" "$force"
         return 0
     fi
+    local bin_built=$bin gpl_built=$gpl
+    if [ "$MOQ_UNAME" = Darwin ] && [ "$(signing_apple_kind)" != adhoc ]; then
+        # the Developer ID signs copies: the build's own stay as they are
+        ARCHIVE_SIGNED=$(mktemp -d "$(dirname "$out")/.moq-archive.XXXXXX") || die "could not make a temp directory"
+        trap 'rm -rf -- "${ARCHIVE_SIGNED:?}"' EXIT
+        local -a programs_signed
+        programs_signed=("$ARCHIVE_SIGNED/moqui")
+        archive_stage_program "$bin" "$ARCHIVE_SIGNED/moqui" server || die "could not copy $(rel "$bin")"
+        bin=$ARCHIVE_SIGNED/moqui
+        if [ -n "$helper" ]; then
+            archive_stage_program "$helper" "$ARCHIVE_SIGNED/moqui-ml-helper" ml-helper || die "could not copy $(rel "$helper")"
+            helper=$ARCHIVE_SIGNED/moqui-ml-helper
+            programs_signed+=("$helper")
+        fi
+        if [ -n "$gpl" ]; then
+            archive_stage_program "$gpl" "$ARCHIVE_SIGNED/moqui-gpl-helper" gpl-helper || die "could not copy $(rel "$gpl")"
+            gpl=$ARCHIVE_SIGNED/moqui-gpl-helper
+            programs_signed+=("$gpl")
+        fi
+        signing_server_notarize "${programs_signed[@]}"
+    fi
     info "Writing $(rel "$out")"
     if ! gzip -9 -c "$bin" >"$out.part"; then
         rm -f -- "$out.part"
@@ -305,10 +326,10 @@ archive_binary() {
             die "could not write $(rel "$gpl_out")"
         fi
         mv -- "$gpl_out.part" "$gpl_out" || die "could not move $(rel "$gpl_out.part") to $(rel "$gpl_out")"
-        gpl_helper_source_offer "$gpl_offer" "$gpl" || die "could not write $(rel "$gpl_offer")"
+        gpl_helper_source_offer "$gpl_offer" "$gpl_built" || die "could not write $(rel "$gpl_offer")"
         info "Created $(rel "$gpl_out") ($(tidy_human_kb "$(du -sk "$gpl_out" | awk '{print $1}')")) and $(rel "$gpl_offer"): the GPL helper (GPL-3.0, a separate program) and its source offer; gunzip it beside moqui as $(basename "$gpl") (mode 755) for mesh radios and media processing"
     fi
-    [ -z "$ml_downloads" ] || archive_ml_helper_downloads "$(dirname "$out")" "$bin" "$force"
+    [ -z "$ml_downloads" ] || archive_ml_helper_downloads "$(dirname "$out")" "$bin_built" "$force"
 }
 
 # Whether the ML helper $1 packaged has candle's Vulkan, said; one without it is refused except on macOS (Metal is its
@@ -439,6 +460,8 @@ ml_helper_strip() {
             fi
             strip -x "$file" && codesign --force --sign - "$file" >/dev/null 2>&1 ||
                 die "could not strip and sign $(rel "$file")"
+            signing_server_binary "$file" ml-helper
+            signing_server_notarize "$file"
             ;;
         Linux:7f454c46 | *BSD:7f454c46)
             if ! command -v strip >/dev/null 2>&1; then
@@ -700,6 +723,11 @@ task_archive() {
         esac
         shift
     done
+    # on a Mac with a Developer ID the programs in the archive get its signature (./moq signing)
+    if [ "$MOQ_UNAME" = Darwin ]; then
+        signing_load
+        signing_server_ready
+    fi
     if [ -n "$binary" ]; then
         [ -z "$tgz$with_save$no_data$no_downloads$conf_given" ] && [ ${#with_dirs[@]} -eq 0 ] ||
             die "--binary writes the binary alone; --tgz, --with-save, --no-data, --with-dir, --no-downloads and --conf are for a runtime archive"
@@ -878,6 +906,17 @@ task_archive() {
     [ -z "$ml_downloads" ] || archive_ml_helper_downloads "$(dirname "$out")" "$bin" "$force"
 }
 
+# Put the program $1 in the archive's stage as $2: a link to it, or a copy that the Developer ID signs (a signature is
+# written into the file, and the build's own stays as it is). $3 ends its identifier (signing_server_binary).
+archive_stage_program() {
+    if [ "$MOQ_UNAME" = Darwin ] && [ "$(signing_apple_kind)" != adhoc ]; then
+        run_cmd cp -p "$1" "$2" || return 1
+        signing_server_binary "$2" "$3"
+        return
+    fi
+    ln "$1" "$2" 2>/dev/null || run_cmd cp -p "$1" "$2"
+}
+
 # Stage the archive's top directory in $1 and write it to $2. Then: name, binary, conf, no_data, tgz, the number of
 # runtime entries, the entries, and the exclude patterns. The archive's own files are in $1/top/<name>; the runtime
 # entries are read through $1/rt/<name>, a link to the runtime, so the archive holds the links inside it as links.
@@ -892,24 +931,27 @@ archive_write() {
     # the moqui binary, with ml the CPU ML helper, and the GPL helper unless --no-gpl-helper: nothing else of its
     # target/ directory goes in, the GPU ML helpers among them (archive-excludes.txt keeps a copy of the GPL helper put
     # in the runtime out either way)
-    ln "$bin" "$dir/moqui" 2>/dev/null || run_cmd cp -p "$bin" "$dir/moqui" || die "could not stage $name/moqui"
+    local -a programs
+    programs=("$dir/moqui")
+    archive_stage_program "$bin" "$dir/moqui" server || die "could not stage $name/moqui"
     cp "$conf" "$dir/MoquiConf.xml" && ln -s "$RUNTIME_DIR" "$stage/rt/$name" || die "could not stage $name"
     top=("$name/moqui" "$name/MoquiConf.xml" "$name/README.txt")
     if [ -n "${ARCHIVE_ML_HELPER:-}" ]; then
         local ml_name
         ml_name=$(basename "$ARCHIVE_ML_HELPER")
-        ln "$ARCHIVE_ML_HELPER" "$dir/$ml_name" 2>/dev/null || run_cmd cp -p "$ARCHIVE_ML_HELPER" "$dir/$ml_name" ||
-            die "could not stage $name/$ml_name"
+        archive_stage_program "$ARCHIVE_ML_HELPER" "$dir/$ml_name" ml-helper || die "could not stage $name/$ml_name"
+        programs+=("$dir/$ml_name")
         top+=("$name/$ml_name")
     fi
     if [ -n "${ARCHIVE_GPL_HELPER:-}" ]; then
         local helper=$ARCHIVE_GPL_HELPER helper_name
         helper_name=$(basename "$helper")
-        ln "$helper" "$dir/$helper_name" 2>/dev/null || run_cmd cp -p "$helper" "$dir/$helper_name" ||
-            die "could not stage $name/$helper_name"
+        archive_stage_program "$helper" "$dir/$helper_name" gpl-helper || die "could not stage $name/$helper_name"
+        programs+=("$dir/$helper_name")
         gpl_helper_source_offer "$dir/moqui-gpl-helper-SOURCE-OFFER.txt" "$helper" || die "could not write the GPL helper's source offer"
         top+=("$name/$helper_name" "$name/moqui-gpl-helper-SOURCE-OFFER.txt")
     fi
+    signing_server_notarize "${programs[@]}"
     if [ -f "$ROOT/LICENSE.md" ]; then
         cp "$ROOT/LICENSE.md" "$dir/LICENSE.md" || die "could not stage $name"
         top+=("$name/LICENSE.md")
@@ -1001,6 +1043,9 @@ Started in that directory (cd <dir> && ./moqui), the binary uses it as the runti
 has components/base/, and merges the MoquiConf.xml there; the runtime is found from the working
 directory, never from the binary. On its first start it unpacks the embedded Postgres into
 <dir>/install.
+
+On macOS, with an Apple Developer ID in the signing settings (./moq help signing), the programs in the
+archive are signed with it and notarized; otherwise they keep their ad hoc signatures.
 
 The file goes in the current directory unless named elsewhere, with .zip (or .tgz) added when
 the name lacks it; a name ending in .tgz or .tar.gz means --tgz. A directory gets the default

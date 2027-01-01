@@ -753,16 +753,43 @@ RELEASE_FIREBASE=crates/moqui-mobile/gen/android/app/google-services.json
 # makes binaries that need 2.39 at most; one built on a newer host (Ubuntu 26.04: 2.43) does not start there.
 RELEASE_GLIBC_MAX=2.39
 
+# Whose release it is (./moq signing, docs/Signed-Builds.md): the start of its files' names, the name its key signs under
+# and the use it signs for (ssh-keygen -Y), the file with its public key, and the file with the addresses that have it.
+# The project's own, unless MOQUI_RELEASE_NAME names another's, which then has files of its own or none.
+release_name() { printf '%s\n' "${MOQUI_RELEASE_NAME:-mr-moqui}"; }
+release_is_ours() { [ "$(release_name)" = mr-moqui ]; }
+release_signer() { printf '%s\n' "${MOQUI_RELEASE_SIGNER:-$(release_name)}"; }
+release_namespace() { printf '%s-release\n' "$(release_name)"; }
+release_signers_file() {
+    if [ -n "${MOQUI_RELEASE_SIGNERS:-}" ]; then
+        printf '%s\n' "$MOQUI_RELEASE_SIGNERS"
+    elif release_is_ours; then
+        printf '%s\n' "$ROOT/docs/release-signers"
+    else
+        printf 'the file MOQUI_RELEASE_SIGNERS names\n'
+    fi
+}
+release_homes_file() {
+    if [ -n "${MOQUI_RELEASE_HOMES:-}" ]; then
+        printf '%s\n' "$MOQUI_RELEASE_HOMES"
+    elif release_is_ours; then
+        printf '%s\n' "$ROOT/docs/release-homes"
+    else
+        printf 'the file MOQUI_RELEASE_HOMES names\n'
+    fi
+}
+
 # release_archive_files <version> [linux|macos]: the release's file names, one a line, all of them or one system's.
 release_archive_files() {
-    local version=$1 system=${2:-}
+    local version=$1 system=${2:-} name
+    name=$(release_name)
     if [ "$system" != macos ]; then
-        printf '%s\n' "mr-moqui-$version-source.tar.gz" "mr-moqui-$version.cdx.json" "mr-moqui-$version-linux-x86_64.tar.gz" \
-            "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz" "mr-moqui-desktop-$version-linux-x86_64.flatpak" \
-            "mr-moqui-mobile-$version-android.apk"
+        printf '%s\n' "$name-$version-source.tar.gz" "$name-$version.cdx.json" "$name-$version-linux-x86_64.tar.gz" \
+            "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz" "$name-desktop-$version-linux-x86_64.flatpak" \
+            "$name-mobile-$version-android.apk"
     fi
     if [ "$system" != linux ]; then
-        printf '%s\n' "mr-moqui-$version-macos-aarch64.tar.gz" "mr-moqui-desktop-$version-macos-aarch64.dmg"
+        printf '%s\n' "$name-$version-macos-aarch64.tar.gz" "$name-desktop-$version-macos-aarch64.dmg"
     fi
 }
 
@@ -896,13 +923,13 @@ release_archives_linux_server() {
     run_cmd rm -rf "$stage" && run_cmd mkdir -p "$stage" || die "could not make $(rel "$stage")"
     release_in_image ./moq build --release
     release_in_image ./moq archive --nobuild --tgz --no-data --no-downloads --ml-helper-downloads \
-        "/src/target/release-archives/mr-moqui-$version-linux-x86_64.tar.gz"
+        "/src/target/release-archives/$(release_name)-$version-linux-x86_64.tar.gz"
     release_glibc_check "$ROOT/target/build-image/release/moqui" "$ROOT/target/build-image/release/moqui-ml-helper" \
         $([ -f "$ROOT/target/build-image/release/moqui-gpl-helper" ] && echo "$ROOT/target/build-image/release/moqui-gpl-helper")
     if command -v podman >/dev/null 2>&1; then engine=podman; else engine=docker; fi
     run_cmd "$engine" run --rm -v "$ROOT/target/build-image/release/moqui:/moqui:ro" docker.io/library/debian:13-slim \
         /moqui version || die "the release's moqui does not start on Debian 13"
-    for name in "mr-moqui-$version-linux-x86_64.tar.gz" "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz"; do
+    for name in "$(release_name)-$version-linux-x86_64.tar.gz" "moqui-ml-helper-$version-linux-x86_64-vulkan.tar.gz"; do
         [ -f "$stage/$name" ] || die "the build image made no $name (in $(rel "$stage"))"
         run_cmd mv -f "$stage/$name" "$dir/$name" || die "could not move $name"
     done
@@ -916,25 +943,33 @@ release_archives_linux_desktop() {
     tree=$(desktop_deb_tree "$bundle" "$version")
     # an earlier build's is not taken for this one's
     run_cmd rm -rf -- "${tree%/data}" || die "could not remove the last build of $version"
-    release_in_image ./moq desktop build --bundles deb
+    # the image has neither this environment nor the settings file: whose app it is goes along
+    local setting
+    local -a identity
+    identity=()
+    for setting in MOQUI_SIGNING_MAKER MOQUI_DESKTOP_APP_ID MOQUI_DESKTOP_APP_NAME MOQUI_RELEASE_REPO; do
+        [ -z "${!setting+set}" ] || identity+=("$setting=${!setting}")
+    done
+    release_in_image ${identity[@]+env "${identity[@]}"} ./moq desktop build --bundles deb
     if ! dry_run; then
         [ -d "$tree" ] || die "the build image left no tree of the app's .deb of $version ($(rel "$tree"))"
         release_glibc_check "$tree"
     fi
-    desktop_flatpak "$tree" "$dir/mr-moqui-desktop-$version-linux-x86_64.flatpak" "$version"
+    desktop_flatpak "$tree" "$dir/$(release_name)-desktop-$version-linux-x86_64.flatpak" "$version"
 }
 
-# release_archives_android <version> <dir>: the Android app's universal APK, signed (an unsigned one does not install).
+# release_archives_android <version> <dir>: the Android app's universal APK, signed with the development key unless a
+# production key is set (./moq signing).
 release_archives_android() {
     local version=$1 dir=$2 reason apk
     reason=$(android_unready)
     [ -z "$reason" ] || die "the Android app is not built here: $reason (--skip android, and build it where it can be)"
-    [ -n "${MOQUI_ANDROID_KEYSTORE:-}" ] ||
-        die "the release's APK is signed: set MOQUI_ANDROID_KEYSTORE and its passwords (./moq help android), or --skip android"
+    [ "$(signing_android_kind)" != none ] ||
+        die "MOQUI_ANDROID_KEYSTORE=none builds an unsigned APK, which does not install: leave it out, or --skip android"
     run_cmd "$MOQ" android build --release --apk || die "./moq android build --release --apk failed"
     apk=$ROOT/crates/moqui-mobile/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
     [ -f "$apk" ] || die "no universal APK at $(rel "$apk")"
-    run_cmd cp -f "$apk" "$dir/mr-moqui-mobile-$version-android.apk" || die "could not copy $(rel "$apk")"
+    run_cmd cp -f "$apk" "$dir/$(release_name)-mobile-$version-android.apk" || die "could not copy $(rel "$apk")"
 }
 
 # release_archives_macos <part> <version> <dir>: the server archive, or the desktop app's dmg (signed ad hoc unless
@@ -944,7 +979,7 @@ release_archives_macos() {
     case $part in
         server)
             run_cmd "$MOQ" build --release || die "./moq build --release failed"
-            run_cmd "$MOQ" archive --nobuild --tgz --no-data --no-downloads "$dir/mr-moqui-$version-macos-aarch64.tar.gz" ||
+            run_cmd "$MOQ" archive --nobuild --tgz --no-data --no-downloads "$dir/$(release_name)-$version-macos-aarch64.tar.gz" ||
                 die "./moq archive failed"
             ;;
         desktop)
@@ -953,7 +988,7 @@ release_archives_macos() {
             run_cmd "$MOQ" desktop build --bundles dmg || die "./moq desktop build failed"
             dmg=$(ls -t "$ROOT"/target/release/bundle/dmg/*_"$version"_aarch64.dmg 2>/dev/null | head -1)
             [ -n "$dmg" ] || die "no dmg of $version in target/release/bundle/dmg"
-            run_cmd cp -f "$dmg" "$dir/mr-moqui-desktop-$version-macos-aarch64.dmg" || die "could not copy $(rel "$dmg")"
+            run_cmd cp -f "$dmg" "$dir/$(release_name)-desktop-$version-macos-aarch64.dmg" || die "could not copy $(rel "$dmg")"
             ;;
     esac
 }
@@ -978,7 +1013,7 @@ release_archives_torrents() {
     done < <(release_torrent_files "$version")
     while IFS= read -r home; do seeds+=(--web-seed "$home"); done < <(release_homes "$version")
     if [ ${#seeds[@]} -le 2 ]; then
-        info "No torrents: docs/release-homes lists one home, and they are made once it lists another"
+        info "No torrents: $(rel "$(release_homes_file)") lists $([ ${#seeds[@]} -eq 0 ] && echo 'no home' || echo 'one home'), and they are made once it lists two"
         return 0
     fi
     release_tool torrent "${seeds[@]}" "${files[@]}" || die "not signed: the torrents could not be made"
@@ -1002,13 +1037,10 @@ release_archives_sums() {
     done < <(release_torrent_files "$version")
 }
 
-# The name the release's key signs under and the use it signs for (ssh-keygen -Y), as docs/release-signers has them.
-RELEASE_SIGNER=mr-moqui
-RELEASE_NAMESPACE=mr-moqui-release
-
 # release_signers: the file with the release's public key, when it has one.
 release_signers() {
-    local file=$ROOT/docs/release-signers
+    local file
+    file=$(release_signers_file)
     grep -q '^[^#[:space:]]' "$file" 2>/dev/null && printf '%s\n' "$file"
 }
 
@@ -1016,9 +1048,9 @@ release_signers() {
 # what is wrong on standard output.
 release_archives_verify() {
     local dir=$1 signers
-    signers=$(release_signers) || { printf 'docs/release-signers has no public key\n'; return 1; }
+    signers=$(release_signers) || { printf '%s has no public key\n' "$(rel "$(release_signers_file)")"; return 1; }
     [ -f "$dir/SHA256SUMS.sig" ] || { printf 'no SHA256SUMS.sig\n'; return 1; }
-    ssh-keygen -Y verify -f "$signers" -I "$RELEASE_SIGNER" -n "$RELEASE_NAMESPACE" -s "$dir/SHA256SUMS.sig" \
+    ssh-keygen -Y verify -f "$signers" -I "$(release_signer)" -n "$(release_namespace)" -s "$dir/SHA256SUMS.sig" \
         <"$dir/SHA256SUMS" 2>&1 >/dev/null
 }
 
@@ -1038,25 +1070,40 @@ release_archives_sign() {
     (release_archives_check "$dir" "$version") || die "not signed: every file of the release must be there and match"
     release_archives_torrents "$dir" "$version"
     release_archives_sums "$dir" "$version"
-    ssh-keygen -Y sign -f "$key" -n "$RELEASE_NAMESPACE" "$dir/SHA256SUMS" || die "ssh-keygen could not sign SHA256SUMS"
+    ssh-keygen -Y sign -f "$key" -n "$(release_namespace)" "$dir/SHA256SUMS" || die "ssh-keygen could not sign SHA256SUMS"
     if said=$(release_archives_verify "$dir"); then
-        info "Signed: $(rel "$dir")/SHA256SUMS.sig, which docs/release-signers verifies"
+        info "Signed: $(rel "$dir")/SHA256SUMS.sig, which $(rel "$(release_signers_file)") verifies"
     else
         rm -f "$dir/SHA256SUMS.sig"
-        die "the signature does not verify, so it is removed: ${said:-ssh-keygen refused it}. docs/release-signers needs the key's line: $RELEASE_SIGNER namespaces=\"$RELEASE_NAMESPACE\" <the public key>"
+        die "the signature does not verify, so it is removed: ${said:-ssh-keygen refused it}. $(rel "$(release_signers_file)") needs the key's line: $(release_signer) namespaces=\"$(release_namespace)\" <the public key>"
     fi
 }
 
-# release_archives_notes <dir> <version> <untagged>: DOWNLOADS.md, docs/Downloads.md with the version and the commit.
+# release_archives_notes <dir> <version> <untagged>: DOWNLOADS.md, docs/Downloads.md with the version and the commit. A
+# release of someone else's has their page (MOQUI_RELEASE_DOWNLOADS, with <version> in it), or a line that says whose it
+# is: the project's page is about the project's builds.
 release_archives_notes() {
-    local dir=$1 version=$2 untagged=$3 commit
+    local dir=$1 version=$2 untagged=$3 commit page=${MOQUI_RELEASE_DOWNLOADS:-}
     commit=$(git -C "$ROOT" rev-parse HEAD)
+    if [ -n "$page" ]; then
+        sed "s/<version>/$version/g" "$page" >"$dir/DOWNLOADS.md" || die "could not read MOQUI_RELEASE_DOWNLOADS, $page"
+        return
+    elif ! release_is_ours; then
+        {
+            printf '# %s %s\n\n' "$(release_name)" "$version"
+            printf 'Made%s from MR Moqui, which is open source (https://github.com/moqui/mr-moqui), at commit %s. It is not a\n' \
+                "${MOQUI_SIGNING_MAKER:+ by $MOQUI_SIGNING_MAKER}" "$commit"
+            printf 'release of the MR Moqui project, which has not checked it.\n'
+        } >"$dir/DOWNLOADS.md"
+        return
+    fi
     {
         printf '<!-- MR Moqui %s, commit %s -->\n' "$version" "$commit"
         if [ -n "$untagged" ]; then
             printf '\n> A rehearsal, not a release: made at commit %s, which is not the tag v%s.\n\n' "$commit" "$version"
         fi
-        sed -e '/^`<version>` below is/d' -e "s/<version>/$version/g" -e 's|](\([A-Za-z][A-Za-z/-]*\.md\)|](https://github.com/moqui/mr-moqui/blob/v'"$version"'/docs/\1|g' \
+        sed -e '/^`<version>` below is/d' -e "s/<version>/$version/g" \
+            -e 's|](\.\./\([A-Za-z][A-Za-z/-]*\.md\)|](https://github.com/moqui/mr-moqui/blob/v'"$version"'/\1|g' -e 's|](\([A-Za-z][A-Za-z/-]*\.md\)|](https://github.com/moqui/mr-moqui/blob/v'"$version"'/docs/\1|g' \
             "$ROOT/docs/Downloads.md"
     } >"$dir/DOWNLOADS.md"
 }
@@ -1117,7 +1164,7 @@ release_archives_check() {
 # line with no slash at its end. runtime/conf/demo-server/build.sh reads the list the same way.
 release_homes() {
     awk -v version="$1" '/^[^#[:space:]]/ { gsub(/<version>/, version); sub(/[\/[:space:]]*$/, ""); print }' \
-        "$ROOT/docs/release-homes" 2>/dev/null
+        "$(release_homes_file)" 2>/dev/null
 }
 
 # release_home_get <curl's options> <url>: a file of a home. It fails when nothing comes for a minute, and is not tried
@@ -1222,7 +1269,7 @@ release_homes_check() (
         fi
         wrong=$((wrong + bad))
     done < <(release_homes "$version")
-    [ "$homes" -gt 0 ] || die "docs/release-homes lists no home"
+    [ "$homes" -gt 0 ] || die "$(rel "$(release_homes_file)") lists no home"
     if [ "$wrong" -gt 0 ]; then
         printf 'release-archives %s: %d of %d homes have something missing or wrong\n' "$version" "$wrong" "$homes"
         exit 1
@@ -1253,6 +1300,9 @@ task_release_archives() {
     done
     version=${version:-$(workspace_version)}
     [ -n "$version" ] || die "no version: --version X, or the workspace's in Cargo.toml"
+    # whose release it is, and who signs it
+    signing_load
+    valid_name "$(release_name)" || die "MOQUI_RELEASE_NAME '$(release_name)' may use only letters, digits, '.', '_' and '-'"
     if [ -n "$check" ]; then
         release_archives_check "$check" "$version"
         return
@@ -1276,10 +1326,21 @@ task_release_archives() {
         *) die "the release's files are made on Linux x86-64 and macOS on Apple silicon (docs/Downloads.md); here, build from the source archive" ;;
     esac
     dir=${dir:-$ROOT/target/release-archives/$version}
+    # before the builds, which take an hour
+    desktop_identity_check
+    if [ "$system" = macos ] && [ "$(signing_apple_kind)" = production ]; then
+        signing_gate "The desktop app" "$(desktop_app_id)" MOQUI_DESKTOP_APP_ID
+    elif [ "$system" = linux ] && ! release_skipped android && [ "${MOQUI_ANDROID_KEYSTORE:-none}" != none ]; then
+        (signing_android_ready "The Android app" "${MOQUI_ANDROID_APP_ID:-$SIGNING_ANDROID_ID}" MOQUI_ANDROID_APP_ID) || exit 1
+    fi
+    if release_is_ours && ! { signing_project_id "$(desktop_app_id)" && signing_project_id "${MOQUI_ANDROID_APP_ID:-$SIGNING_ANDROID_ID}"; }; then
+        die "an app in this release has an id of your own, but the files' names (mr-moqui-*) and DOWNLOADS.md would be the" \
+            "MR Moqui project's: MOQUI_RELEASE_NAME gives the release a name of its own (docs/Signed-Builds.md)"
+    fi
     release_archives_ready "$version" "$untagged"
     # git ignores the file, so a clean clone can have one, and the build takes it without a word
-    if [ "$system" = linux ] && ! release_skipped android && [ -f "$ROOT/$RELEASE_FIREBASE" ]; then
-        die "$RELEASE_FIREBASE is here, and a release's APK has no Firebase, which is for custom builds (docs/Build-Test.md, Release builds and Google Play): move it away, or --skip android"
+    if [ "$system" = linux ] && release_is_ours && ! release_skipped android && [ -f "$ROOT/$RELEASE_FIREBASE" ]; then
+        die "$RELEASE_FIREBASE is here, and a release's APK has no Firebase, which is for custom builds (docs/Build-Test.md, Release builds): move it away, or --skip android"
     fi
     # now, while someone is there to answer or install, not after the server's build
     [ "$system" != macos ] || release_skipped desktop || ask_finder_for_dmg dmg
@@ -1287,9 +1348,9 @@ task_release_archives() {
     run_cmd mkdir -p "$dir" || die "could not make $(rel "$dir")"
     dir=$(cd "$dir" && pwd)
     if [ "$system" = linux ]; then
-        release_skipped source || run_cmd "$MOQ" source-archive "$dir/mr-moqui-$version-source.tar.gz" ||
+        release_skipped source || run_cmd "$MOQ" source-archive "$dir/$(release_name)-$version-source.tar.gz" ||
             die "./moq source-archive failed"
-        release_skipped source || run_cmd "$MOQ" sbom --version "$version" "$dir/mr-moqui-$version.cdx.json" ||
+        release_skipped source || run_cmd "$MOQ" sbom --version "$version" "$dir/$(release_name)-$version.cdx.json" ||
             die "./moq sbom failed"
         release_skipped server || release_archives_linux_server "$version" "$dir"
         release_skipped desktop || release_archives_linux_desktop "$version" "$dir"
@@ -1320,7 +1381,8 @@ Makes the release's downloads (docs/Downloads.md) on this machine, into target/r
                                                                       in the build image (Debian 13's glibc)
                              mr-moqui-desktop-<version>-linux-x86_64.flatpak   ./moq desktop build --bundles deb in the
                                                                       image, packed here with flatpak-builder
-                             mr-moqui-mobile-<version>-android.apk    ./moq android build --release --apk, signed
+                             mr-moqui-mobile-<version>-android.apk    ./moq android build --release --apk, signed with
+                                                                      the development key unless a production key is set
   on macOS (Apple silicon)   mr-moqui-<version>-macos-aarch64.tar.gz  ./moq build --release and archive --tgz --no-data
                                                                       --no-downloads
                              mr-moqui-desktop-<version>-macos-aarch64.dmg   ./moq desktop build --bundles dmg (signed ad
@@ -1336,7 +1398,19 @@ would be packed too, so make a release from fresh clones), unless --untagged. Th
 localhost/moqui-build (podman/build.sh --build-image --desktop), whose target directory is
 target/build-image, and each must need glibc 2.39 (Ubuntu 24.04) or older; the Flatpak needs flatpak,
 flatpak-builder and the Flathub remote on this machine (./moq help desktop); the APK needs the Android SDK
-and the signing variables of ./moq help android, and is made without Firebase (no google-services.json).
+(./moq help android), and the project's is made without Firebase (no google-services.json).
+
+The project's own builds are development builds: with no settings, the APK is signed with the development key and
+the macOS files ad hoc. A release of your own takes the apps' ids, names and keys from your signing settings
+(./moq help signing, docs/Signed-Builds.md), and these:
+
+    MOQUI_RELEASE_NAME        the start of the files' names, in place of mr-moqui; the rest below is then yours too
+    MOQUI_RELEASE_SIGNER      the name SHA256SUMS is signed under (default: MOQUI_RELEASE_NAME)
+    MOQUI_RELEASE_SIGNERS     the file with that name and your public key, as docs/release-signers has the project's:
+                              <signer> namespaces="<name>-release" <public key>
+    MOQUI_RELEASE_HOMES       the file with the addresses of your releases, as docs/release-homes has the project's
+    MOQUI_RELEASE_DOWNLOADS   your page for DOWNLOADS.md, with <version> in it; without one it says who made the
+                              files and that they are no release of the project
 
 Options:
       --version X      The release's version (default: the workspace's, Cargo.toml)

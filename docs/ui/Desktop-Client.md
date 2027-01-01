@@ -1057,7 +1057,8 @@ macOS app. An app installed from a Flatpak, a `.deb` or an `.rpm` opens the rele
 you install the new package with Flatpak or the system's own tools. As a client, the account menu's Updates
 (`moquiDesktop.release`, the command `client_release`) shows the app's version, the latest release and the last check,
 with the daily switch, Check now and the release page. A build of another's names its own repository with
-`MOQUI_RELEASE_REPO` at build time, or turns the check off with an empty value.
+`MOQUI_RELEASE_REPO` at build time, or turns the check off with an empty value, as in an app with an id of
+its own that names none.
 
 ## Notifications
 

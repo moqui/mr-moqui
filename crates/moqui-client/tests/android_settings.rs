@@ -4248,7 +4248,7 @@ fn permissions_of(xml: &str) -> Vec<(String, String)> {
 /// The security proof of OWASP MASVS v2.1.0 MASVS-PRIVACY-1 (docs/security/proofs/clients/README.md), static: the app's
 /// manifests and the phone APK's libraries' ask for the permissions of [`PERMISSIONS`] and no other, so a new one is
 /// listed there with its reason first. The scan for Bluetooth radios stays declared as never for the location. What
-/// the Maven libraries' own manifests add to a built APK is not seen here (docs/Build-Test.md, the merged manifest).
+/// the Maven libraries' own manifests add to a built APK is not seen here (docs/Signed-Builds.md, the merged manifest).
 #[test]
 fn the_android_app_asks_for_no_permission_but_those_listed_here_with_their_reason() {
     let mut asked = Vec::new();
@@ -4342,10 +4342,10 @@ const RUNTIME_PERMISSIONS: [&str; 44] = [
 
 /// The security proof of OWASP MASVS v2.1.0 MASVS-PRIVACY-3 (docs/security/proofs/clients/README.md), static: each
 /// permission the default APK asks the person for (Android's `dangerous` ones) is named in what the project declares to
-/// Google Play, the Declarations and Data safety entries of docs/Build-Test.md, which say what it reads and what is sent.
+/// Google Play, the Declarations and Data safety entries of docs/Signed-Builds.md, which say what it reads and what is sent.
 #[test]
 fn each_permission_the_person_is_asked_for_is_named_in_the_play_declarations() {
-    let guide = read(&root().join("docs/Build-Test.md"));
+    let guide = read(&root().join("docs/Signed-Builds.md"));
     let entry = |name: &str| {
         let start = format!("\n- **{name}");
         let (_, rest) = guide.split_once(&start).unwrap_or_else(|| panic!("no {name} entry"));
@@ -4364,7 +4364,7 @@ fn each_permission_the_person_is_asked_for_is_named_in_the_play_declarations() {
                 runtime += 1;
                 assert!(
                     declared.contains(&format!("`{permission}`")),
-                    "{name}: {permission} is not named in docs/Build-Test.md, Declarations or Data safety"
+                    "{name}: {permission} is not named in docs/Signed-Builds.md, Declarations or Data safety"
                 );
             }
         }
