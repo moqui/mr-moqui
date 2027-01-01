@@ -84,7 +84,7 @@ fn localize(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// `format(value, pattern)`, and Java's `format(value, pattern, locale, timeZone)`: a time stamp in the named zone (an
 /// IANA name; empty or null is the session's), as the call handling schedules read a local time. The locale is the one
-/// named, else the session's: a language of `zh` prints `1月` and `周一` and counts weeks from Monday.
+/// named, else the session's, and its language's names are the ones a date is written with ([`moqui_lib::datefmt`]).
 fn format(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let host = call.value_or_null(0);
     let pattern = call.opt_text(1);

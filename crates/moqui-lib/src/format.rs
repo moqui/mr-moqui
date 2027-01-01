@@ -517,9 +517,8 @@ pub fn format_currency(value: Decimal, symbol: &str, fraction_digits: usize, loc
     }
 }
 
-/// A time stamp in `zone` and `locale`. The default pattern is `yyyy-MM-dd HH:mm`. A language of
-/// `zh` prints `1月` and `周一` and counts weeks from Monday. Any other locale uses English names
-/// and weeks from Sunday.
+/// A time stamp in `zone` and `locale`. The default pattern is `yyyy-MM-dd HH:mm`. The names and
+/// the week fields are those of the locale's language ([`crate::datefmt`]).
 ///
 /// # Errors
 ///
@@ -539,7 +538,7 @@ pub fn format_timestamp(
 }
 
 /// A date in `locale`. Dates have no zone, so the civil date is formatted as is. Default `yyyy-MM-dd`.
-/// A language of `zh` prints `1月` and `周一` and counts weeks from Monday.
+/// The names and the week fields are those of the locale's language ([`crate::datefmt`]).
 ///
 /// # Errors
 ///
@@ -556,7 +555,7 @@ pub fn format_date(value: Date, pattern: Option<&str>, locale: &str) -> Result<S
     )
 }
 
-/// A time of day in `locale`. Default `HH:mm:ss`. A language of `zh` prints `周一` for a weekday letter.
+/// A time of day in `locale`. Default `HH:mm:ss`. The AM/PM marker is that of the locale's language.
 ///
 /// # Errors
 ///
