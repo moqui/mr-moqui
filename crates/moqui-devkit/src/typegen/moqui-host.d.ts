@@ -1012,8 +1012,8 @@ interface MoquiResourceFacade {
     readSqlite(source: string | Uint8Array | { readAllBytes(): Uint8Array }, options?: { wal?: string | Uint8Array | { readAllBytes(): Uint8Array } | null; queries?: Record<string, string | { sql: string; params?: unknown[] }>; maxRows?: number | null; maxBytes?: number | null; maxResultBytes?: number | null; timeoutSeconds?: number | null } | null): { tables: { name: string; type: string; sql: string | null }[]; userVersion: number; results: Record<string, Record<string, unknown>[]> };
     /** The text of a PDF, spreadsheet or text file (maxChars, 100000), kept under runtime://tmp/file-text by cacheKey; "" when it has none; null with cacheOnly when not extracted yet; a spreadsheet not read for want of a slot throws and keeps nothing. */
     extractText(location: string, cacheKey: string, maxChars?: number | null, cacheOnly?: boolean | null): string | null;
-    /** Unpack a zip, or a tar, gzipped or not (a location or a stream), under a location; past maxEntries (1000000) or maxBytes (4 GB) nothing is written. */
-    extractArchive(source: string | { readAllBytes(): Uint8Array }, target: string, limits?: { maxEntries?: number | null; maxBytes?: number | null } | null): { entries: { path: string; size: number }[]; folders: string[]; skipped: { path: string; reason: string }[] };
+    /** Unpack a zip, or a tar, gzipped or not (a location or a stream), under a location; past maxEntries (1000000) or maxBytes (4 GB) nothing is written. With entries, only those paths or file names, and none of them there is an error. */
+    extractArchive(source: string | { readAllBytes(): Uint8Array }, target: string, limits?: { maxEntries?: number | null; maxBytes?: number | null; entries?: string[] | null } | null): { entries: { path: string; size: number }[]; folders: string[]; skipped: { path: string; reason: string }[] };
     /** A zip of the files at the entries' locations, each under its path, deflated or with stored true as it is; an entry that cannot be read is in failures. */
     writeZip(target: string, entries: { path: string; location: string; stored?: boolean | null }[]): { count: number; size: number; failures: { path: string; error: string }[] };
     /** The SHA-256 of the bytes, lower-case hex. */
@@ -1676,6 +1676,8 @@ interface MoquiRestClient {
     call(): MoquiRestResponse;
     /** As `call()`, with the headers only as given and the body left on the server until it is read or forwarded. */
     send(): MoquiRestResponse;
+    /** As `send()`, with a 2xx body written to a server file as it comes, never whole in script memory, whole or not at all: past options.maxBytes (4 GB) or with another MD5 than options.md5 it throws, and a file already there stays as it was. `timeout()` covers the whole download. An answer that is not a 2xx writes nothing and is the response, with at most 64 KiB of its text (downloaded false). */
+    download(location: string, options?: { maxBytes?: number | null; md5?: string | null } | null): MoquiRestResponse;
     /** The call is made now, on this thread; the future holds its response. */
     callFuture(): { get(): MoquiRestResponse; isDone(): boolean };
 }
@@ -1712,6 +1714,14 @@ interface MoquiRestResponse {
     getHeaders(): Record<string, string[]>;
     getContentType(): string | null;
     getUri(): string | null;
+    /** `download()`: whether the body was written to a server file; false for any other response and for a non-2xx answer. */
+    readonly downloaded: boolean;
+    /** `download()`: the server file the 2xx body was written to. */
+    readonly location: string | null;
+    /** `download()`: the bytes written. */
+    readonly size: number | null;
+    /** `download()`: MD5 of the bytes written, lower-case hex; an integrity check of a published digest, not a signature. */
+    readonly md5: string | null;
 }
 
 /** A named framework cache, from `ec.cache.getCache(name)`. Keys are text. */

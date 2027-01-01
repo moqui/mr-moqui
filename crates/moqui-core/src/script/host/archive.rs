@@ -25,8 +25,9 @@
 //! ec.resource.gunzip(source, target, maxBytes)                 -> bytes written; refused past maxBytes, before anything is written
 //! ec.resource.extractArchive(source, targetDir, limits)        -> {entries: [{path, size}], folders: [path], skipped: [{path, reason}]}
 //!     a zip, or a tar, gzip-compressed or not, at a location or as a stream; regular files only, no absolute or parent
-//!     paths, a '#' in a name as '_', limits {maxBytes, maxEntries}: the archive is read through first, and one past a
-//!     limit is refused with nothing written; folders are those it names, which are not made
+//!     paths, a '#' in a name as '_', limits {maxBytes, maxEntries, entries: [path or file name]}: the archive is read
+//!     through first, and one past a limit, or with none of the entries asked for, is refused with nothing written;
+//!     folders are those it names, which are not made
 //! ec.resource.readLines(location, offset, maxLines, maxBytes)  -> {lines, nextOffset, done}
 //!     lines from a byte offset, so a long file is read in checkpointed pieces
 //! ec.resource.writeTarGz(target, [{path, location}])            -> entries written
@@ -194,12 +195,32 @@ fn resource_gunzip(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Value::F64((limit - limited.left) as f64).into())
 }
 
-/// The relative path of a tar entry when it is safe to write under the target: plain names only.
+/// Whether Windows takes a part of a path for something else than a file of that name: a stream of another file
+/// (`a.txt:b`), a device whatever the extension (`nul.txt`), or the name without the dots and spaces at its end.
+fn windows_misreads(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let numbered = ["COM", "LPT"]
+        .iter()
+        .filter_map(|device| stem.strip_prefix(device))
+        .any(|number| number.len() == 1 && number.bytes().all(|byte| byte.is_ascii_digit()));
+    part.contains(':')
+        || part.ends_with(['.', ' '])
+        || numbered
+        || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+}
+
+/// The relative path of an archive's entry when it is safe to write under the target: plain names only.
 fn safe_path(path: &std::path::Path) -> Option<String> {
     let mut parts = Vec::new();
     for part in path.components() {
         match part {
-            std::path::Component::Normal(name) => parts.push(name.to_str()?.to_string()),
+            std::path::Component::Normal(name) => {
+                let name = name.to_str()?;
+                if cfg!(windows) && windows_misreads(name) {
+                    return None;
+                }
+                parts.push(name.to_string());
+            }
             std::path::Component::CurDir => {}
             _ => return None,
         }
@@ -261,6 +282,8 @@ struct Unpacking {
     base: String,
     max_bytes: u64,
     max_entries: usize,
+    /// The entries to unpack, each a path or a file name; all of them when empty.
+    wanted: Vec<String>,
     written: Vec<Value>,
     folders: indexmap::IndexSet<String>,
     skipped: Vec<Value>,
@@ -270,6 +293,35 @@ impl Unpacking {
     /// The path of an entry as it is written: a `#`, where a location would stop, is `_`, as in an uploaded file's name.
     fn path(path: &std::path::Path) -> Option<String> {
         safe_path(path).map(|path| path.replace('#', "_"))
+    }
+
+    /// Whether an entry is one to unpack, by its path or its file name: as the archive has it, or as it is written.
+    fn is_wanted(&self, raw: &str, path: Option<&str>) -> bool {
+        let is_named = |name: &str| {
+            let file_name = name.rsplit('/').next().unwrap_or(name);
+            self.wanted.iter().any(|want| want == name || want == file_name)
+        };
+        self.wanted.is_empty() || is_named(raw) || path.is_some_and(is_named)
+    }
+
+    /// Refuse an archive with none of the entries asked for: `is_found` when it has one, `is_usable` when one can be written.
+    fn check_wanted(&self, is_found: bool, is_usable: bool) -> Result<(), HostError> {
+        if self.wanted.is_empty() || is_usable {
+            return Ok(());
+        }
+        let usable = if is_found { "usable " } else { "" };
+        Err(HostError::message(format!(
+            "{} has no {usable}entry named {}",
+            self.source,
+            self.wanted.join(", ")
+        )))
+    }
+
+    /// The name of a tar's entry, and the path it is written to when it is safe.
+    fn tar_names(entry: &tar::Entry<'_, impl Read>) -> (String, Option<String>) {
+        let path = entry.path().ok();
+        let raw = path.as_ref().map(|path| path.to_string_lossy().to_string());
+        (raw.unwrap_or_default(), path.and_then(|path| Self::path(&path)))
     }
 
     fn skip(&mut self, path: String, reason: &str) {
@@ -305,25 +357,36 @@ impl Unpacking {
     fn tar(&mut self, content: &Arc<dyn ByteSource>, is_gzip: bool) -> Result<(), HostError> {
         // the whole archive is read once for its count and size, so one past a limit has written nothing (ASVS 5.2.3)
         let mut count = 0_usize;
+        let (mut is_found, mut is_usable) = (false, false);
         let mut archive = tar_of(content, is_gzip, self.max_bytes);
         for entry in tar_entries(&self.source, &mut archive)? {
             let entry = entry.map_err(|err| self.unreadable(err))?;
-            count += usize::from(!entry.header().entry_type().is_dir());
+            let kind = entry.header().entry_type();
+            if kind.is_dir() {
+                continue;
+            }
+            count += 1;
             if count > self.max_entries {
                 return Err(self.too_many());
             }
+            let (raw, path) = Self::tar_names(&entry);
+            if self.is_wanted(&raw, path.as_deref()) {
+                is_found = true;
+                is_usable |= kind.is_file() && path.is_some();
+            }
         }
+        self.check_wanted(is_found, is_usable)?;
         let mut archive = tar_of(content, is_gzip, self.max_bytes);
         for entry in tar_entries(&self.source, &mut archive)? {
             let mut entry = entry.map_err(|err| self.unreadable(err))?;
-            let raw = entry
-                .path()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_default();
+            let (raw, path) = Self::tar_names(&entry);
             let kind = entry.header().entry_type();
-            let path = entry.path().ok().and_then(|p| Self::path(&p));
             if kind.is_dir() {
-                self.folders.extend(path);
+                if self.wanted.is_empty() {
+                    self.folders.extend(path);
+                }
+            } else if !self.is_wanted(&raw, path.as_deref()) {
+                // not asked for
             } else if !kind.is_file() {
                 self.skip(raw, "not a regular file");
             } else if let Some(path) = path {
@@ -349,11 +412,18 @@ impl Unpacking {
         }
         let mut files: indexmap::IndexMap<String, (usize, u64)> = indexmap::IndexMap::new();
         let mut total = 0_u64;
+        let mut is_found = false;
         for at in 0..archive.len() {
             let entry = archive.by_index_data(at).map_err(|err| self.unreadable(err))?;
             // some programs of Windows write its own separator
             let raw = entry.name().map_err(|err| self.unreadable(err))?.replace('\\', "/");
             let path = Self::path(std::path::Path::new(&raw));
+            if !self.wanted.is_empty() {
+                if raw.ends_with('/') || !self.is_wanted(&raw, path.as_deref()) {
+                    continue;
+                }
+                is_found = true;
+            }
             if entry.is_symlink() {
                 self.skip(raw, "not a regular file");
             } else if raw.ends_with('/') {
@@ -369,6 +439,7 @@ impl Unpacking {
                 self.skip(raw, "an absolute or parent path");
             }
         }
+        self.check_wanted(is_found, !files.is_empty())?;
         if files.len() > self.max_entries {
             return Err(self.too_many());
         }
@@ -402,11 +473,17 @@ fn resource_extract_archive(call: &mut Call<'_>) -> Result<Ret, HostError> {
         _ => None,
     };
     let limit = |name: &str, default: f64| number_of(limits.as_ref().and_then(|map| map.get(name))).unwrap_or(default);
+    let wanted = match limits.as_ref().and_then(|map| map.get("entries")) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::List(names)) => names.iter().map(moqui_lib::object::to_plain_string).collect(),
+        Some(_) => return Err(HostError::message("the entries to unpack must be a list of names")),
+    };
     let mut unpacking = Unpacking {
         source,
         base: target.trim_end_matches('/').to_string(),
         max_bytes: limit("maxBytes", 4.0 * 1024.0 * 1024.0 * 1024.0).max(0.0) as u64,
         max_entries: limit("maxEntries", 1_000_000.0).max(0.0) as usize,
+        wanted,
         written: Vec::new(),
         folders: indexmap::IndexSet::new(),
         skipped: Vec::new(),
@@ -559,5 +636,16 @@ mod tests {
             )),
             "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
+    }
+
+    /// A part of a path that Windows would write somewhere else is known there; an ordinary name is not taken for one.
+    #[test]
+    fn names_windows_reads_as_something_else() {
+        for name in ["a.txt:b", "nul.txt", "Com1", "LPT9.log", "a.", "a "] {
+            assert!(windows_misreads(name), "{name}");
+        }
+        for name in ["a.txt", "console.log", "com10", "comma", ".hidden", "null", "é1"] {
+            assert!(!windows_misreads(name), "{name}");
+        }
     }
 }
