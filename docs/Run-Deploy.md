@@ -1591,6 +1591,8 @@ element of the instance's conf; none ships:
 - The server's own user reads the folder, and writes it where it is not read only. A container mounts it as a volume.
 - An administrator then makes a drive on it (`FileServices.create#Drive`, `storage` `disk`, `rootLocation`
   `disk://photos/family`). Everyone the drive is shared with reads what is there, so name the folder meant, never `/` or a home.
+- A single drive can be made on a directory by its path instead, with no conf (Commons › Files › Drives, **Add a directory**;
+  `DATABASE_ADMIN`).
 - In a cluster each member needs the folder, the same files at the path its own conf has. A member without it answers "This
   storage is not available here".
 - It is not in the backups below: back it up by its own means.

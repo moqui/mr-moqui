@@ -63,6 +63,15 @@ along with this software (see the LICENSE.md file). If not, see
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#GetComponentForm"/>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#CloneForm"/>
         </element>
+        <element id="eadr7" kind="form" label="Add a directory">
+            <interaction>the full path of a directory that the server reaches, a git repository or not, and a
+                label; or an added one removed in the list of repositories</interaction>
+            <response>the directory is a root, with version control off where it is no repository; one removed is no
+                root, and its files stay</response>
+            <link type="designs" ref="story/SetUpInstance#afu8s" pin="5cbdd36f"/>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Repositories.xml#AddRootForm"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Repositories.xml#removeRoot:post"/>
+        </element>
         <element id="ep3k3" kind="form" label="Add hosted root">
             <interaction>a repository this server hosts and a branch chosen</interaction>
             <response>the branch is a root whose every save is a commit</response>

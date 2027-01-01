@@ -84,6 +84,17 @@ means nothing.
   the other (`isMore`). Files that wait count toward `max-open-bytes` and not toward `max-open`. Files whose target service sends them
   to different folders are a commit for each folder.
 
+## An archive to unpack
+
+With `isArchive` at the start, the file is a zip, or a tar, gzipped or not, that is unpacked into the folder it would go to and is not
+kept: `relativePath` `photos/photos.zip` unpacks into the folder `photos`, which is not made twice when the archive has all
+in one of that name. The finish checks and scans the archive whole, unpacks it to `runtime://tmp/drive-import`, and writes its
+files with `FileServices.upload#Resource` as one change set, one commit on a drive kept in git, whatever group it came with.
+`conflictPolicy` is for each file in it. At most 100,000 files and 4 GB unpacked, and what is left of the quota, else
+nothing is written. `result` has `outcome` `unpacked`, the folder as `path`, and `unpacked` with `counts`, `message` and `noteList`
+(what failed or was left out: links, paths that lead out of it, what macOS adds, and hidden names on a `disk://` drive).
+It takes edit permission on the folder, so an upload-only share takes none. An archive that cannot be unpacked is `refused`.
+
 ## A target of your own
 
 Code whose files do not simply go to a path of a drive names two services at the start, never from a request's parameters:

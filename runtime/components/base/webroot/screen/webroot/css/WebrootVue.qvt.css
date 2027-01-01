@@ -224,9 +224,13 @@ body:not(.body--dark) .q-field--outlined .q-field__control { background:var(--m-
 .m-drawer > .q-item.m-drawer-screen.m-drawer-on-path { font-weight:500; }
 .m-drawer > .q-item.m-drawer-in-app { background:var(--m-drawer-path-bg, color-mix(in srgb, var(--q-primary) 6%, transparent)); }
 .m-drawer > .q-item.m-drawer-app.m-drawer-in-app { color:var(--m-link); }
-/* a menu group's caption (menu-group), above the first of its run of items, indented as they are */
+/* a menu group's caption (menu-group), above the first of its run of items, indented as they are; that of a group of apps
+   (m-drawer-suite) at the edge, with the line between two apps above it and not below */
 .m-drawer > .m-drawer-group { padding-top:10px; padding-bottom:2px; padding-right:8px; font-size:11px; line-height:16px; letter-spacing:.04em;
     text-transform:uppercase; color:var(--m-text-muted); }
+.m-drawer > .m-drawer-group.m-drawer-suite { padding-top:12px; padding-bottom:4px; font-weight:600; }
+.m-drawer > .q-item.m-drawer-app ~ .m-drawer-group.m-drawer-suite { border-top:1px solid var(--m-divider); }
+.m-drawer > .m-drawer-group.m-drawer-suite + .q-item.m-drawer-app { border-top:0; }
 .m-drawer > .m-drawer-group.m-drawer-in-app { background:var(--m-drawer-path-bg, color-mix(in srgb, var(--q-primary) 6%, transparent)); }
 .m-drawer > .q-item.m-drawer-nested::before { content:""; position:absolute; top:0; bottom:0; left:var(--m-guide, 12px);
     border-left:1px solid rgba(0,0,0,.12); }
@@ -251,7 +255,7 @@ body:not(.body--dark) .q-field--outlined .q-field__control { background:var(--m-
 body.m-drawer-resizing { cursor:col-resize; user-select:none; }
 body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body.m-drawer-resizing .q-layout__section--marginal { transition:none !important; }
 .m-drawer-foot { display:flex; padding:2px 6px; border-top:1px solid rgba(0,0,0,.08); }
-.body--dark .m-drawer > .q-item.m-drawer-app ~ .q-item.m-drawer-app, .body--dark .m-drawer-foot { border-color:rgba(255,255,255,.1); }
+.body--dark .m-drawer > .q-item.m-drawer-app ~ :is(.q-item.m-drawer-app, .m-drawer-suite), .body--dark .m-drawer-foot { border-color:rgba(255,255,255,.1); }
 .body--dark .m-drawer > .q-item.m-drawer-nested::before { border-color:rgba(255,255,255,.14); }
 .body--dark .m-drawer > :is(.q-item, .m-drawer-group).m-drawer-in-app { background:var(--m-drawer-path-bg, color-mix(in srgb, var(--q-primary) 12%, transparent)); }
 .body--dark .m-drawer > .q-item.m-drawer-current { background:var(--m-drawer-current-bg, color-mix(in srgb, var(--q-primary) 26%, transparent)); }
@@ -259,6 +263,8 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 /* the app title as the menu of the app's top-level screens: the size of the breadcrumbs that follow it and in line with them, not a toolbar button */
 .q-btn.m-app-screens { min-height:0; padding:4px 8px; margin-inline-end:4px; }
 .q-btn.m-app-screens .q-icon { font-size:18px; }
+.m-app-suite { font-weight:400; opacity:.75; white-space:nowrap; }
+.m-app-suite::before { content:"\b7"; margin:0 .35em; }
 #m-breadcrumbs .q-breadcrumbs__el { color:var(--m-header-fg); }
 .q-btn.m-breadcrumb-menu { min-height:1.5em; margin:0; padding:0 2px; font:inherit; }
 .q-btn.m-breadcrumb-menu:focus-visible { outline:2px solid var(--m-link) !important; outline-offset:2px; }
@@ -1496,6 +1502,13 @@ body.m-density-handheld .q-checkbox__inner, body.m-density-handheld .q-radio__in
 body.m-density-handheld .q-table--dense .q-table .tbody .tr, body.m-density-handheld .q-table--dense .q-table .tbody .td { height:48px; }
 body.m-density-handheld .q-header .q-toolbar { min-height:48px; }
 
+/* style="m-photo" on an image: a photo fills the box its width and height give it, cut to it and never pulled out of shape; with one
+   of them it keeps its own shape. m-photo-wide: as wide as what it is in, as the cards of a grid have it; m-photo-none: the same place where there is no photo. */
+.m-photo { object-fit:cover; border-radius:8px; max-width:100%; vertical-align:middle; }
+/* a column of a list is as wide as the photo, and a long name beside it takes nothing of that */
+.q-table .m-photo { max-width:none; }
+.m-photo-wide { display:block; width:100%; }
+.m-photo-none { display:flex; align-items:center; justify-content:center; height:150px; border:1px solid var(--m-border); color:var(--m-muted); }
 /* style="m-touch" on a link or a container, a radio and a check in it too: a control a thumb finds, 48 px high on a phone and as the others elsewhere */
 @media (max-width: 599.98px) {
     .q-btn.m-touch, .m-touch .q-btn, .q-btn.m-btn-tonal.m-btn-flat.m-touch, .m-touch .q-btn.m-btn-tonal.m-btn-flat { min-height:48px; min-width:48px; }

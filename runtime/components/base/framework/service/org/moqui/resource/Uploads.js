@@ -87,6 +87,7 @@ function placeOf(upload, isStart) {
         relativePath: upload.relativePath,
         conflictPolicy: upload.conflictPolicy,
         versionNote: upload.versionNote ?? null,
+        isArchive: upload.isArchive === "Y",
         asInternal: false
     }
     if (upload.targetServiceName) {
@@ -106,6 +107,7 @@ function placeOf(upload, isStart) {
             relativePath: pathOf(out.relativePath || upload.relativePath),
             conflictPolicy: out.conflictPolicy || place.conflictPolicy,
             versionNote: out.versionNote ?? place.versionNote,
+            isArchive: place.isArchive,
             asInternal: out.asInternal === true
         }
     }
@@ -158,13 +160,15 @@ function checkPlace(place, size, known = {}, row = null) {
     })
     if (!access?.drive || (access.level < 1 && !access.canUpload)) return refuse(L("Folder not found"))
     if (!access.canUpload) return refuse(L("You may not upload to this folder"))
+    if (place.isArchive && !access.canWrite) return refuse(L("You may not change this folder"))
     const drive = access.drive
     const full = folder ? `${folder}/${place.relativePath}` : place.relativePath
     if (inTrash(full) || (drive.storage === "disk" && hidden(full)) || !changeReach(place.driveId, access).mayWrite(full))
         return refuse(L("You may not upload this file to this folder"))
     const root = drive.rootLocation.replace(/\/+$/, "")
     const location = `${root}/${full}`
-    const existing = ec.resource.getLastChange(location)
+    // an archive is not kept itself, so what has its name is not in its way
+    const existing = place.isArchive ? null : ec.resource.getLastChange(location)
     if (existing && existing.isFile === false) return refuse(L("A folder has the name ${name}", {name: full}))
     const policy = row ? policyNow(row, place.conflictPolicy, location, existing) : place.conflictPolicy
     const replaces = !!existing && access.canWrite && policy === "replace"
@@ -225,6 +229,7 @@ function start(p) {
         folderPath: p.path ? clean(p.path) : null,
         conflictPolicy: p.conflictPolicy,
         versionNote: p.versionNote ?? null,
+        isArchive: p.isArchive === true ? "Y" : null,
         targetServiceName: p.targetServiceName ?? null,
         writtenServiceName: p.writtenServiceName ?? null,
         targetText: p.target ? JSON.stringify(p.target) : null
@@ -251,7 +256,7 @@ function start(p) {
         row = null
     }
     if (row) {
-        const same = ["relativePath", "driveId", "folderPath", "targetServiceName", "targetText"].every(
+        const same = ["relativePath", "driveId", "folderPath", "targetServiceName", "targetText", "isArchive"].every(
             name => (row[name] ?? null) === (upload[name] ?? null)
         )
         // said both times, and not the same: another content, whatever its size
@@ -398,7 +403,9 @@ function dropRow(row) {
 function claimMillis(rows) {
     const scan = Number(ec.factory.getConfValue("resource-facade/malware-scan@timeout-seconds")) || 60
     const bytes = rows.reduce((sum, row) => sum + Number(row.totalSize || 0), 0)
-    return (120 + scan + Math.ceil(bytes / 20971520 + rows.length / 10)) * 1000
+    // an archive is unpacked to 4 GB at most before it is known how much there is to write
+    const unpacking = rows.some(row => row.isArchive === "Y") ? 300 : 0
+    return (120 + scan + unpacking + Math.ceil(bytes / 20971520 + rows.length / 10)) * 1000
 }
 
 /** Whether the row is still this request's: one whose time ran out may have been taken by another. */
@@ -479,6 +486,22 @@ function finish(p) {
                 return giveBack()
             }
             if (scan.message) return refuse(scan.message)
+            if (place.isArchive) {
+                const trees = ec.resource.script(RESOURCE + "TreeImport.js")
+                const unpacked = trees.unpack(file.content)
+                if (unpacked.problem) return refuse(unpacked.problem)
+                try {
+                    call(S + "place#Archive", {uploadId, claimKey, place, unpacked})
+                } finally {
+                    trees.remove(unpacked)
+                }
+                if (failed()) return giveBack()
+                dropParts(row)
+                call(S + "tell#UploadWritten", {uploadId, claimKey})
+                if (failed()) return giveBack()
+                done = true
+                return answerOf(own(uploadId))
+            }
             if (row.uploadGroupId && found.drive.storage.startsWith("git-")) {
                 // one commit for all of its group: finish#UploadGroup
                 let contentHash = opened.contentHash
@@ -624,15 +647,52 @@ function finishGroup({uploadGroupId}) {
 }
 
 /** Have the claim of files for its whole time again: the uploadId of one that is another's by now, null for none. */
-const keepClaim = (items, claimKey) =>
+const keepClaim = (items, claimKey, more = 0) =>
     ec.transaction.runRequireNew(null, "Error updating uploads", () => {
         const rows = items.map(item => own(item.uploadId, true))
         const lost = rows.findIndex(row => !row || !isMine(row, claimKey))
         if (lost >= 0) return items[lost].uploadId
-        const claimedUntilDate = Date.now() + claimMillis(rows)
+        const claimedUntilDate = Date.now() + claimMillis(rows) + more
         for (const row of rows) row.setAll({claimedUntilDate}).update()
         return null
     })
+
+/** Hold everyone else who puts files in a drive with a quota, so that each counts what the one before it wrote. */
+function takeTurns(driveId) {
+    const drive = ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).disableAuthz().one()
+    const {quotaBytes, quotaFiles} = ec.resource.script(RESOURCE + "DriveQuota.js").limits(drive || {})
+    if (quotaBytes != null || quotaFiles != null) exclusive("drive " + driveId)
+    return drive
+}
+
+/**
+ * Write what an archive was unpacked to (TreeImport.js) as one change set, and note it in the same transaction. It goes where the
+ * archive itself would: one sent as photos/photos.zip is unpacked into the folder photos.
+ */
+function placeArchive({uploadId, claimKey, place, unpacked}) {
+    const millis = (Number(unpacked.byteCount) / 20971520 + Number(unpacked.fileCount) / 50) * 1000
+    if (keepClaim([{uploadId}], claimKey, Math.ceil(millis))) throw new Error(`Another request has upload ${uploadId}`)
+    const drive = takeTurns(place.driveId)
+    const {path, conflictPolicy, versionNote, asInternal} = place
+    const folders = place.relativePath.split("/").slice(0, -1)
+    const out = ec.resource.script(RESOURCE + "TreeImport.js").put({
+        drive,
+        path: clean([path, ...folders.slice(0, -1)].join("/")),
+        folderName: folders[folders.length - 1] || "",
+        location: unpacked.location,
+        unpacked,
+        conflictPolicy,
+        versionNote: versionNote || L("Import of ${name}", {name: place.relativePath.split("/").pop()}),
+        asInternal
+    })
+    if (!out) return {}
+    const row = own(uploadId, true)
+    if (!row || !isMine(row, claimKey)) throw new Error(`Another request has upload ${uploadId}`)
+    const {counts, message, noteList, versionName} = out
+    const result = {driveId: place.driveId, path: out.path, name: row.fileName, outcome: "unpacked", versionName, unpacked: {counts, message, noteList}}
+    row.setAll({resultText: JSON.stringify(result)}).update()
+    return {}
+}
 
 /** Write files of one place as one change set, and note in the same transaction which are there: each is {result} or {error}. */
 function place({itemList, place, claimKey}) {
@@ -641,10 +701,7 @@ function place({itemList, place, claimKey}) {
     // before the time of the claim goes on, and before anything is written
     const lost = keepClaim(items, claimKey)
     if (lost) throw new Error(`Another request has upload ${lost}`)
-    // one at a time where there is a quota, so that each counts what the one before it wrote
-    const drive = ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).disableAuthz().one()
-    const {quotaBytes, quotaFiles} = ec.resource.script(RESOURCE + "DriveQuota.js").limits(drive || {})
-    if (quotaBytes != null || quotaFiles != null) exclusive("drive " + driveId)
+    takeTurns(driveId)
     const writing = ec.service
         .sync()
         .name(F + "upload#Resource")
@@ -835,4 +892,4 @@ function cleanUp() {
     }
     return {removedCount, groupCount}
 }
-;({start, send, state, list, finish, finishGroup, place, tell, cancel, clean: cleanUp})
+;({start, send, state, list, finish, finishGroup, place, placeArchive, tell, cancel, clean: cleanUp})

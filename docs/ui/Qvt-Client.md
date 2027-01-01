@@ -553,7 +553,11 @@ Below the breakpoint the drawer is an overlay, never a rail, with no border to d
 **Menu groups.** A long flat menu is grouped with `menu-group` on a `subscreens-item` (or a conf mount), by default the
 `default-menu-group` of the screen it mounts. The menu data has it as each item's `group`, and the drawer writes it as a small caption
 above the first row of each run of siblings that share one (`row.caption`); the terminal's drawer writes the same heading. A group
-does not order the items: their menu indexes do. System and Monitor (tools) are grouped this way, and a home's navigation catalog
+does not order the items: their menu indexes do. On an app's mount under the apps root the group is the header of its suite in the
+drawer: Home (indexes 11 to 17), Business (19 to 62) and Server (96 to 99). Those apps, with what is open under them, are set in by 12px below it
+(`row.inset`; not in the rail, which has no captions), and an app of no group is not. It is a text for the menu alone: what a page's shell
+offers goes by the app root's `suite` ([Suites](#suites)). The header shows it beside the title of an app that says a suite. Keep an app of no group out of a suite's indexes, as the header is
+written again after it. System and Monitor (tools) are grouped this way, and a home's navigation catalog
 (`tools/template/HomeCatalog.js`) puts an entry with no group of its own in its menu item's.
 
 **Menus anchored to hidden elements.** A `q-menu` (or `q-popup-proxy`) whose target is an element with `visibility: hidden` does not open in
@@ -782,7 +786,8 @@ last), else the user's only one. The tray, the header's buttons and `shellCounts
 changes shows the other suite's screen, and so does a tab in a window of its own. What was opened in the tray of the suite left stays mounted, out of sight, and the
 windows of tabs the other has not are hidden (`trayScreens`, `changeTrayShell`): back there each is where it was, with what was typed in it, and is
 refreshed. `moqui.call.appRoot()` is the Comms app of the suite, of those in the page's settings (`calls.appRoots`; [Links to Comms](../tools/Comms.md#links-to-comms)). The drawer and the App List list all apps. The terminal does the same as its screen changes apps, and the desktop shell is of the suite of
-its Comms app.
+its Comms app. Beside the app's title the header has the name of its suite, its [menu group](#the-components-the-macros-write) in the
+drawer, for who has apps of more than one (`headerSuite`: Commons · Home).
 
 ### The shell in the client
 
@@ -2224,7 +2229,8 @@ scan, the same intent with the same id (`qvt.scanIntent`), and while that intent
 scanned. A new intent first clears what the last one put in the form (the id, `name_type`, `name_scanText`, the scan id and a match
 waiting for Confirm), and an answer for an intent that is no longer the current one is dropped. One match fills `name` with its id,
 `name_type` with its identityType, `name_scanText` with the text and the `scan-id-field` (`scanId`) with the intent's id, and
-submits the form; with `auto-submit="false"` the form's own submit does. With `confirm` the match waits under the field with a
+submits the form; with `auto-submit="false"` the form's own submit does, and sends as `name_scanText` what the field shows then, so
+that a code which was typed and not entered is not lost: a transition reads that first. With `confirm` the match waits under the field with a
 Confirm button while the focus stays in the field: Enter on the same text, or the button, confirms; other text is a new scan.
 Several matches open a chooser (a click or the number keys); none is named under the field, the text selected for the next scan.
 After a submit the field clears and keeps the focus, and an answer without errors for the form empties the scan's fields, so a

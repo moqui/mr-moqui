@@ -581,6 +581,7 @@
             shareOf(item) { return item.size ? Math.min(1, (item.received + item.loaded) / item.size) : 0; },
             line(item) {
                 const progress = L("{sent} of {size}", { sent: sizeText(item.received + item.loaded), size: sizeText(item.size) });
+                if (item.state === "done" && item.result && item.result.unpacked) return L("Unpacked") + ": " + item.result.unpacked.message;
                 if (item.state === "done") return item.result && item.result.outcome === "renamed" ? L("Uploaded as {name}", { name: item.result.name })
                     : item.result && item.result.outcome === "skipped" ? L("Skipped, it is there already") : L("Uploaded");
                 if (item.state === "failed" || item.state === "retrying") return item.message;

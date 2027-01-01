@@ -1894,13 +1894,8 @@ fn store_root(
 ) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::Full)?;
     let _authz = ec.disable_authz();
-    let location = PathBuf::from(text(parameters, "location"));
-    let location = location
-        .canonicalize()
-        .map_err(|err| LibError::new(format!("{}: {err}", location.display())))?;
-    if !location.is_dir() {
-        return Err(LibError::new(format!("{} is not a directory", location.display())));
-    }
+    let location = moqui_core::context::server_directory(&text(parameters, "location"))
+        .map_err(|problem| LibError::new(problem.to_string()))?;
     if let Some(denied) = confine::denied_place(&location, context.factory.runtime_dir()) {
         return Err(LibError::new(format!("runtime/{denied} is not a root")));
     }

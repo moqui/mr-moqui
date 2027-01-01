@@ -39,7 +39,10 @@ along with this software (see the LICENSE.md file). If not, see
     of its wrapper before the include), then those of no app, never another app's; the rest are left out; and none with routeLinks false, which a wrapper of an app that
     resolves its links itself sets. Open in Maps shows only to a user who may open the Maps app; it passes the record, which Browse
     reads again as the user, or with passRecord false the place alone (an approximate one as its area): a wrapper sets that whose
-    records are read only under its own root, as those of a household. -->
+    records are read only under its own root, as those of a household. Choose location starts at the place that is shown; with
+    passApproximate false it starts empty where that is a postal area's or another record's (record.inherited), so that Save location alone
+    never makes one a point that somebody chose. Remove from the map shows only when the adapter's permitted actions name
+    removeLocation: it posts to storeLocation too, which asks the adapter to take the record's own point away. -->
 <!-- hemp: tools:outline/RecordMap -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Map" default-menu-include="false" history="false">
@@ -47,6 +50,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="routeApp"/>
     <parameter name="routeLinks"/>
     <parameter name="passRecord"/>
+    <parameter name="passApproximate"/>
     <parameter name="adapterKey"/>
     <parameter name="recordKey"/>
     <parameter name="addressPurpose"/>
@@ -168,12 +172,14 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="storeLocation" method="post">
         <actions><script><![CDATA[
             const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+            const isRemoval = String(removePoint ?? '') === 'true'
             let key = null
             try { key = typeof recordKey === 'string' ? JSON.parse(recordKey) : recordKey } catch (err) { key = null }
+            const savedText = ec.l10n.localize(isRemoval ? 'The chosen location is removed' : 'The location is saved')
             const lat = Number(String(latitude ?? '').trim()), lon = Number(String(longitude ?? '').trim())
             if (blank(adapterKey) || !key || typeof key !== 'object' || Array.isArray(key)) {
                 ec.message.addError(ec.l10n.localize('This record\'s location cannot be changed here'))
-            } else if (blank(latitude) || blank(longitude) || !(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180)) {
+            } else if (!isRemoval && (blank(latitude) || blank(longitude) || !(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180))) {
                 ec.message.addError(ec.l10n.localize('Choose a point on the map, or enter a latitude from -90 to 90 and a longitude from -180 to 180'))
             } else {
                 // the adapter and its write as a probe: a refusal by authorization is the same words as the adapter's own, and
@@ -186,7 +192,7 @@ along with this software (see the LICENSE.md file). If not, see
                         .parameters({adapterKey: String(adapterKey), operation: 'store'}).call()
                     if (!ec.message.hasError()) stored = ec.service.sync().name(resolved.serviceName).parameters({recordKey: key,
                         addressPurpose: addressPurpose || null, recordVersion: blank(recordVersion) ? '0' : String(recordVersion),
-                        point: {longitude: lon, latitude: lat}}).call()
+                        ...(isRemoval ? {removePoint: true} : {point: {longitude: lon, latitude: lat}})}).call()
                     failed = ec.message.hasError()
                 } catch (err) {
                     failed = true
@@ -197,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
                 if (failed) {
                     ec.logger.warn('Map adapter ' + String(adapterKey).slice(0, 60) + ' did not store a location')
                     ec.message.addError(ec.l10n.localize('You may not change this record\'s location'))
-                } else if (stored?.applied) ec.message.addMessage(ec.l10n.localize('The location is saved'), 'success')
+                } else if (stored?.applied) ec.message.addMessage(savedText, 'success')
                 else ec.message.addError(stored?.reason || ec.l10n.localize('The location was not saved'))
             }
             // a background post (every client's: the form says background-submit) is answered with its words: a refusal as an
@@ -209,7 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.web.sendJsonError(409, refusal)
             } else if (asJson) {
                 ec.message.clearAll()
-                ec.web.sendJsonResponse({messageInfos: [{message: ec.l10n.localize('The location is saved'), type: 'success'}]})
+                ec.web.sendJsonResponse({messageInfos: [{message: savedText, type: 'success'}]})
             }
         ]]></script></actions>
         <!-- the form posts in the background: the answer is its messages, and the page behind the dialog reloads itself -->
@@ -276,23 +282,26 @@ along with this software (see the LICENSE.md file). If not, see
             // routeLinks false (a wrapper of an app that resolves the links itself, as BOSS's) shows none of them
             recordLinks = String(routeLinks ?? '') === 'false' ? [] : Array.from(record?.resolvedLinks || [])
             mayChoose = !!record && Array.from(record.permittedActions || []).includes('chooseLocation')
+            const keyText = recordKey == null ? '' : typeof recordKey === 'string' ? recordKey : JSON.stringify(recordKey)
+            mayRemove = !!record && Array.from(record.permittedActions || []).includes('removeLocation')
+            removeValues = {adapterKey: adapterKey || '', recordKey: keyText, addressPurpose: addressPurpose || '', recordVersion: record?.recordVersion || '', removePoint: 'true'}
             pickPlain = !adapterKey && String(pick || '') === 'true'
             // the user's own grant of the app, not the frames of an app that shows this dialog under its own root
             mayOpenMaps = !!ec.user.userId && !!ec.artifactExecution.isPermittedOwn('component://tools/screen/Maps.xml', 'AT_XML_SCREEN', 'view')
             placeTitle = record?.label || (place ? place.label : '') || ec.l10n.localize('Place')
-            const keyText = recordKey == null ? '' : typeof recordKey === 'string' ? recordKey : JSON.stringify(recordKey)
+            const isStart = place && !(String(passApproximate ?? '') === 'false' && (record?.inherited || (record?.approximate && !record.addressMatched)))
             storeValues = {adapterKey: adapterKey || '', recordKey: keyText, addressPurpose: addressPurpose || '', recordVersion: record?.recordVersion || '',
-                latitude: place ? place.lat.toFixed(6) : '', longitude: place ? place.lon.toFixed(6) : ''}
+                latitude: isStart ? place.lat.toFixed(6) : '', longitude: isStart ? place.lon.toFixed(6) : ''}
             const isRecordPassed = !!adapterKey && String(passRecord ?? '') !== 'false'
             openParameters = isRecordPassed ? {adapterKey, recordKey: keyText, addressPurpose: addressPurpose || ''}
                 : adapterKey && mapExtent ? {extent: mapExtent}
                 : place ? {longitude: String(place.lon), latitude: String(place.lat), label: place.label} : {}
             // Browse declares them too, so a link to it would take them from this page
-            if (!isRecordPassed) Object.assign(openParameters, {adapterKey: '', recordKey: '', addressPurpose: '', routeApp: ''})
+            if (!isRecordPassed) Object.assign(openParameters, {adapterKey: '', recordKey: '', addressPurpose: ''})
             // a consumer's profile (HOME's, say) goes on to Browse, where the same precedence decides it again
             if (profileId) openParameters.profileId = String(profileId)
-            // and the host app, whose routes the record's links resolve to there too
-            if (isRecordPassed && routeApp) openParameters.routeApp = String(routeApp)
+            // and the host app, whose routes the links of the record and of the layers' points resolve to there too
+            if (routeApp) openParameters.routeApp = String(routeApp)
         ]]></script>
     </actions>
     <widgets>
@@ -342,6 +351,20 @@ along with this software (see the LICENSE.md file). If not, see
                         <field-layout>
                             <field-row-big><field-ref name="latitude"/><field-ref name="longitude"/><field-ref name="submitButton"/></field-row-big>
                         </field-layout>
+                    </form-single>
+                </widgets>
+            </section>
+            <!-- a form of its own, so that Enter in the other never takes the point away -->
+            <section name="RemoveLocation" condition="mayRemove">
+                <widgets>
+                    <form-single name="RemoveLocation" transition="storeLocation" map="removeValues" background-submit="true"
+                            background-hide-id="${hideId}" background-reload-id="_screen">
+                        <field name="adapterKey"><default-field><hidden/></default-field></field>
+                        <field name="recordKey"><default-field><hidden/></default-field></field>
+                        <field name="addressPurpose"><default-field><hidden/></default-field></field>
+                        <field name="recordVersion"><default-field><hidden/></default-field></field>
+                        <field name="removePoint"><default-field><hidden/></default-field></field>
+                        <field name="submitButton"><default-field title="Remove from the map"><submit icon="sym_o_location_off" confirmation="Remove the location that was chosen?"/></default-field></field>
                     </form-single>
                 </widgets>
             </section>

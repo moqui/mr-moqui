@@ -558,9 +558,10 @@ plain `longitude`, `latitude` and `label` (with `pick=true` to let the user choo
 `countryGeoId` (an address with no point), and `dialogId` when the dialog's id is not `LocalMapDialog` (a list with one
 per row). Optional for any of them: `profileId`, a consumer's map profile (HOME's), which the effective configuration's
 precedence weighs as any consumer's (a profile the user may not be offered falls back), and `routeApp`, the host app
-whose routes the record's [links](#record-links) resolve to; Open in Maps carries both to Browse. With `passRecord` false
+whose routes the record's [links](#record-links) and those of the layers' points resolve to; Open in Maps carries both to Browse. With `passRecord` false
 Open in Maps carries the place and not the record (its point, or an approximate one's area): for a wrapper whose
-records are read only under its app's own root, which Browse is not.
+records are read only under its app's own root, which Browse is not. With `passApproximate` false Choose location starts with no
+point where the place shown is a postal area or another record's (the adapter's `isInherited`), so that a save alone makes neither a chosen point.
 
 - **A record.** LocalMap reads the record's place in its actions through `get#EffectiveConfig`, which calls the
   registered adapter's `get#RecordMapContext` as the user; the adapter checks access first (no record layer's adapter
@@ -574,6 +575,9 @@ records are read only under its app's own root, which Browse is not.
   services. The form posts in the background in every client: on success the dialog closes (`background-hide-id`, the
   dialog's id) and the page behind it reloads in place (`background-reload-id="_screen"`); a refusal stays in the
   dialog with its reason.
+- **Remove from the map** shows only when `permittedActions` include `removeLocation`, which an adapter names for a record with a
+  point of its own that it can take away. It posts to `storeLocation` too, and `store#RecordLocation` is called with `removePoint` and
+  the version read, and no point. An adapter that names it never is never asked.
 - **An address with no point.** An adapter that has an address but no point answers its `postalCode` and `countryGeoId`
   with no geometry, and a plain address passes them to the dialog: the map shows the code's local postal-area position
   ([Postal lookup](#postal-lookup)), labeled "Approximate location — postal area", with its broad extent, its source and
@@ -623,7 +627,7 @@ authority, and the dialog does not need the app's other grants or System's.
 
 A component registers an adapter as a `moqui.maps.MapAdapter` seed row: a key and its services, which implement
 `org.moqui.maps.MapServices` `get#RecordMapContext` (label, geometry, precision, source, `recordVersion`,
-`permittedActions` of `view` and `chooseLocation`, links; with no geometry, the address's `postalCode` and `countryGeoId`
+`permittedActions` of `view`, `chooseLocation` and `removeLocation`, `isInherited`, links; with no geometry, the address's `postalCode` and `countryGeoId`
 for the postal fallback), `store#RecordLocation` (answering `applied` false with
 `STALE_VERSION`, `PERMISSION_DENIED` or `RECORD_UNAVAILABLE`) and `find#LayerFeatures` for a record layer (a `MapLayer`
 with format `MLF_ADAPTER`). The component grants its adapter services to the users who open the dialog; a browser sends
@@ -650,6 +654,9 @@ value; a value of `.` or `..` fills none) and whose `screenLocation` the user's 
 A link to the record the map shows (every parameter one of its key fields, with the same value) is left out, and so is a
 key no row resolves, silently; `record.links` stay as the adapter named them. A link is data, never authority: the screen
 it opens checks the user again.
+
+The points of a record layer have links too. In a map that is given a `routeApp` each has the address of the first that a row resolves
+(`properties.url` of its feature, `firstLinkOf`), and Browse offers it as Open beside the point. With no `routeApp` a layer's point is a name alone.
 
 Rows of no app resolve wherever no `routeApp` is passed, under an app's wrapper of LocalMap that sets none as much as in
 the framework's own LocalMap and Browse, so an app whose maps should link only to its own screens sets `routeApp`. BOSS

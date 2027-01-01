@@ -805,6 +805,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="foundTag" type="text-medium"><description>What was at its place at the start: the tag of that content, or
             nothing. replace is for that alone</description></field>
         <field name="versionNote" type="text-long"/>
+        <field name="isArchive" type="text-indicator"><description>Y: unpacked into its folder at the end, and not kept</description></field>
         <field name="targetServiceName" type="text-medium"><description>Says where it goes, at the start and at the end
             (UploadServices.target#Upload)</description></field>
         <field name="writtenServiceName" type="text-medium"><description>Told once it is there (UploadServices.written#Upload)</description></field>
@@ -889,7 +890,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="description" type="text-long"/>
         <field name="driveKindEnumId" type="id"><description>RdkPersonal, RdkShared, RdkMirror or RdkRecords</description></field>
         <field name="rootLocation" type="text-medium"><description>The drive's top folder: dbresource://drive/..., or
-            git://repositoryId/ (with an optional folder)</description></field>
+            git://repositoryId/ (with an optional folder), or disk://name/folder in a folder of the server</description></field>
         <field name="repositoryId" type="id"><description>The GitRepository of a git:// drive</description></field>
         <field name="ownerUserId" type="id"/>
         <field name="quotaBytes" type="number-integer"><description>The most bytes the drive may hold; no limit when empty</description></field>
@@ -956,6 +957,19 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.entity.document.DataDocumentField dataDocumentId="MoquiDriveFile" fieldSeqId="13" fieldPath="(extractedText)"
                     fieldNameAlias="extractedText" fieldType="text" searchWeight="C"/>
         </seed-data>
+    </entity>
+    <entity entity-name="ResourceDiskRoot" package="moqui.resource" use="nontransactional" generic-access="none">
+        <description>A directory of the server that an administrator gave by its path for a drive
+            (FileServices.create#Drive, directory): the disk://name of its files, as a disk-root of the conf is, whose name
+            comes first. Every server of a cluster looks for it at the same path. Only who holds DATABASE_ADMIN is shown the
+            path.</description>
+        <field name="diskRootName" type="id" is-pk="true"><description>dir_ and the driveId it was made for</description></field>
+        <field name="path" type="text-long" not-null="true"/>
+        <field name="readOnly" type="text-indicator"><description>Y unless it is N: nothing is changed in the directory</description></field>
+        <field name="createdByUserId" type="id"/>
+        <field name="createdDate" type="date-time"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount" short-alias="createdBy">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
     </entity>
     <!-- hemp: framework:data-statement/Drive#d49cz -->
     <entity entity-name="ResourceDriveMember" package="moqui.resource" use="nontransactional" generic-access="read">

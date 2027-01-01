@@ -779,6 +779,7 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
     for entity in [
         "moqui.resource.ResourceDrive",
         "moqui.resource.ResourceDriveMember",
+        "moqui.resource.ResourceDiskRoot",
         "moqui.resource.ResourceShare",
         "moqui.resource.ResourceShareDecline",
         "moqui.resource.wiki.WikiSpaceUser",

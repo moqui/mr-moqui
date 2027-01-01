@@ -2173,7 +2173,7 @@
                     h("label", { class: "m-map-pick-label" }, [L("Latitude, longitude") + " ",
                         h("input", { class: "m-map-pick-input", value: this.pickText, inputmode: "decimal", autocomplete: "off", placeholder: "41.8781, -87.6298",
                             onInput: (event) => { this.pickText = event.target.value; } })]),
-                    h("button", { type: "submit", class: "m-map-pick-use" }, L("Use")),
+                    h("button", { type: "submit", class: "m-map-pick-use" }, L("Use##Map")),
                     this.pickError ? h("span", { class: "m-map-pick-error text-negative", role: "alert" }, this.pickError) : null
                 ]);
             }
@@ -2183,7 +2183,7 @@
             const noticeSlot = this.$slots.notice ? this.$slots.notice() : null;
             const notice = noticeSlot || (this.notice ? [this.notice.text, this.notice.href ?
                 [" ", h("a", { href: this.notice.href, class: "m-map-notice-link" }, this.notice.linkText || L("Configuration"))] : null] : null);
-            const canvasLabel = L("Map") + ": " + L("arrow keys move it, + and - zoom") + ", " + (this.editing
+            const canvasLabel = L("Map##Place") + ": " + L("arrow keys move it, + and - zoom") + ", " + (this.editing
                 ? L("Enter adds a vertex at the center while drawing, else selects the feature there; Delete removes it")
                 : shown.pick ? L("Enter chooses the center") : L("Enter selects the feature at the center"));
             return h("div", { class: "m-map", id: this.id }, [
@@ -2213,7 +2213,7 @@
                 shown.pick ? this.pickForm() : null,
                 this.picked ? h("div", { class: "m-map-picked", "aria-live": "polite" }, L("Chosen") + ": " + map.formatCoordinates(this.picked.lon, this.picked.lat)) : null,
                 this.liveShares.length ? h("ul", { class: "m-map-live", "aria-label": L("Live location") }, this.liveShares.map((share) => this.liveItem(share))) : null,
-                this.points.length ? h("ul", { class: "m-map-places", "aria-label": L("Places") }, this.points.map((place) => this.placeItem(place))) : null,
+                this.points.length ? h("ul", { class: "m-map-places", "aria-label": L("Places##Map") }, this.points.map((place) => this.placeItem(place))) : null,
                 this.fallback && !this.points.length && shown.center ? h("div", { class: "m-map-center" }, L("Center") + ": " + map.formatCoordinates(shown.center[0], shown.center[1])) : null
             ]);
         }

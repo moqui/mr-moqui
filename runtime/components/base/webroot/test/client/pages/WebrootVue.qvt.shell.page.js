@@ -858,6 +858,28 @@ test("a tab keeps the suite it was opened in, and the shell data is asked for wh
     }
 });
 
+test("the header names the suite of the app beside its title for who has apps of several, and no other app's", () => {
+    const app = (name, suite) => ({ name, title: name === "HomeCommons" ? "Commons" : name, suite, path: "/qapps/" + name, menu: [], providers: {} });
+    const vm = makeRoot({}, { currentPathList: ["HomeCommons"] });
+    vm.navMenuList = [{ name: "apps", title: "Applications" }, { name: "HomeCommons", title: "Commons", group: "Home" }];
+    assert.equal(vm.headerSuite, "", "no shell data yet");
+    const both = { apps: [app("HomeCommons", "home"), app("Commons", "business"), app("Maps", null)], shell: {}, counts: null };
+    vm.shellData = both;
+    assert.deepEqual([vm.headerTitle, vm.headerSuite], ["Commons", "Home"]);
+    vm.currentPathList = ["Commons"];
+    assert.equal(vm.headerSuite, "", "the menu data is still of the app left");
+    vm.navMenuList = [vm.navMenuList[0], { name: "Commons", title: "Commons", group: "Business" }];
+    assert.equal(vm.headerSuite, "Business");
+    vm.shellData = Object.assign({}, both, { apps: both.apps.slice(1) });
+    assert.equal(vm.headerSuite, "", "apps of one suite, and of none");
+    vm.shellData = both;
+    vm.currentPathList = ["Maps"];
+    vm.navMenuList = [vm.navMenuList[0], { name: "Maps", title: "Maps", group: "Server" }];
+    assert.equal(vm.headerSuite, "", "an app of no suite");
+    vm.currentPathList = ["AppList"];
+    assert.equal(vm.headerSuite, "");
+});
+
 test("the root's shell: the current app and its title, the + menu, the account menu, the tray tabs and the header counters", () => {
     const vm = makeRoot({ shell: { title: "Theme title" } }, { currentPathList: ["gallery", "Detail"] });
     assert.equal(vm.headerTitle, "Theme title", "no shell data yet");
@@ -1743,6 +1765,22 @@ test("the drawer keeps the app heading in view unless the current row is deep in
     assert.equal(container.scrollTop, 700);
 });
 
+test("the drawer keeps the caption of the open app's suite in view as it keeps the app's heading", () => {
+    const container = { scrollTop: 0, clientHeight: 400, getBoundingClientRect: () => ({ top: 50 }) };
+    const row = (top, names, before) => ({ previousElementSibling: before || null, classList: { contains: (name) => names.includes(name) },
+        getBoundingClientRect: () => ({ top: 50 + top - container.scrollTop }) });
+    const show = (app, current) => {
+        const list = { closest: () => container, querySelector: (selector) => selector === ".m-drawer-current" ? row(current, []) : app };
+        qvt.components["m-menu-drawer"].watch.currentKey.handler.call({ $el: list, $nextTick: (fn) => fn() });
+        return container.scrollTop;
+    };
+    const caption = row(200, ["m-drawer-suite"]);
+    const open = row(300, ["m-drawer-inset"], row(240, ["m-drawer-inset"], caption));
+    assert.equal(show(open, 390), 200);
+    assert.equal(show(open, 900), 700, "far below its caption");
+    assert.equal(show(row(300, [], row(240, ["m-drawer-inset"], caption)), 390), 300, "an app of no suite");
+});
+
 test("the drawer lists the apps without the apps root, and nothing is open or current on the app list", () => {
     assert.deepEqual(brief(moqui.drawerRows([appsRoot("")])), [["app", 0, "Hub", false, false, false], ["app", 0, "Orders", false, false, false]]);
     assert.deepEqual(moqui.drawerRows([]), []);
@@ -1788,6 +1826,26 @@ test("a menu group is the caption of the first row of each run of siblings that 
         [1, "Threads", ""]]);
     // a menu with no group has no caption
     assert.ok(moqui.drawerRows([appsRoot("Hub"), hubApp("")]).every((row) => !row.caption));
+});
+
+test("the apps of a suite are set in under its caption with all below them, and an app of no suite is not", () => {
+    const app = (name, group, active) => ({ name, title: name, path: "/apps/" + name, pathWithParams: "/apps/" + name, group, active });
+    const root = { name: "apps", title: "Applications", path: "/apps", subscreens: [app("Today", "Home"), app("Hub", "Business", true),
+        app("Sales", "Business"), app("Gallery")] };
+    const open = Object.assign(hubApp(""), { group: "Business" });
+    open.subscreens[1].group = "Work";
+    const rows = moqui.drawerRows([root, open]);
+    const { rowStyle, captionStyle, captionClass } = qvt.components["m-menu-drawer"].methods;
+    const at = (mini) => rows.map((row) => (rowStyle.call({ mini }, row) || {}).paddingLeft || "");
+    assert.deepEqual(rows.map((row) => [row.title, row.caption || "", !!row.inset]), [["Today", "Home", true], ["Hub", "Business", true],
+        ["Home", "", true], ["Tasks", "Work", true], ["Admin", "", true], ["Sales", "", true], ["Gallery", "", false]]);
+    assert.deepEqual(at(false), ["20px", "20px", "32px", "32px", "32px", "20px", "8px"]);
+    // the rail has no captions, and so nothing is set in there
+    assert.deepEqual(at(true), ["", "", "8px", "8px", "8px", "", ""]);
+    // a suite's caption is at the edge and no part of the open app; one in the app is as its rows
+    const captions = rows.filter((row) => row.caption).map((row) => [captionStyle.call({ mini: false, rowStyle }, row).paddingLeft, captionClass(row)]);
+    assert.deepEqual(captions, [["8px", "m-drawer-suite"], ["8px", "m-drawer-suite"], ["32px", { "m-drawer-in-app": true }]]);
+    assert.ok(moqui.drawerRows([appsRoot("Hub"), hubApp("")]).every((row) => !row.inset));
 });
 
 test("a screen whose active child is its own list (same title) shows the list in its place, one level up", () => {
@@ -2024,6 +2082,25 @@ test("after a save whose page is drawn in place the scans start again: the same 
         assert.equal(scans[1].last, null);
     } finally {
         [...scans, other].forEach((vm) => qvt.scanInputs.delete(vm));
+    }
+});
+
+test("a scan that waits for the form's own submit sends what its field shows, typed and not entered too, and starts again once that is saved", () => {
+    const form = { fields: {} };
+    const vm = scanVm({ mForm: form, text: " 4006381333931 " });
+    qvt.scanInputs.add(vm);
+    try {
+        assert.equal(vm.sends(), "4006381333931");
+        assert.equal(qvt.scansTaken(form), true);
+        assert.equal(vm.text, "");
+        // another that is typed before the page came stays
+        vm.text = "A1";
+        vm.sends();
+        vm.text = "B2";
+        assert.equal(qvt.scansTaken(form), false);
+        assert.equal(vm.text, "B2");
+    } finally {
+        qvt.scanInputs.delete(vm);
     }
 });
 

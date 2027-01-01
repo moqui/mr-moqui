@@ -20,6 +20,7 @@ const ws = (name, params) =>
         .call() || {}
 const devAide = () => ec.screen.makeTest().rootScreen("component://dev-aide/screen/DevAide.xml")
 const fixture = () => ec.factory.getRuntimePath() + "/devaide-workspace-spec"
+const plain = ec.factory.getRuntimePath() + "/devaide-plain-spec"
 const fileRef = relative => ec.resource.getLocationReference("file://" + fixture() + "/" + relative)
 const rootOf = () => Array.from(ws("get#Roots").roots || []).find(root => root.label == "Workspace spec")
 const diskText = relative => String(fileRef(relative).getText() || "")
@@ -38,6 +39,7 @@ spec({
     cleanupSpec() {
         ws("set#UpstreamEdits", {enabled: false})
         ws("delete#Root", {location: fixture()})
+        ws("delete#Root", {location: plain})
         ec.web.sessionAttributes.remove("DevAideTui.conflict")
         ec.web.sessionAttributes.remove("DevAideTui.problems")
     }
@@ -219,16 +221,31 @@ feature("Repositories' row of a root opens the Workspace at that root with no pa
         const rootId = rootOf().id
         // not developed here, so upstream: no site component is in it
         ws("store#Root", {location: fixture(), developed: false})
+        // Add a directory, here of one that is no git repository, and of one that is not there
+        const post = (path, parameters) => devAide().render("Repositories/" + path, parameters, "post").errorMessages.join()
+        ec.resource.getLocationReference("file://" + plain + "/note.txt").putText("mine")
+        const added = post("addRoot", {location: plain, label: "Spec plain"})
+        const missing = post("addRoot", {location: plain + "/none", label: "Spec none"})
+        ec.message.clearErrors()
+        const rows = Array.from(ec.service.sync().name("org.moqui.devaide.VcsServices.list#Repositories").call().repositories || [])
         const page = devAide().render("Repositories", {}, null)
+        const removed = post("removeRoot", {location: plain})
         const roots = Array.from(ws("get#Roots").roots || [])
         ws("store#Root", {location: fixture(), developed: true})
+        const left = {root: roots.some(root => root.path == plain), file: ec.resource.getLocationReference("file://" + plain + "/note.txt").getText()}
         const out = String(page.output)
         const anchor = out.match(new RegExp('<a href="([^"]*)"[^>]*>(Workspace spec[^<]*)</a>')) || []
         const link = anchor[1] || ""
         const label = anchor[2] || ""
-        return {rootId, page, out, link, label, roots}
+        return {rootId, page, out, link, label, roots, added, missing, rows, removed, left}
     },
-    then({rootId, page, out, link, label, roots}) {
+    then({rootId, page, out, link, label, roots, added, missing, rows, removed, left}) {
+        added == "" && missing.includes(plain + "/none: ")
+        rows.find(row => row.path == plain).kind == "plain" && rows.find(row => row.path == plain).removable
+        // what the instance found itself is not to be removed
+        rows.find(row => row.rootId == rootId).removable && !rows.some(row => row.components && row.removable)
+        out.includes("DevAddRootBox") && out.includes("Spec plain") && out.includes("Take Spec plain out of the Workspace?")
+        removed == "" && !left.root && left.file == "mine"
         label == "Workspace spec"
         roots.find(root => root.id == rootId).upstream === true
         roots.length > 1

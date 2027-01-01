@@ -102,4 +102,19 @@ function resolveLinks(links, routeApp, shownKey) {
     return out
 }
 
-;({resolveLinks, fillTemplate, rowsOf, firstRoute, opens})
+// firstLinkOf(routeApp): for the points of a layer, which are many: a function of a feature's links that answers the URL of the first that a
+// route resolves as resolveLinks does, or null. Whether the user may open a route's screen is asked once for all of them.
+function firstLinkOf(routeApp) {
+    const byKey = new Map()
+    return links => {
+        for (const link of Array.from(links || []).slice(0, MAX_LINKS)) {
+            const routeKey = text(link?.route)
+            if (!byKey.has(routeKey)) byKey.set(routeKey, routeKey ? rowsOf(routeKey, routeApp).filter(opens) : [])
+            const found = firstRoute(byKey.get(routeKey), link?.parameters, () => true)
+            if (found) return found.url
+        }
+        return null
+    }
+}
+
+;({resolveLinks, firstLinkOf, fillTemplate, rowsOf, firstRoute, opens})

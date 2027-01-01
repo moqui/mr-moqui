@@ -38,7 +38,7 @@
 
 mod links;
 mod pixels;
-pub(crate) use links::OneRequest;
+pub(crate) use links::{zip_says_files, OneRequest, Seekable};
 pub(crate) use pixels::sides;
 
 use std::sync::Arc;

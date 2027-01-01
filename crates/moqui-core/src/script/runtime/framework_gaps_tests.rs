@@ -1562,6 +1562,22 @@ fn a_time_stamp_field_formats_with_no_pattern() {
     );
 }
 
+/// A zip with two files, one named as Windows does and with a `#`, a folder, a link, and a name that leads out of it.
+fn zip_of_a_tree() -> Vec<u8> {
+    use std::io::Write as _;
+    let options = zip::write::SimpleFileOptions::default();
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("docs/a.txt", options).unwrap();
+    zip.write_all(b"first").unwrap();
+    zip.start_file("docs\\win\\b#1.txt", options).unwrap();
+    zip.write_all(b"two").unwrap();
+    zip.add_directory("docs/none", options).unwrap();
+    zip.add_symlink("docs/link", "/etc/passwd", options).unwrap();
+    zip.start_file("../escape.txt", options).unwrap();
+    zip.write_all(b"x").unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
 /// `ec.resource.getLocationText(location, charset)` decodes the bytes in the charset named (Java's second argument, the cache
 /// flag, still reads UTF-8), and a resource's stream reads in one with `getText(charset)`; an unknown charset is an error.
 #[test]
@@ -1700,6 +1716,23 @@ fn resource_digests_archives_and_line_windows() {
             const out = ec.resource.extractArchive(dir + "/round.tar.gz", dir + "/round", {});
             return out.entries.length === 1 && ec.resource.getLocationText(dir + "/round/a/abc.txt") === "abc";
         })()"#,
+    );
+    // a zip, by its location or as a stream, with the same rules
+    std::fs::write(dir.join("tree.zip"), zip_of_a_tree()).unwrap();
+    std::fs::write(dir.join("cut.zip"), &zip_of_a_tree()[..200]).unwrap();
+    holds(
+        r#"[dir + "/tree.zip", ec.resource.getLocationReference(dir + "/tree.zip").openStream()].every((source, i) => {
+            const at = dir + "/zip" + i, out = ec.resource.extractArchive(source, at, {});
+            return out.entries.map(e => e.path + " " + e.size).join() === "docs/a.txt 5,docs/win/b_1.txt 3" && out.folders.join() === "docs/none"
+                && out.skipped.map(e => e.path + ": " + e.reason).join() === "docs/link: not a regular file,../escape.txt: an absolute or parent path"
+                && ec.resource.getLocationText(at + "/docs/win/b_1.txt") === "two" && !ec.resource.getLocationReference(dir + "/escape.txt").exists;
+        })"#,
+    );
+    holds(
+        r#"[["tree.zip", {maxEntries: 1}], ["tree.zip", {maxBytes: 7}], ["cut.zip", {}]].every(([name, limits], i) => {
+            try { ec.resource.extractArchive(dir + "/" + name, dir + "/zipover" + i, limits); return false }
+            catch (e) { return !ec.resource.getLocationReference(dir + "/zipover" + i + "/docs/a.txt").exists }
+        })"#,
     );
     let _ = std::fs::remove_dir_all(&dir);
     clear_context_stack();

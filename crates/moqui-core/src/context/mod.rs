@@ -25,6 +25,7 @@ pub mod conf_env;
 pub mod conf_reload;
 pub mod conf_schema;
 mod confcache;
+pub(crate) mod directory_tree;
 mod factory;
 pub(crate) mod identity;
 pub mod layout;
@@ -34,6 +35,7 @@ pub(crate) mod proposed;
 mod resource;
 pub mod resources;
 mod save_location;
+pub(crate) mod server_directory;
 mod start_refusals;
 pub mod status;
 
@@ -70,6 +72,7 @@ pub use resource::{
     ResourceVersion, StorageStatus, VersionAuthor,
 };
 pub use save_location::{report_save_location_problem, report_save_roots, DEFAULT_REPORT_SAVE_ROOTS};
+pub use server_directory::{server_directory, server_directory_location, DirectoryProblem, PRIVATE_RUNTIME};
 
 #[cfg(test)]
 mod tests;

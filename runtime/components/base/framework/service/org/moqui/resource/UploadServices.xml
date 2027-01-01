@@ -48,6 +48,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="isContinued" type="Boolean"><description>True for a client that goes on by itself, so that replace stays for
                 what was there when the person said so</description></parameter>
             <parameter name="versionNote"/>
+            <parameter name="isArchive" type="Boolean"><description>The file is a zip, or a tar, gzipped or not, and is unpacked into the folder it
+                would go to, not kept: sent as photos/photos.zip, into the folder photos. conflictPolicy is then for each file
+                in it. Edit permission on the folder; at most 100000 files and 4 GB unpacked</description></parameter>
             <parameter name="targetServiceName"><description>Instead of driveId and path: the service that says where the file goes
                 (target#Upload), asked now and before the file is put there</description></parameter>
             <parameter name="writtenServiceName"><description>The service to tell once the file is there (written#Upload)</description></parameter>
@@ -113,7 +116,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Put a file that is whole in its place, in one step for whoever looks. Where it goes and the right to write there are
             asked again; then it is held to the rules for what arrives and scanned for malware (as an upload in one request is, and
             outside any transaction), and written by FileServices.upload#Resource with the drive's quota. Called again it
-            answers the same. A file of a group on a drive kept in git is checked and scanned here too, and then waits (status waiting)
+            answers the same. One with isArchive is unpacked there instead: outcome is unpacked, path its folder, and unpacked has
+            counts, message and noteList as FileServices.import#Directory answers them; one that cannot be unpacked is refused.
+            A file of a group on a drive kept in git is checked and scanned here too, and then waits (status waiting)
             for finish#UploadGroup. status is finishing while another request does it: ask get#Upload, then again.
 
             An error with status open leaves the upload as it is, to finish again once what is in the way is gone (a full
@@ -124,7 +129,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="status"/>
             <parameter name="receivedSize" type="Long"/>
             <parameter name="totalSize" type="Long"/>
-            <parameter name="result" type="Map"><description>driveId, path, name, outcome (created, replaced, renamed or skipped), versionName, and
+            <parameter name="result" type="Map"><description>driveId, path, name, outcome (created, replaced, renamed, skipped or unpacked), versionName, and
                 in more what writtenServiceName answered</description></parameter>
             <parameter name="message"/>
         </out-parameters>
@@ -166,6 +171,16 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="resultList" type="List"><description>In the same order, a map of result, or of error</description></parameter></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').place(context))</script></actions>
+    </service>
+    <service verb="place" noun="Archive" allow-remote="false" transaction-timeout="3600">
+        <description>Internal, for finish#Upload: as place#Uploads, of one with isArchive, whose files are unpacked already.</description>
+        <in-parameters>
+            <parameter name="uploadId" required="true"/>
+            <parameter name="claimKey" required="true"/>
+            <parameter name="place" type="Map" required="true"/>
+            <parameter name="unpacked" type="Map" required="true"><description>What unpack of TreeImport.js answered</description></parameter>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Uploads.js').placeArchive(context))</script></actions>
     </service>
     <service verb="tell" noun="UploadWritten" allow-remote="false">
         <description>Internal, for finish#Upload: tell writtenServiceName, and note in the same transaction that the upload is finished.</description>
