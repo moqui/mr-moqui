@@ -725,8 +725,14 @@ module.exports = {
             return this.editing && this.editing.isPlaces ? [none, point] : [none, point, { label: t('Line'), value: 'LineString' }, { label: t('Area'), value: 'Polygon' }];
         },
         sheetStyle() { return { position: 'absolute', left: '0', right: '0', bottom: '0', maxHeight: '85%', borderRadius: '20px 20px 0 0', zIndex: 1000 }; },
-        // the record's links a registered route resolved to a screen the user may open (get#EffectiveConfig), on its place
+        // the record's links a registered route resolved to a screen the user may open (get#EffectiveConfig), on its place; and
+        // of a layer's point the one to its record, in a map that says whose app it is of (routeApp)
         selectedLinks() {
+            if (this.selected && this.selected.layerId && !this.selected.isRecord) {
+                const features = (this.effective && this.effective.features && this.effective.features.features) || [];
+                const found = features.find((feature) => feature && feature.id === this.selected.id);
+                return found && found.properties && found.properties.url ? [{ url: found.properties.url, label: this.t('Open') }] : [];
+            }
             return this.selected && this.selected.isRecord === true && this.effective && this.effective.record ? this.effective.record.resolvedLinks || [] : [];
         },
         selectedLayerLabel() {

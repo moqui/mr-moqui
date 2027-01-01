@@ -1113,6 +1113,10 @@ function effectiveConfig(p) {
     // ----- record layers: each adapter's features for the initial view, cut to its limit -----
     let truncated = false
     const recordLayers = []
+    // for a map that says whose app shows it (routeApp): where a point of a layer opens, by its adapter's links
+    const urlOf = text(p.routeApp)
+        ? ec.resource.script("component://framework/service/org/moqui/maps/MapRoutes.js").firstLinkOf(text(p.routeApp))
+        : () => null
     // the view the features are read for: the one asked for (Browse's search, the view on screen), else the initial one
     const featuresExtent = extentOf(p.featuresExtent) || config.extent || WORLD
     // recordLayers false (the local-map dialog's own record read): the layers are listed, and no adapter is asked
@@ -1157,6 +1161,7 @@ function effectiveConfig(p) {
         for (const feature of given.slice(0, limit)) {
             const geometry = feature && typeof feature === "object" ? geometryOf(feature.geometry) : null
             if (!geometry) continue
+            const url = urlOf(feature.links)
             features.push({
                 type: "Feature",
                 id: layer.id + ":" + text(feature.featureId),
@@ -1164,7 +1169,8 @@ function effectiveConfig(p) {
                 properties: {
                     label: text(feature.label),
                     layerId: layer.id,
-                    precisionEnumId: text(feature.precisionEnumId) || null
+                    precisionEnumId: text(feature.precisionEnumId) || null,
+                    ...(url ? {url} : {})
                 }
             })
         }

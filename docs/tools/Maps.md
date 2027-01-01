@@ -651,6 +651,9 @@ A link to the record the map shows (every parameter one of its key fields, with 
 key no row resolves, silently; `record.links` stay as the adapter named them. A link is data, never authority: the screen
 it opens checks the user again.
 
+The points of a record layer have links too. In a map that is given a `routeApp` each has the address of the first that a row resolves
+(`properties.url` of its feature, `firstLinkOf`), and Browse offers it as Open beside the point. With no `routeApp` a layer's point is a name alone.
+
 Rows of no app resolve wherever no `routeApp` is passed, under an app's wrapper of LocalMap that sets none as much as in
 the framework's own LocalMap and Browse, so an app whose maps should link only to its own screens sets `routeApp`. BOSS
 resolves Mantle's keys itself under its mount (mr-boss `service/ironstone/shared/MapLinks.js`) and registers no rows yet.
