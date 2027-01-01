@@ -795,7 +795,9 @@ latest counts). The header, left to right (IronStone style-guide ยง2.2, design ย
   in the screen context. A kind opens its link (as `/apps/...`) in `m-shell-quick-create`, an `m-dialog` with an `m-dynamic-container`, with
   `recordEntity`, `recordId` and `recordTitle` from the screen context. An `m-form` in it with no `submit-hide-id` closes it when the answer has
   no errors (it injects `mSubmitHide`); going to another screen closes it too. A quick-create screen answers its form with JSON (messages in
-  `messageInfos`) and no `screenUrl` to stay on the page (example `Gallery/QuickNote.xml`), or with a `screenUrl` to open the new record. A
+  `messageInfos`) and no `screenUrl` to stay on the page (example `Gallery/QuickNote.xml`), or with a `screenUrl` to open the new record. With
+  `shownOn`, the paths of the pages that show what was made (`["/apps/Today/Home"]`), the page under the dialog is drawn again in place when it is
+  one of them or below one; it is never loaded anew for that. A
   message info may carry a `link` and `linkText`: `{messageInfos: [{message, type, link, linkText}]}` notifies with a button (`linkText`, "Open"
   by default) that follows it (`moqui.openLink`: an app link through `$root.setUrl`, an external one in a new window; a script that opens an
   outside address itself does it in `moqui.askOutside(url, open)`, which asks a [guarded account](../ai/Guarded-Accounts.md#links-to-other-sites) first), so a quick create can

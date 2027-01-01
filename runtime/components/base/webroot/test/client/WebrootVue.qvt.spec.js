@@ -118,6 +118,15 @@ feature("quick-create success links wait for modal hide and refusals keep the dr
             vm.quickCreateShow=true;closeFrame.isShown=false;
             await closeMethods.hide.call(closeFrame);return closeFrame.hideResolvers.length === 0 && !vm.quickCreateShow
         }), true)
+        // The page under the dialog is drawn again in place when the answer names it, once the dialog is gone, and for no other page.
+        assert.deepEqual(page.evaluate(async () => {
+            const drawn=[];moqui.inPlace.again=(root,done,alone,unasked)=>drawn.push([root===vm,unasked]);
+            vm.currentLinkUrl='/qapps/Today/Home?view=mine';vm.getLinkPath=url=>url.replace(/^\/apps\//,'/qapps/');
+            for(const shownOn of [['/apps/Chores/MyChores','/apps/Today/Home'],['/apps/Today'],['/apps/Tod'],['/apps/Chores/MyChores'],null]){
+                vm.$refs.noteForm.answerTold=false;vm.$refs.noteForm.handleResponse({shownOn});await new Promise(done=>setTimeout(done));
+            }
+            return drawn;
+        }), [[true,true],[true,true]])
     },
 })
 

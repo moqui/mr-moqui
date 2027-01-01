@@ -1924,6 +1924,14 @@
             if (rootVm_.reloadSubscreens) rootVm_.reloadSubscreens();
             return false;
         },
+        // For an answer that names the pages that show what was made (shownOn: paths as /apps/Today/Home), as that of a dialog over any page (the + menu): the
+        // page under it again in place, when it is one of them or below one. It is never loaded anew for that, and no other is gone to.
+        shownOn(rootVm_, paths) {
+            const pathOf = (url) => moqui.parseHref(url).path;
+            const here = pathOf(inPlace.here(rootVm_));
+            const isHere = (path) => { const at = pathOf(rootVm_.getLinkPath(path)); return here === at || here.startsWith(at + "/"); };
+            if (Array.isArray(paths) && paths.some(isHere)) inPlace.again(rootVm_, null, false, true);
+        },
         // what is in vm and loads its own data: chatter, files, a container
         panels(vm) {
             Object.values(vm.$root.activeContainers || {}).forEach((one) => {
@@ -4947,6 +4955,7 @@
                 // A closing modal still owns its focus and hit targets. Offer actionable success messages once it is gone.
                 if (hidden && typeof hidden.then === "function") hidden.then(showMessages);
                 else showMessages();
+                if (good && hidden && resp && resp.shownOn) Promise.resolve(hidden).then(() => inPlace.shownOn(this.$root, resp.shownOn));
                 if (wizard) wizard.stepAnswered(this, resp);
                 if (!moqui.responseHasErrors(resp)) this.$emit("submitted", resp);
                 moqui.formAnswered(this, { ok: !moqui.responseHasErrors(resp), json: moqui.isPlainObject(resp) ? resp : null, status: 200 });
