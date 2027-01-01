@@ -504,6 +504,10 @@ pub(super) const MOQ_ASKS: &[(&str, &str)] = &[
         "release-known-issues",
         "it writes what a project's public issues say into a file of the release",
     ),
+    (
+        "signing",
+        "it writes the settings that release builds are signed by, and may make the key",
+    ),
     ("trust-dev-cert", "it changes which certificates this machine trusts"),
     (
         "import-rehearsal",

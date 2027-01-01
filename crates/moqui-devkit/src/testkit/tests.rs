@@ -936,7 +936,7 @@ fn template_specs_run_with_no_entity_facade() {
     let _entered = context.enter();
     for (name, count) in [
         ("ScreenHtml", 16),
-        ("ScreenQvt", 20),
+        ("ScreenQvt", 21),
         ("DatePeriod", 8),
         ("FieldTitle", 6),
     ] {
