@@ -233,7 +233,8 @@ fn a_prompt_dropped_inside_an_image_goes_no_further() {
 /// `ml/qwen4.js`, whose call with a `stop_after` ends at that step, as a caller that goes away does. With `beside` another
 /// conversation runs with the call, whose later piece has an object that only looks like an image; with `wrote`, tokens
 /// the model is made to write before `next` is asked in the same conversation, and alone; with `thought_end`, the token
-/// that ends the thought its reply begins in.
+/// that ends the thought its reply begins in, and with `seeds` too, a call for each of them, all in the same steps, with the
+/// tokens of each that were chosen by themselves.
 const SCRIPT: &str = r#"
 return Object.assign({}, M, {
     start: undefined,
@@ -265,6 +266,20 @@ return Object.assign({}, M, {
         }
         // a thought that the prompt opens and this token ends, as the tiny vocabulary has no think tokens
         if (opts.thought_end) Object.assign(model, {think_open: 256, think_close: opts.thought_end})
+        if (opts.seeds) {
+            const jobs = opts.seeds.map(seed => M.start(model, messages, Object.assign({}, opts, {seed}), () => true))
+            const alone = jobs.map(() => 0)
+            jobs.forEach((job, i) => {
+                const logits = job.ctx.logits
+                job.ctx.logits = function () {
+                    alone[i]++
+                    return logits.call(this)
+                }
+            })
+            const got = jobs.map(() => null)
+            while (got.includes(null)) M.step(model, jobs).forEach((r, i) => (got[i] = got[i] || r))
+            return say(got.map((r, i) => Object.assign({alone: alone[i]}, r)))
+        }
         let steps = 0
         const stop = opts.stop_after
         const job = M.start(model, messages, opts, t => (stop && steps >= stop ? false : onToken(t)))
@@ -655,6 +670,45 @@ fn a_schema_holds_from_the_thoughts_end() {
         assert_eq!(result["finish"], "stop", "{result}");
         ended += 1;
         if ended == 3 {
+            return;
+        }
+    }
+    panic!("{ended} thoughts ended");
+}
+
+/// Calls held to a schema think in the same steps, none of it drafted, and each one's reply is held to the schema by itself
+/// from its own thought's end on.
+#[test]
+fn schemas_replies_think_together() {
+    let dir = scratch("thoughts");
+    let (_engine, session) = session_of(&dir, 3);
+    let mut ended = 0;
+    for round in 0..20 {
+        let options = json!({"thought_end": u32::from(b'A'), "seeds": [round * 3, round * 3 + 1, round * 3 + 2],
+            "temperature": 1.5, "max_tokens": 600, "mtp_drafts": 2, "schema": {"enum": ["spam", "ham"]}});
+        let request = Request::Generate {
+            messages: json!([{"role": "user", "content": "classify"}]),
+            options,
+            images: Vec::new(),
+        };
+        let Some(Event::Done(Ok(Response::Generated { result, .. }))) = session.send(request).last() else {
+            panic!("no reply")
+        };
+        let replies: Vec<Value> = serde_json::from_str(result["text"].as_str().unwrap()).unwrap();
+        assert_eq!(replies.len(), 3);
+        for reply in replies {
+            let count = |field: &str| reply["usage"][field].as_u64().unwrap();
+            // the thought's tokens came from the shared step, the schema's each from its own mask
+            assert_eq!(reply["alone"], count("output") - count("reasoning"), "{reply}");
+            assert_eq!(reply["mtp"]["drafted"], 0, "{reply}");
+            let text = reply["text"].as_str().unwrap();
+            if let Some((_, after)) = text.split_once('A') {
+                assert!(["\"spam\"", "\"ham\""].contains(&after.trim_start()), "{text:?}");
+                assert_eq!(reply["finish"], "stop", "{reply}");
+                ended += 1;
+            }
+        }
+        if ended >= 3 {
             return;
         }
     }

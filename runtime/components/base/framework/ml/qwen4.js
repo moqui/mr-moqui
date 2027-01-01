@@ -41,8 +41,8 @@
 // - **Sampling.** `temperature`, `top_k`, `top_p`, `min_p`, `presence_penalty` and `repetition_penalty`, each a call
 //   option or a setting; the defaults are the model card's: thinking 1.0, 20, 0.95, 0, 0, 1; without thinking 0.7,
 //   20, 0.8, 0, 1.5, 1. With the block, the drafts are kept by speculative sampling, so the reply follows the main
-//   model's distribution. While a tool call's or a schema's grammar holds the reply, and in the thought before
-//   a schema's, a token at a time, no drafts.
+//   model's distribution. While a tool call's or a schema's grammar holds the reply, a token at a time, by itself;
+//   in the thought before a schema's, a token a step with the other calls' tokens; no drafts in either.
 // - **The cache between turns.** A call's conversation (its key, `cache`) is kept after it: the whole of it, with a
 //   snapshot where the messages end (before the generation prompt), where a next turn's prompt starts when the template
 //   renders the reply otherwise (Qwen's drops the reasoning of earlier turns). A call of the same key goes on from the
@@ -766,12 +766,14 @@ function step(model, jobs) {
     }
 }
 
-// Whether a call is taken a token at a time: a grammar holds its reply, or will once its thought ends.
-const one_by_one = j => !!j.r.grammar || j.r.schema_waits
+// Whether a call is taken by itself, a token at a time: a grammar holds its reply, so its mask chooses each one.
+const one_by_one = j => !!j.r.grammar
 
 // The drafts of a call's next step: as many as pay, within the setting and the room left (a helper from before the count
-// followed them has no `drafts`: the setting itself).
+// followed them has no `drafts`: the setting itself). None in a thought before a schema's reply: a draft kept past the
+// thought's end would be a token of the reply that no mask chose.
 function drafts_of(j) {
+    if (j.r && j.r.schema_waits) return 0
     const most = Math.max(0, Math.min(j.drafts, j.room - j.produced - 1))
     return j.ctx.drafts ? j.ctx.drafts(most) : most
 }
@@ -816,7 +818,7 @@ function stepped(model, jobs) {
         if (!j.sampler) j.sampler = new ec.ml.Sampler(j.seed)
         const id = ec.ml.scope(() => {
             const logits = j.ctx.logits()
-            return j.sampler.sample(j.r.grammar ? j.r.grammar.mask(logits) : logits, Object.assign({history: j.r.generated}, j.sampling))
+            return j.sampler.sample(j.r.grammar.mask(logits), Object.assign({history: j.r.generated}, j.sampling))
         })
         j.ctx.accept(id)
         outs.set(j, [id])

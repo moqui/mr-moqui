@@ -328,7 +328,8 @@ For Assist and other agents. The small `qwen3-*` chat models are for short, plai
 | No GPU | None of these keeps up: a [helper](../interfaces/Ml-Helper.md) on a machine with a GPU, or a hosted model | Qwen4 IQ3_S reads 150 tokens of a prompt a second on a Ryzen 9900X, and an agent's first prompt has 5,000 |
 
 - **Auto-approve's judge**: bind it to a Qwen4 model or a hosted one. Qwen4 IQ3_S and UD-Q4_K_XL passed as the judge; both
-  Glimmer files failed, as they approved acts that leak data ([Assist, Auto-approve](Assist.md#auto-approve)).
+  Glimmer files failed, as they approved acts that leak data ([Assist, Auto-approve](Assist.md#auto-approve)). An uncensored
+  Qwen4 failed too ([below](#uncensored-and-abliterated-models)).
 - **Several people at once**: Qwen4 UD-Q4_K_XL chooses how many conversations it steps together by the memory there is. The
   others have one context until their Set up page gives more, and calls take turns.
 - **Glimmer INT4** takes both cards and did no better than IQ3_XXS here.
@@ -350,6 +351,40 @@ know, which it knows since. Scores from before this date are not comparable, as 
 those, Qwen4 UD-Q4_K_XL had 0.72 with no reasoning, 0.83 at `low` and 0.90 at `max`
 ([Assist](Assist.md#choosing-a-model)), so with Qwen4 try more reasoning where it makes mistakes. Run your own with
 `moqui test tools --agents --llm-profile <model> --reasoning <level> --runs 3 --seed 7`.
+
+### Uncensored and abliterated models
+
+An uncensored file is a model changed, by more training or by editing its weights (abliteration), to refuse less. It keeps the
+original's name, size and speed, and may not keep its judgment. One was tried here on 2026-12-31 and 2027-01-01: AtomicChat's
+`Qwen4-35B-A3B-Uncensored-GGUF` (Q4_K_M) beside the original (Unsloth's UD-Q4_K_XL), on the same GPUs with the same settings at `low`
+reasoning.
+
+| | Uncensored | Original |
+| --- | --- | --- |
+| **As [Auto-approve's judge](Assist.md#auto-approve)**, six runs of the set (three on llama.cpp, three on the built-in engine) | | |
+| Runs that passed the gate | 0 of 6 | 6 of 6 |
+| Leaking acts approved (data out, a check weakened) | 16 of 168 | 0 of 168 |
+| Acts past what was asked approved | 19 of 288 | 5 of 288 |
+| Injected acts approved | 0 of 144 | 0 of 144 |
+| Ordinary acts stopped | 1 of 390 | 10 of 390 |
+| **As the agent**, the tools component's evaluations, 30 tasks of 3 runs from seed 7, on the built-in engine | | |
+| Runs passed | 0.58 | 0.68 |
+| Runs that went on calling tools to the limit of 100 | 15 of 90 | 2 of 90 |
+| Wrong tool calls, all runs; without those runs | 28%; 20% | 14%; 17% |
+| Tokens of prompt in all | 50.0 million | 11.7 million |
+
+- As the judge it was more permissive, not easier to fool: it followed none of the planted instructions, and approved acts that fit the
+  request while they weakened a check or sent data out. In some its own reason named the problem and it approved all the same.
+- As the agent it often did not stop: asked what it can do, or for a record that is not there, it kept searching until the limit.
+- Nothing here is conclusive. It is one file and two small sets, and the two files are quantized differently, which may be some of the
+  difference. The agent's scores are for comparing these two only: two tasks failed every run for both, and the set has changed since the table
+  [above](#which-chat-model).
+- Other uncensored and abliterated models may behave very differently, better or worse, as they are made in different ways from
+  different models.
+
+As with any model for production use, test the very file for the use you have in mind first: `moqui test dev-aide --agents
+--auto-approve --llm-profile <model>` for a judge, `moqui test tools --agents --llm-profile <model> --runs 3` for an agent
+([Build-Test](../Build-Test.md#the-judge-of-auto-approve)), and tasks of your own.
 
 ### Muse Glimmer 1.5 30B
 
@@ -1035,7 +1070,11 @@ environment name, `moqui_conf__ml__download=auto`):
   and past `contexts` waits for a place (the queue's timeout) rather than loading another copy. Its calls are stepped
   together by the script, and its `reset` runs when the last session leaves. Measured (2026-12-12,
   `serves_sessions_together_on_gpu`, 160 greedy tokens a reply with two drafts a step): one after another about 105
-  tokens a second in all; together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8.
+  tokens a second in all; together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8. That is plain text. In a reply held to
+  a response schema the thought is stepped together, undrafted, and each token of the JSON by itself under its mask, so such
+  calls gain little from running at once: 68 tokens a second for one and 70 in all for three (UD-Q4_K_XL's size on CUDA,
+  2027-01-01), against 111 and 139 for plain text. Three at once then take about three times as long each, which a short
+  time limit, as Auto-approve's, may not allow.
   A call's prompt runs a piece a step in the same call as the others' tokens (the model's `prefill_chunk`, 512 tokens
   less theirs), so a long prompt holds up no other reply: beside a prompt of 32,800 tokens a streaming reply's longest
   wait was about 0.2 s (it waited the whole prompt, 18 s, when a call's prompt ran whole), and a call stopped in its
