@@ -34,8 +34,9 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   gets a placeholder page.
 - **`client-conf.xml`**: the build's `<client-conf>`, read at build time. `MOQUI_CLIENT_CONF` names another file
   (absolute, or relative to this crate), so a build can use its own conf with no change to a tracked file.
-- **The version** is this crate's (`Cargo.toml`), which `./moq android` passes to the Tauri CLI; release signing and
-  Google Play are in [Build-Test](../../docs/Build-Test.md#release-builds-and-google-play).
+- **The version** is this crate's (`Cargo.toml`), which `./moq android` passes to the Tauri CLI; release builds are in
+  [Build-Test](../../docs/Build-Test.md#release-builds), and signing one of your own, and Google Play, in
+  [Signed-Builds](../../docs/Signed-Builds.md#android). The project's own are development builds.
 - **Tauri** 3.0.0-alpha.7, the desktop app's, on `tauri-runtime-wry`. The TLS verifier is
   `rustls_platform_verifier::android::init_with_env` in the app's setup, its Kotlin component a Maven artifact in
   `gen/android/app/build.gradle.kts`; when it fails the app makes no request and answers from the store.
@@ -45,7 +46,7 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   on each build.
 - **Firebase** (native push) is in the build only with `gen/android/app/google-services.json`, the Firebase
   project's, which git ignores; without it FCM is off and the app still builds. It is for custom builds: the project's own
-  have none ([Build-Test](../../docs/Build-Test.md#release-builds-and-google-play)). Debug builds take a ring from adb
+  have none ([Build-Test](../../docs/Build-Test.md#release-builds)). Debug builds take a ring from adb
   (`DebugRingReceiver`, [Mobile-Client](../../docs/ui/Mobile-Client.md#the-incoming-call-mt2)). The chat's pushes are
   sealed to each account's own push keys and shown by Kotlin with no WebView; UnifiedPush (a phone without Google Play)
   is always in ([Chat
@@ -69,7 +70,7 @@ Needs the Android SDK, a JDK 17 or later, the Tauri CLI of the desktop app and t
 ./moq android emulator                        # start the moqui-36 AVD in a hidden window (--window shows it)
 ./moq android dev                             # build, install and run on the emulator, or on a phone over adb
 ./moq android build --target x86_64 --apk     # a debug APK under gen/android/app/build/outputs/apk
-./moq android build --release                 # a signed AAB and APKs, with MOQUI_ANDROID_KEYSTORE and the rest set
+./moq android build --release                 # an AAB and APKs, with the development key or your own (./moq signing)
 adb reverse tcp:8080 tcp:8080                 # the loopback HTTP server from Build-Test as the app's http://localhost:8080
 adb logcat -s moqui-mobile                    # the app's log
 ```
@@ -78,13 +79,14 @@ adb logcat -s moqui-mobile                    # the app's log
 
 One build can open one app as its home: `start-path` in the build's `<client-conf>`
 ([Desktop-Client](../../docs/ui/Desktop-Client.md#device-modes-and-client-conf)). A second APK, with its own package id,
-name and icon, installs beside the main app. Set these when you build:
+name and icon, installs beside the main app. Set these when you build, in the environment or, for the id, the name, the
+icon and the signing key, in the settings file of [`./moq signing`](../../docs/Signed-Builds.md#set-it-up):
 
 | Variable | What |
 |---|---|
 | `MOQUI_CLIENT_CONF` | the build's client-conf file, with `start-path` (for example `/apps/feed`) |
 | `MOQUI_ANDROID_APP_ID` | the Android `applicationId` (default `org.moqui.mobile`) |
-| `MOQUI_ANDROID_APP_LABEL` | the name under the icon and in the task list (default the `app_name` string) |
+| `MOQUI_ANDROID_APP_LABEL` | the name under the icon and in the task list (default the `app_name` string in a debug build; in a release build "MR Moqui Dev" with a development key, else "MR Moqui") |
 | `MOQUI_ANDROID_RES` | an Android `res` directory that overrides the main one, for the launcher icon (`mipmap-*/ic_launcher*`) |
 | `MOQUI_ANDROID_EXTENSION` | a directory of native code and assets built into the app, absolute path (none by default; [A native extension](#a-native-extension)) |
 | `MOQUI_ANDROID_LINK_HOSTS` | web hosts whose links the app opens, apart by commas (none by default; [Links to the app](#links-to-the-app)) |
@@ -183,7 +185,7 @@ have JVM tests (`ShareRules`, `AutofillRules`); it has not yet run on a device (
 
 ## The phone APK
 
-A second build, a direct download and not on Google Play: the default APK plus the phone's SIM texts as Android's
+A second build, a direct download and not for Google Play: the default APK plus the phone's SIM texts as Android's
 default SMS app and the app as its default phone app ([Comms-Messaging2 §2, §3](../../plans/archive/Comms-Messaging2.md)).
 Their Android parts are the libraries of two plugin crates, [tauri-plugin-sim-sms](../tauri-plugin-sim-sms/README.md)
 and [tauri-plugin-sim-dialer](../tauri-plugin-sim-dialer/README.md), members of this workspace and optional
@@ -196,8 +198,8 @@ The shell's `sim_*` commands are in every build and answer `{unavailable: true}`
 ./moq android build --release --phone         # a release makes both: build --release, then this
 ```
 
-It uses the "Another app" variables (`MOQUI_ANDROID_APP_ID`, `MOQUI_ANDROID_APP_LABEL`, defaulting to the phone APK's),
-so it installs beside a Play copy of the default APK, whose id (`MOQUI_ANDROID_DEFAULT_APP_ID`, default
+It takes `MOQUI_ANDROID_PHONE_APP_ID` and `MOQUI_ANDROID_PHONE_APP_LABEL`, else the "Another app" variables
+(`MOQUI_ANDROID_APP_ID`, `MOQUI_ANDROID_APP_LABEL`, defaulting to the phone APK's), so it installs beside the default APK, whose id (`MOQUI_ANDROID_DEFAULT_APP_ID`, default
 `org.moqui.mobile`) it looks for. Native push needs a client for `org.moqui.phone` in `google-services.json` too.
 
 ## Speech on this device

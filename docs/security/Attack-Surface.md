@@ -1,5 +1,8 @@
 # Attack surface of mr-moqui
 
+> This is the project's own reading of its own code. Nobody outside the project has certified any of it, and it is no
+> assurance: it is here for you to check ([What we do not claim](../../SECURITY.md#what-we-do-not-claim)).
+
 This is a map of the HTTP routes, screens, REST, WebSockets, and the other listeners in this repository. It is for operators, security researchers, and review of this repository. It records what can be reached. It is not a vulnerability report, and it is not a WAF. Proof of the controls lives in [Proof-Tests.md](Proof-Tests.md). Every way to sign in is in [Sign-In-Pathways.md](Sign-In-Pathways.md), and the life of each credential in [Credentials.md](Credentials.md).
 
 The map is in several files, one for each area: the [table below](#the-files). The framework's files come first. Application components (mr-boss, mr-home, mr-marble, mr-pass, mr-three, and the Mantle services they reach) have their own files; an application's surface is recorded there, never in a framework file.

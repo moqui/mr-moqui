@@ -127,7 +127,8 @@ pub trait ShellHost: Send + Sync {
     /// A name for this device in the user's device list.
     fn device_name(&self) -> String;
 
-    /// The redirect URI of an SSO hand-back to this app (`moqui_client::sso::DESKTOP_REDIRECT` or `MOBILE_REDIRECT`).
+    /// The redirect URI of an SSO hand-back to this app (`moqui_client::sso::DESKTOP_REDIRECT`, or the one of a desktop
+    /// app with an identifier of its own, or `MOBILE_REDIRECT`).
     fn sso_redirect(&self) -> &'static str;
 
     /// An SSO sign-in starts: the app makes sure the OS hands its redirect back to it.

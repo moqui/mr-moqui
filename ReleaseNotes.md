@@ -7,8 +7,14 @@ MR Moqui 0.1.0 is the first release of the Moqui Framework rebuilt in Rust. The 
 and templates and an embedded Postgres, in one binary that serves the web client, the terminal UI and the desktop and
 Android apps. It is released with the MR series of components, each at 0.1.0: mr-mantle, mr-marble, mr-boss, mr-pass,
 mr-home, mr-three and mr-l10n, and the mr-gpl-helper program. mr-home has the first of its apps, Today, Household,
-Commons, Comms, Home Lab, Maps and Media; the rest of it is design. mr-three is built: [its release notes](https://github.com/moqui/mr-three/blob/master/ReleaseNotes.md)
+Commons, Comms, Home Lab, Maps, Media and Chores; the rest of it is design. mr-three is built: [its release notes](https://github.com/moqui/mr-three/blob/master/ReleaseNotes.md)
 say what to set up and what is off. No security review has read these two.
+
+It is a framework, and applications to start from and change, for you to make your own
+([Customizing](docs/dev/Customizing.md)). No institution stands behind it and nothing here is an assurance that it is fit or safe
+for your use ([Read this first](README.md#read-this-first), [What we do not claim](SECURITY.md#what-we-do-not-claim)). The
+builds of this release are development builds with no production signature; for a signed app, sign your own
+([Signed-Builds](docs/Signed-Builds.md)).
 
 What this release includes is recorded in these files, starting with the README's feature overview:
 
@@ -20,8 +26,8 @@ What this release includes is recorded in these files, starting with the README'
   with the component and repository renames
 - [docs/Run-Deploy.md](docs/Run-Deploy.md) and [docs/Build-Test.md](docs/Build-Test.md): running and deploying it;
   building it, its packages and their features, and its tests
-- [docs/security/proofs/README.md](docs/security/proofs/README.md): where the framework stands against OWASP ASVS 5.0,
-  requirement by requirement, with the proofs that show it
+- [docs/security/proofs/README.md](docs/security/proofs/README.md): the project's own reading of the
+  framework against OWASP ASVS 5.0, requirement by requirement, with tests you can run to check it
 - [plans/README.md](plans/README.md): the index of the designs; [plans/archive/](plans/archive/) holds the design of
   each built feature
 - [plans/Remaining-Work.md](plans/Remaining-Work.md), [plans/Testing-Needed.md](plans/Testing-Needed.md) and

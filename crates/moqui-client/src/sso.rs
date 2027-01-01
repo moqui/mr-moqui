@@ -28,6 +28,7 @@ use sha2::Digest;
 use crate::http::{client, form_body, reason};
 
 /// The desktop app's redirect URI, as the server allows it by default (`webapp-list/webapp[webroot]@app-redirect-uris`).
+/// An app built with an identifier of its own has its own (crates/moqui-desktop/src/os/links.rs).
 pub const DESKTOP_REDIRECT: &str = "org.moqui.desktop:/sso";
 
 /// The mobile app's redirect URI (its Android intent filter), allowed by the server by default too.

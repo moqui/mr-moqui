@@ -923,23 +923,13 @@ load only when the tray's Developer tools makes the node a dev instance. The bun
 `tauri-cef` cache, as `notices/chromium-credits.html` (`target/desktop-notices`). The checks on installed bundles are in
 [Mobile-Desktop-Exit-Checks](../plans/Mobile-Desktop-Exit-Checks.md).
 
-Signing and updates are on when their variables are set, else the bundles are unsigned (the macOS app signed ad hoc)
-with no updater; `./moq help desktop` lists them:
+A build is a development build, with no production signature (the macOS app is signed ad hoc) and no updater, unless it
+is given keys: how to sign and distribute one of your own, with its own id and name, is in
+[Signed-Builds](Signed-Builds.md). Whatever signs it:
 
-- **macOS signing:** `APPLE_SIGNING_IDENTITY`, or `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` (a base64
-  .p12). The Tauri CLI signs the app, the sidecar and the CEF helpers with the hardened runtime and
-  `entitlements.plist`. With neither, they are signed ad hoc, without the hardened runtime: an app with no signature of
-  its own does not verify, and macOS calls a downloaded one damaged. The build checks that the signature verifies.
 - **The dmg on macOS:** Finder lays out its window, so the build (and `./moq release-archives`, at its start) asks for the
   terminal's permission to control Finder; `CI=true` makes a dmg with a plain window and does not ask. The `.app` stays
   in `target/release/bundle/macos` with `--bundles dmg` too, for the build's checks.
-- **Notarization:** `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password) and `APPLE_TEAM_ID`, or `APPLE_API_KEY` and
-  `APPLE_API_ISSUER` (and `APPLE_API_KEY_PATH`). `./moq` checks that each set is complete.
-- **Updates:** `MOQUI_DESKTOP_UPDATER_PUBKEY` (the public key of `cargo tauri signer generate`, or its file) and
-  `MOQUI_DESKTOP_UPDATER_ENDPOINT` (https URLs, separated by spaces) add `plugins.updater` and
-  `createUpdaterArtifacts` to the config; both or neither. `TAURI_SIGNING_PRIVATE_KEY` (the key or its file) and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` sign the artifacts. An AppImage, a macOS app and a Windows installer update in
-  place; an app installed from a Flatpak, a `.deb` or an `.rpm` opens the release page instead, whatever the build has.
 
 On Linux, `./moq desktop build` sets `STRACE_MODE=0` so quick-sharun does not start a node and its Postgres to
 discover libraries while bundling. The bundler creates the AppImage, and `./moq` makes it again without the bundler's
@@ -1026,37 +1016,27 @@ forever. With no display (no GUI session on macOS) `./moq android emulator` fall
 `./moq android dev` refuses such an emulator; build an APK and `adb install` it instead. Every adb call names the
 emulator's serial, so a phone connected too is no trouble.
 
-#### Release builds and Google Play
+#### Release builds
 
 A release's download is the mobile APK (`build --release --apk`, [Release archives](#release-archives)); the phone APK
-(`build --release --phone`, a direct download, not for Google Play; `google-services.json` needs a client for
-`org.moqui.phone`) is built from source. `./moq android build --release` makes an AAB and APKs for each target (`--target aarch64` for phones, `--apk` or
+(`build --release --phone`, a direct download, not for Google Play) is built from source. `./moq android build --release` makes an AAB and APKs for each target (`--target aarch64` for phones, `--apk` or
 `--aab` for one), minified by R8 (`gen/android/app/proguard-rules.pro` and wry's rules keep what Rust calls through
 JNI). The version name is the crate's version (`crates/moqui-mobile/Cargo.toml`, passed as the Tauri config's
-`version`) and the version code major·1000000 + minor·1000 + patch, so each release raises the crate's version. As
-for the desktop, signing is on when its variables are set, else the build is unsigned, with a warning (an unsigned APK
-does not install, and Play takes only a signed AAB):
+`version`) and the version code major·1000000 + minor·1000 + patch, so each release raises the crate's version. A
+prerelease version (`0.2.0-rc1`) has its release's version code, so it is built only as an APK (`--release --apk`),
+never as a bundle for Play.
 
-- `MOQUI_ANDROID_KEYSTORE`: the upload key's keystore (`.jks` or `.p12`), an absolute path, kept out of git.
-- `MOQUI_ANDROID_KEYSTORE_PASSWORD` and `MOQUI_ANDROID_KEY_ALIAS`; `MOQUI_ANDROID_KEY_PASSWORD` when the key's
-  password is not the store's. Each password can instead be a file's first line (`MOQUI_ANDROID_KEYSTORE_PASSWORD_FILE`,
-  `MOQUI_ANDROID_KEY_PASSWORD_FILE`). `./moq` checks that the set is complete.
+It is signed with this machine's development key, which the first such build makes, and named "MR Moqui Dev", unless it
+is given a production key and an id of its own ([Signed-Builds](Signed-Builds.md#android)). Android installs no update
+signed by another key, so the APK of another machine installs only once the one on the phone is removed, with its data.
 
-A release build runs Gradle with no daemon (`-Dorg.gradle.daemon=false`), so no process is left with the passwords
-in its environment. A prerelease version (`0.2.0-rc1`) has its release's version code, so it is built only as an APK
-(`--release --apk`), never as a bundle for Play.
-
-**A test release's APK** is signed with a throwaway key and has an id of its own, `MOQUI_ANDROID_APP_ID=org.moqui.mobile.rc`
-with `MOQUI_ANDROID_APP_LABEL="MR Moqui Test"`, so it installs beside the real app (not `org.moqui.mobile.test`, which is
-the instrumented tests' package). Android installs no update signed by
-another key: under the default id, the real release would not install until the test one is removed, with its data. Keep
-the key until the last test release, so each one updates the one before.
+**A test release's APK** has an id and a key of its own, so that it installs beside the other app and each one updates the
+one before: `MOQUI_ANDROID_APP_ID=org.moqui.mobile.rc` (not `org.moqui.mobile.test`, the instrumented tests' package),
+`MOQUI_ANDROID_APP_LABEL="MR Moqui Test"`, and the test releases' keystore, whose certificate says "not a release key"
+([Signed-Builds](Signed-Builds.md#android)). Keep that key until the last test release.
 
 ```sh
-keytool -genkeypair -keystore ~/keys/moqui-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
-read -rs -p 'Keystore password: ' MOQUI_ANDROID_KEYSTORE_PASSWORD && export MOQUI_ANDROID_KEYSTORE_PASSWORD
-MOQUI_ANDROID_KEYSTORE=~/keys/moqui-upload.jks MOQUI_ANDROID_KEY_ALIAS=upload \
-    ./moq android build --release --target aarch64 --aab
+./moq android build --release --apk
 MOQUI_MOBILE_APK=crates/moqui-mobile/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk \
     scripts/android-smoke.sh   # a release APK for x86_64 on the emulator: R8 kept the JNI classes, the shell loads
                                # (adb uninstall org.moqui.mobile first if a debug build, signed by another key, is on it)
@@ -1085,67 +1065,13 @@ project's own builds never have it, and `./moq release-archives` refuses the fil
 from an app on the phone such as ntfy ([Mobile-Client](ui/Mobile-Client.md#chat-notifications)). A build with Firebase
 takes UnifiedPush only when the user picks it.
 
-In the Play Console, once:
-
-- **Play App Signing:** Google holds the app's signing key; the keystore above is the upload key, which Google can
-  reset if it is lost. Register its certificate when the app is created, and keep the keystore and its passwords out
-  of the repository.
-- **The target SDK:** `targetSdk` in `gen/android/app/build.gradle.kts` (37); Play requires a recent one for new
-  apps and updates each August.
-- **Declarations:** the full-screen intent (`USE_FULL_SCREEN_INTENT`, for an incoming call: a calling app), the
-  foreground service of type `phoneCall` (`FOREGROUND_SERVICE_PHONE_CALL`, an ongoing call the user answered), each
-  with a short video or description of the incoming call, and the foreground service of type `location`
-  (`FOREGROUND_SERVICE_LOCATION`, `LocationShareService`): a live location share the user starts in Maps with its
-  audience and end, sent while it lasts with a notification and Stop, started only from the app in front, with a short
-  video of a share started, its notification and Stop. The app declares `ACCESS_BACKGROUND_LOCATION` and asks for it
-  only after a share has started, so that the share goes on after the phone or the service restarts: Play's background
-  location declaration applies, with a video of that request ([Mobile-Client, Live
-  location](ui/Mobile-Client.md#live-location)).
-- **Privacy policy:** [docs/Privacy.md](Privacy.md), at its GitHub address, which the app's account menu and sign-in
-  open (plans/archive/Security-Review.md SEC-CLI-122).
-- **Data safety**, from the merged manifest's permissions (`app/build/intermediates/merged_manifest/release/`, which
-  has the libraries' too): the app keeps on the device, not shared with anyone but the user's own server, chat
-  messages and mail (each account's store, for offline use), contacts' names in them, files attached, and a device key
-  (a credential, sealed by the Android Keystore); the microphone (`RECORD_AUDIO`) records calls and voice notes, sent
-  to the user's server, and dictation, turned into text on the phone where the user downloaded a model for it and
-  otherwise sent to the user's server for that; the camera (`CAMERA`) is for video calls and the photos and videos the
-  user takes; photos and videos the user takes or picks to send, and the precise or approximate location of a place
-  the user shares, go to the user's server; location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`,
-  `ACCESS_BACKGROUND_LOCATION`) is collected while a live share the user started is on, also with the app in the
-  background under its notification, and sent to the user's server, which shows it to the people the user chose for
-  that share until its end (shared: with them, by the user's act; not kept by the server past the share unless the
-  user keeps its trail): precise location for an exact share, approximate for an approximate share (the app asks for
-  approximate location only for it; where the user allowed precise location, for an exact share or a chat place, the
-  phone's fix is precise, and the server rounds it to about 1 km before it is stored or shown, so declare precise
-  location as collected whenever precise is asked for at all); the device's name in the user's device list and as a
-  chat encryption device, which room members see, is the phone's model; the phone's contacts (`READ_CONTACTS`) are
-  read on the phone to search the dialer and to name and picture who texts or calls, and are not sent for that (a
-  number the user picks to text or call is); only when the user turns the contacts sync on, the app writes the contact
-  books of the user's server to the phone under an account of its own (`WRITE_CONTACTS`) and sends what is added,
-  changed or deleted under that account back to the user's server (names, numbers, addresses, photos: declare contacts
-  as collected, optional), never the phone's other contacts; `READ_PHONE_NUMBERS`, on Android 12 to 14 alone, tells
-  the app whether its calling account is turned on: it reads no phone number with it and sends nothing; a mesh radio
-  of the user's own (`BLUETOOTH_SCAN`, declared `neverForLocation`, and `BLUETOOTH_CONNECT`; before Android 12 a scan
-  needs `ACCESS_FINE_LOCATION`) is looked for and connected to when the user adds one: what the scan finds stays on
-  the phone, and with no network the text of chat messages goes by the radio to the server's radio, or to the other
-  person's in a chat of two, encrypted by the radios and not by TLS; with Send my position as this radio's advert on
-  (off by default), the position of a live share goes out by the radio too, to every radio in reach; it shows
-  notifications (`POST_NOTIFICATIONS`); from Android 17 it asks to use the local network (`ACCESS_LOCAL_NETWORK`, of the
-  Nearby devices group) when the user signs in to a server there, adds a Wi-Fi mesh radio, or the server's internet name
-  cannot be reached and the app looks for it on the network: what it finds there stays on the phone but for the
-  connection to the user's own server or radio; with Firebase, the FCM token goes to the user's server and Google; with a
-  UnifiedPush distributor, that app gets an endpoint for each account under a random name; pushes are sealed to the
-  account's keys; a build with `MOQUI_ANDROID_TELEMETRY_KEY` sends crash logs and diagnostics (crashes, ANRs, slow frames)
-  and, at the level `interaction`, rage and dead taps on native buttons (app interactions) to the user's server or the
-  build's `MOQUI_ANDROID_TELEMETRY_ENDPOINT`: declare both as collected, optional, for analytics, and as shared when the
-  endpoint is another's ([Mobile-Client, Telemetry](ui/Mobile-Client.md#telemetry)); a build without the key sends none. The WebView sends no metrics (`MetricsOptOut`) and keeps Android's Safe Browsing. Data in transit is
-  encrypted (TLS); the user can delete it by signing out on a shared device or removing the account. No backup is made
-  (`allowBackup` off).
-- **Remote code:** the app shows the user's server's screens in its WebView; whether that is fine under Play's device
-  and network abuse policy is a decision for the release ([Mobile-Desktop §9](../plans/archive/Mobile-Desktop.md), Android,
-  open).
+Google Play, and what its console asks of an app built from this code, are in
+[Signed-Builds](Signed-Builds.md#google-play).
 
 ## The moq script
+
+To *moq* (it rhymes with "woke") is to make something your own by customizing or extending it, which is what MR Moqui is
+for ([Moq your apps](dev/Customizing.md)), and the script is named for it.
 
 The `./moq` script runs the built binaries in place and replaces the Java Moqui Gradle tasks: run, load, save and reload
 of the database, clean, OpenSearch, Chromium for PDF, git across all repositories, and component get, create and zip.
@@ -1460,9 +1386,9 @@ from the source archive or a clone. `./moq release-archives` makes them on the m
 | `mr-moqui-<version>.cdx.json` | Linux x86-64 | `./moq sbom` |
 | `mr-moqui-<version>-linux-x86_64.tar.gz`, `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | Linux x86-64, in the build image | `./moq build --release`, `./moq archive --tgz --no-data --no-downloads --ml-helper-downloads` |
 | `mr-moqui-desktop-<version>-linux-x86_64.flatpak` | Linux x86-64: the app in the build image, the package on the host | `./moq desktop build --bundles deb`, then packed as [the Flatpak](#the-flatpak) |
-| `mr-moqui-mobile-<version>-android.apk` | Linux x86-64 | `./moq android build --release --apk` (the universal APK, signed) |
+| `mr-moqui-mobile-<version>-android.apk` | Linux x86-64 | `./moq android build --release --apk` (the universal APK, signed with the development key) |
 | `mr-moqui-<version>-macos-aarch64.tar.gz` | macOS, Apple silicon | `./moq build --release`, `./moq archive --tgz --no-data --no-downloads` |
-| `mr-moqui-desktop-<version>-macos-aarch64.dmg` | macOS, Apple silicon | `./moq desktop build --bundles dmg`, signed ad hoc for 0.1.0 |
+| `mr-moqui-desktop-<version>-macos-aarch64.dmg` | macOS, Apple silicon | `./moq desktop build --bundles dmg`, signed ad hoc |
 
 Beside them: `<file>.sha256` for each, `SHA256SUMS`, and `DOWNLOADS.md`, which is [Downloads](Downloads.md) with the
 version and the commit. Copy the Mac's files beside the Linux ones and run `./moq release-archives --check <dir>`, which
@@ -1485,8 +1411,10 @@ them again, writes `SHA256SUMS` of them all and signs it with the release's SSH 
   caches shared. A binary built on a host with a newer glibc (Ubuntu 26.04's 2.43) does not start on Debian 13 or
   Ubuntu 24.04, so each Linux binary of the set (the server's, its helpers', the desktop app's) must need glibc 2.39 or older
   (`readelf`), and the server's must start in `debian:13-slim`.
-- **The APK** needs the Android prerequisites ([Android app](#android-app)) and the signing variables: an unsigned
-  release APK does not install, so the task refuses to make one.
+- **The APK** needs the Android prerequisites ([Android app](#android-app)).
+- **Signatures.** The project's files have development signatures only, so none of this needs a key until `--sign`.
+  Someone else's release, with their names, ids and keys, is made by the same task
+  ([Signed-Builds](Signed-Builds.md#a-release-of-your-own)).
 - **The Flatpak** is packed on the host, since `flatpak-builder` makes a sandbox of its own, which a container does not let
   it: the host needs `flatpak`, `flatpak-builder` and Flathub as a remote, asked for at the start.
 - **Not in the set:** the `.deb` and the AppImage, the CUDA helper, the phone APK and the Play bundle, Linux on arm64, Windows, Intel

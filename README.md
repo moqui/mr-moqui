@@ -1,20 +1,26 @@
 # MR Moqui - Modern Rust Moqui Framework
 
-> **Not ready for production (before 0.1.0).** MR Moqui is in early design and development. Until the first release,
-> the 0.1.0 series:
+## Read this first
+
+> MR Moqui is a framework, and applications built on it, for you to customize. It is not a finished product and there is
+> no company behind it.
 >
-> - **Stability.** The data model (entities, their groups and fields) and the storage layout (databases, schemas,
->   where files are kept) are not stable. They change without migrations, and a database from an earlier build may
->   need to be emptied and loaded again (`./moq clean-db`, `./moq load`).
-> - **Security.** Run it only on development machines, with no real business data or credentials, and do not expose
->   it to the internet. The first security review is finished (every finding fixed, accepted, refuted or carried to
->   [plans/Remaining-Work.md](plans/Remaining-Work.md#sessions-notifications-and-security), 2026-11-27); its register
->   is [plans/archive/Security-Review.md](plans/archive/Security-Review.md) and its map
->   [docs/security/](docs/security/Attack-Surface.md). No security review has read mr-home and
->   mr-three yet. Until 0.1.0 findings, open vulnerabilities included, are recorded openly in this repository: with no
->   production systems to protect, the repository is the project's internal disclosure. From 0.1.0 the project follows
->   Moqui Java's policy: a vulnerability is reported privately to the board ([SECURITY.md](SECURITY.md)) and
->   kept in the board's private repository until it is fixed.
+> - **No assurances.** Volunteers make this. There is no vendor, support desk, warranty or certification. If you run it
+>   as it comes, whether it is fit and safe for your use is your decision and your responsibility.
+> - **Security: homework, not a promise.** We have done a lot of security work and publish it
+>   ([docs/security](docs/security/Attack-Surface.md)). We do not claim it is enough. Finding vulnerabilities now depends
+>   on the AI doing the looking, the most capable models for it are restricted, and we do not have access to them. Assume
+>   there are holes that someone better equipped can find.
+> - **We ship no production-signed apps.** Our builds of MR Moqui have development signatures only. Do not trust a
+>   production-signed app, in any app store, that claims to be Moqui or MR Moqui. It is not ours. For a signed app,
+>   [build and sign your own](docs/Signed-Builds.md), or use a [third party's](https://moqui.org/distributions/), under
+>   their name and signature.
+> - **One layer in a stack.** It stands on a great deal of other people's open source, and is there for others to build
+>   on.
+> - **Until 0.1.0** the data model and storage change without migrations. Use development machines and demo data only,
+>   off the public internet.
+
+## What it is
 
 Moqui is a framework for building business applications. An application is a component made of artifacts written in
 XML: entities for the data model, services for the logic, and screens and forms for the user interface, with rules
@@ -32,8 +38,8 @@ under [Applications](#applications).
 
 ## Quick Start
 
-A release's builds (the server for Linux and macOS, the desktop and Android apps) and what to know before using them
-are in [Downloads](docs/Downloads.md). To build from source:
+Building from source is the normal way to have it. A release's builds, for trying it out, and what to know before using
+them are in [Downloads](docs/Downloads.md). To build from source:
 
 ```sh
 git clone https://github.com/moqui/mr-moqui.git
@@ -103,10 +109,12 @@ Use `./moq clean` to prune obsolete build artifacts or `./moq clean-dev` to rese
   in front of a server with no public port ([Run and Deploy](docs/Run-Deploy.md#choose-a-topology)); certificates by
   ACME; and managed instances, a server that provisions and runs MR Moqui, Postgres, MySQL and OpenSearch on Docker and
   Podman hosts, with deploys and monitoring ([Managed instances](docs/Run-Deploy.md#managed-instances)).
-- **Security.** The framework against OWASP ASVS 5.0 at levels 1 and 2, requirement by requirement, with proofs a
-  certifier runs against a deployment, and the apps against MASVS ([proofs](docs/security/proofs/README.md)); a map
-  of the attack surface ([Attack-Surface](docs/security/Attack-Surface.md)); secrets sealed at rest, and vaults for
-  secrets under keys the server does not hold ([Vaults](docs/security/Vaults.md)).
+- **Security work, for you to check.** Our own reading of the framework against OWASP ASVS 5.0, requirement by
+  requirement, with tests you can run against your deployment, and of the apps against MASVS
+  ([proofs](docs/security/proofs/README.md)); a map of the attack surface
+  ([Attack-Surface](docs/security/Attack-Surface.md)); secrets sealed at rest, and vaults for secrets under keys the
+  server does not hold ([Vaults](docs/security/Vaults.md)). None of it is an assurance
+  ([SECURITY.md](SECURITY.md#what-we-do-not-claim)).
 - **Developer tools.** Dev AIDE, an IDE in the browser at `/qapps/dev`
   ([README](runtime/components/dev/dev-aide/README.md)), with HEMP for analysis and design
   ([the HEMP book](runtime/components/dev/dev-aide/book/README.md)) and a terminal in the browser
@@ -124,6 +132,9 @@ Use `./moq clean` to prune obsolete build artifacts or `./moq clean-dev` to rese
 ![Dev AIDE, the IDE in the browser, with a file of this repository open.](docs/images/dev-aide.png)
 
 ## Applications
+
+These are working applications to start from and change. Your changes go in a component of your own, which adds fields,
+screens and rules to these without editing them: [Moq your apps](docs/dev/Customizing.md).
 
 Each application is a component in its own repository in the [moqui](https://github.com/moqui) organization, checked
 out under `runtime/components/addon/`. The repository, its directory and its `component.xml` name are the same.
@@ -217,7 +228,9 @@ Reference guides for built features are in [`docs/`](docs/), by tier and area wi
 - [Run and Deploy](docs/Run-Deploy.md): the runtime directory and conf, HTTPS certificates and ports, production
   archives, clusters, and PASS and team topologies; Podman and systemd are in [`podman/README.md`](podman/README.md).
 
-The practices for [application development](docs/dev/Practices-App-Dev.md) and [Rust](docs/dev/Practices-Rust.md)
+To change the applications for your own use, start with [Moq your apps](docs/dev/Customizing.md); to sign and hand out
+your own build, with [Signed Builds](docs/Signed-Builds.md). The practices for
+[application development](docs/dev/Practices-App-Dev.md) and [Rust](docs/dev/Practices-Rust.md)
 are in `docs/dev/`. The [security policy](SECURITY.md) links to the attack-surface map and the HTTP proof tests.
 Design, status and review documents are in [`plans/`](plans/), indexed by [`plans/README.md`](plans/README.md): what
 is still open, what comes next, the proposals, and the archive of built designs and finished reviews.

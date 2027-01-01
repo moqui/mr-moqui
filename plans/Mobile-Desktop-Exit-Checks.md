@@ -18,8 +18,8 @@ Where a check names the app's config directory, it is `~/Library/Application Sup
 (`~/Library/Application Support/org.moqui.desktop/runtime`, `~/.local/share/org.moqui.desktop/runtime`). In a Flatpak
 they are `config/org.moqui.desktop` and `data/org.moqui.desktop/runtime` in `~/.var/app/org.moqui.desktop`.
 
-The Android app (MD6) is built with `./moq android build --release` (signed when its variables are set,
-[Build-Test](../docs/Build-Test.md#release-builds-and-google-play)): the APKs are under
+The Android app (MD6) is built with `./moq android build --release` (signed with the development key, or one of your own,
+[Signed-Builds](../docs/Signed-Builds.md#android)): the APKs are under
 `crates/moqui-mobile/gen/android/app/build/outputs/apk/<abi or universal>/release/` and the AAB under
 `.../outputs/bundle/universalRelease/`. Install the APK with `adb install`, or the AAB through a Play internal testing
 track. The app's files are under `/data/data/org.moqui.mobile/`: the account's store is `client/data/<account>.db`,

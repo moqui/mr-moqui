@@ -153,6 +153,9 @@ task_desktop() {
             bundles=$(desktop_tauri_bundles "$bundles")
             ;;
     esac
+    # whose app it is, and who signs it: a build takes the settings file too (./moq signing), a dev run the environment
+    [ "$command" != build ] || signing_load
+    desktop_identity_check
     need_tauri_cli
     [ "$command" != build ] || ask_finder_for_dmg "$bundles"
     # CMake and Ninja build CEF's C++ wrapper on Windows and macOS. On Windows they are downloaded when missing
@@ -180,6 +183,10 @@ task_desktop() {
     if [ "$command" = dev ] && [ -n "$release" ]; then
         tauri_args+=(--release)
     fi
+    local identity
+    identity=$(desktop_identity_config)
+    [ -z "$identity" ] || tauri_args+=(--config "$identity")
+    signing_release_repo "$(desktop_app_id)"
     if [ "$command" = build ]; then
         stage_desktop_runtime "$ROOT/target/desktop-runtime"
         stage_client_shell "$ROOT/target/desktop-shell"
@@ -201,6 +208,7 @@ task_desktop() {
         fi
         tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":['"$external"']}}')
         local updater signing
+        signing_read_passwords TAURI_SIGNING_PRIVATE_KEY_PASSWORD
         updater=$(desktop_updater_config) || exit 1
         [ -z "$updater" ] || tauri_args+=(--config "$updater")
         desktop_signing_info
@@ -429,6 +437,7 @@ ANDROID_AVD_API=36
 
 task_android() {
     local command= release= window= phone= nospeech=
+    local id_setting=MOQUI_ANDROID_APP_ID label_setting=MOQUI_ANDROID_APP_LABEL
     local -a tauri_args
     tauri_args=()
     while [ $# -gt 0 ]; do
@@ -473,6 +482,8 @@ task_android() {
         android_emulator "$window"
         return
     fi
+    # a build takes the settings file too (./moq signing); dev starts the project's own id, so it takes the environment
+    [ "$command" != build ] || signing_load
     need_tauri_cli
     [ -n "${JAVA_HOME:-}" ] || die "no JDK: set JAVA_HOME, or put a JDK's javac on the PATH"
     local app=$ROOT/crates/moqui-mobile
@@ -531,12 +542,22 @@ task_android() {
     if [ -n "$phone" ] && [ "$command" != init ]; then
         # The phone APK (plans/archive/Comms-Messaging2.md §2): the SIM texts and the default phone app (crates/tauri-plugin-sim-*),
         # whose Android libraries only this build merges, under its own id and name through the "Another app" variables
-        # (unless they are set), so it installs beside a Play copy of the default APK; the default APK's id goes to the
-        # sim-sms library's <queries>, so the phone APK sees one installed beside it.
+        # (unless they are set), so it installs beside the default APK; the default APK's id goes to the
+        # sim-sms library's <queries>, so the phone APK sees one installed beside it. MOQUI_ANDROID_PHONE_APP_ID and
+        # _LABEL are for settings that name both APKs: the other two are then the default APK's.
         tauri_args+=(--features phone)
-        export_var MOQUI_ANDROID_APP_ID "${MOQUI_ANDROID_APP_ID:-org.moqui.phone}"
-        export_var MOQUI_ANDROID_APP_LABEL "${MOQUI_ANDROID_APP_LABEL:-MR Moqui Phone}"
-        export_var MOQUI_ANDROID_DEFAULT_APP_ID "${MOQUI_ANDROID_DEFAULT_APP_ID:-org.moqui.mobile}"
+        if [ -n "${MOQUI_ANDROID_PHONE_APP_ID:-}" ]; then
+            export_var MOQUI_ANDROID_DEFAULT_APP_ID "${MOQUI_ANDROID_DEFAULT_APP_ID:-${MOQUI_ANDROID_APP_ID:-$SIGNING_ANDROID_ID}}"
+            id_setting=MOQUI_ANDROID_PHONE_APP_ID label_setting=MOQUI_ANDROID_PHONE_APP_LABEL
+            export_var MOQUI_ANDROID_APP_ID "$MOQUI_ANDROID_PHONE_APP_ID"
+            export_var MOQUI_ANDROID_APP_LABEL "${MOQUI_ANDROID_PHONE_APP_LABEL:-}"
+        elif [ -n "${MOQUI_ANDROID_APP_ID:-}" ]; then
+            warn "the phone APK gets the id $MOQUI_ANDROID_APP_ID, so on a phone it replaces an app that has it:" \
+                "MOQUI_ANDROID_PHONE_APP_ID gives it one of its own, and the two install beside each other"
+        fi
+        export_var MOQUI_ANDROID_APP_ID "${MOQUI_ANDROID_APP_ID:-$SIGNING_ANDROID_PHONE_ID}"
+        export_var MOQUI_ANDROID_DEFAULT_APP_ID "${MOQUI_ANDROID_DEFAULT_APP_ID:-$SIGNING_ANDROID_ID}"
+        export_var MOQUI_ANDROID_APP_LABEL "$(android_app_label "$([ -n "$release" ] && signing_android_kind)" phone)"
         info "The phone APK: $MOQUI_ANDROID_APP_ID (\"$MOQUI_ANDROID_APP_LABEL\"), with the SIM texts and the phone app"
         # cargo tauri android dev starts the Tauri identifier's package (org.moqui.mobile), not this one
         [ "$command" != dev ] || warn "dev starts org.moqui.mobile: for the phone APK use build, then adb install"
@@ -548,8 +569,11 @@ task_android() {
         info "Without speech on the device (the shell uses the server's)"
     fi
     [ -n "$phone" ] || [ "$command" = init ] || android_without_phone "$app"
-    if [ "$command" = build ] && [ -n "$release" ]; then
-        android_signing_info || exit 1
+    signing_release_repo "${MOQUI_ANDROID_APP_ID:-$SIGNING_ANDROID_ID}"
+    # Gradle signs each release variant, a dev run's too
+    if [ "$command" != init ] && [ -n "$release" ]; then
+        export_var MOQUI_ANDROID_APP_LABEL "$(android_app_label "$(signing_android_kind)" "$phone")"
+        android_signing_info "$id_setting" "$label_setting"
         # no Gradle daemon left running with the signing passwords in its environment
         export GRADLE_OPTS="${GRADLE_OPTS:+$GRADLE_OPTS }-Dorg.gradle.daemon=false"
     fi
@@ -601,39 +625,65 @@ android_app_version() {
     esac
 }
 
-# Say how a release build of the Android app is signed, and check the set of variables, which Gradle reads
-# (gen/android/app/build.gradle.kts): MOQUI_ANDROID_KEYSTORE (the upload key's .jks or .p12),
-# MOQUI_ANDROID_KEYSTORE_PASSWORD, MOQUI_ANDROID_KEY_ALIAS and MOQUI_ANDROID_KEY_PASSWORD (the store's password when
-# not set), the passwords also from files (MOQUI_ANDROID_KEYSTORE_PASSWORD_FILE, MOQUI_ANDROID_KEY_PASSWORD_FILE: the
-# first line). Without MOQUI_ANDROID_KEYSTORE the APK and AAB are unsigned.
-android_signing_info() {
-    local keystore=${MOQUI_ANDROID_KEYSTORE:-} name file line
-    if [ -z "$keystore" ]; then
-        warn "The release build is not signed: MOQUI_ANDROID_KEYSTORE is not set. An unsigned APK does not install" \
-            "and Play takes only a signed AAB; set MOQUI_ANDROID_KEYSTORE, MOQUI_ANDROID_KEYSTORE_PASSWORD," \
-            "MOQUI_ANDROID_KEY_ALIAS and MOQUI_ANDROID_KEY_PASSWORD (./moq help android)"
-        return 0
+# The name under the app's icon, for a build whose signature is of the kind $1 (signing_android_kind; none for a debug
+# build), of the phone APK when $2: MOQUI_ANDROID_APP_LABEL, else the project's, which says Dev with the development key.
+# Nothing where the app's own resources name it.
+android_app_label() {
+    local kind=$1 phone=$2 name='MR Moqui'
+    [ -z "$phone" ] || name='MR Moqui Phone'
+    if [ -n "${MOQUI_ANDROID_APP_LABEL:-}" ]; then
+        printf '%s\n' "$MOQUI_ANDROID_APP_LABEL"
+    elif [ "$kind" = development ]; then
+        printf '%s Dev\n' "$name"
+    elif [ -n "$kind$phone" ]; then
+        printf '%s\n' "$name"
     fi
+}
+
+# Say how a release build of the Android app is signed, and set the variables that Gradle reads
+# (gen/android/app/build.gradle.kts): MOQUI_ANDROID_KEYSTORE (a .jks or .p12), MOQUI_ANDROID_KEYSTORE_PASSWORD,
+# MOQUI_ANDROID_KEY_ALIAS and MOQUI_ANDROID_KEY_PASSWORD (the store's password when not set), the passwords also from
+# files (MOQUI_ANDROID_KEYSTORE_PASSWORD_FILE, MOQUI_ANDROID_KEY_PASSWORD_FILE: the first line). Without
+# MOQUI_ANDROID_KEYSTORE the development key signs; with none the APK and AAB are unsigned. $1 and $2 are the settings
+# that name this APK's id and its label.
+android_signing_info() {
+    local id=${MOQUI_ANDROID_APP_ID:-$SIGNING_ANDROID_ID}
+    case $(signing_android_kind) in
+        none)
+            warn "The release build is not signed (MOQUI_ANDROID_KEYSTORE=none): it does not install until someone signs it"
+            unset MOQUI_ANDROID_KEYSTORE
+            return 0
+            ;;
+        development)
+            if [ -z "${MOQUI_ANDROID_KEYSTORE:-}" ]; then
+                signing_use_dev_key
+                info "Signing the release build with the development key: a build for trying out, not for a store" \
+                    "(./moq help signing for a production key of your own)"
+                return 0
+            fi
+            info "The key's certificate says that it is not for production: a build for trying out, not for a store"
+            ;;
+    esac
+    signing_android_ready "The Android app" "$id" "$1" "$(android_app_label production '')" "$2"
+    export MOQUI_ANDROID_KEYSTORE MOQUI_ANDROID_KEYSTORE_PASSWORD MOQUI_ANDROID_KEY_ALIAS
+    [ -z "${MOQUI_ANDROID_KEY_PASSWORD:-}" ] || export MOQUI_ANDROID_KEY_PASSWORD
+    info "Signing the release build with the key $MOQUI_ANDROID_KEY_ALIAS of $(rel "$MOQUI_ANDROID_KEYSTORE")"
+}
+
+# Dies unless the key set for the Android app is whole and, when it is a production key, the app's id someone's own:
+# signing_gate's arguments.
+signing_android_ready() {
+    local keystore=${MOQUI_ANDROID_KEYSTORE:-}
+    [ "$(signing_android_kind)" != production ] || signing_gate "$@"
     case $keystore in
         /*) ;;
         *) die "MOQUI_ANDROID_KEYSTORE must be an absolute path (Gradle reads it from the app's project): $keystore" ;;
     esac
     [ -f "$keystore" ] || die "MOQUI_ANDROID_KEYSTORE is not a file: $keystore"
-    for name in MOQUI_ANDROID_KEYSTORE_PASSWORD MOQUI_ANDROID_KEY_PASSWORD; do
-        file=${name}_FILE
-        file=${!file:-}
-        [ -n "$file" ] || continue
-        [ -f "$file" ] || die "${name}_FILE is not a file: $file"
-        line=
-        IFS= read -r line <"$file" || [ -n "$line" ] || die "${name}_FILE is empty: $file"
-        printf -v "$name" '%s' "$line"
-    done
+    signing_read_passwords MOQUI_ANDROID_KEYSTORE_PASSWORD MOQUI_ANDROID_KEY_PASSWORD
     [ -n "${MOQUI_ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${MOQUI_ANDROID_KEY_ALIAS:-}" ] \
         || die "signing with MOQUI_ANDROID_KEYSTORE needs MOQUI_ANDROID_KEYSTORE_PASSWORD and MOQUI_ANDROID_KEY_ALIAS" \
             "(and MOQUI_ANDROID_KEY_PASSWORD when the key's password is not the store's)"
-    export MOQUI_ANDROID_KEYSTORE MOQUI_ANDROID_KEYSTORE_PASSWORD MOQUI_ANDROID_KEY_ALIAS
-    [ -z "${MOQUI_ANDROID_KEY_PASSWORD:-}" ] || export MOQUI_ANDROID_KEY_PASSWORD
-    info "Signing the release build with the key $MOQUI_ANDROID_KEY_ALIAS of $(rel "$keystore")"
 }
 
 # The serial of the first emulator adb lists (in any state), or nothing. $1 is adb.
@@ -731,6 +781,12 @@ desktop_updater_config() {
         || die "set both MOQUI_DESKTOP_UPDATER_PUBKEY and MOQUI_DESKTOP_UPDATER_ENDPOINT for updates, or neither"
     [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] \
         || die "updates need TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) to sign the artifacts"
+    # the app reads the feed only after its release check finds a newer version (crates/moqui-desktop/src/updates.rs)
+    if [ -z "${MOQUI_RELEASE_REPO:-}" ]; then
+        [ -z "${MOQUI_RELEASE_REPO+set}" ] && signing_project_id "$(desktop_app_id)" \
+            || die "updates need MOQUI_RELEASE_REPO, the git repository of your releases: the app asks the feed once that" \
+                "repository has a newer v<version> tag, and otherwise never"
+    fi
     if [ -f "$pubkey" ]; then
         pubkey=$(cat -- "$pubkey") || die "could not read the updater public key $pubkey"
     fi
@@ -758,6 +814,8 @@ desktop_updater_config() {
 # and APPLE_TEAM_ID, or APPLE_API_KEY and APPLE_API_ISSUER (and APPLE_API_KEY_PATH), notarize the signed app.
 desktop_signing_info() {
     [ "$(uname -s)" = Darwin ] || return 0
+    signing_read_passwords APPLE_CERTIFICATE_PASSWORD APPLE_PASSWORD
+    [ "${APPLE_SIGNING_IDENTITY:-}" != - ] || unset APPLE_SIGNING_IDENTITY
     if [ -z "${APPLE_SIGNING_IDENTITY:-}${APPLE_CERTIFICATE:-}" ]; then
         info "The app is signed ad hoc, with no Apple Developer ID: APPLE_SIGNING_IDENTITY is not set"
         if [ -n "${APPLE_ID:-}${APPLE_API_KEY:-}" ]; then
@@ -768,12 +826,12 @@ desktop_signing_info() {
     fi
     [ -z "${APPLE_CERTIFICATE:-}" ] || [ -n "${APPLE_CERTIFICATE_PASSWORD+set}" ] \
         || die "signing with APPLE_CERTIFICATE needs APPLE_CERTIFICATE_PASSWORD"
+    [ "$(signing_apple_kind)" != production ] || signing_gate "The desktop app" "$(desktop_app_id)" MOQUI_DESKTOP_APP_ID \
+        "$(desktop_app_name)" MOQUI_DESKTOP_APP_NAME
+    signing_notary_check || die "$SIGNING_MISSING"
     if [ -n "${APPLE_ID:-}" ]; then
-        [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] \
-            || die "notarizing with APPLE_ID needs APPLE_PASSWORD (an app-specific password) and APPLE_TEAM_ID"
         info "Signing and notarizing the app (APPLE_ID)"
     elif [ -n "${APPLE_API_KEY:-}" ]; then
-        [ -n "${APPLE_API_ISSUER:-}" ] || die "notarizing with APPLE_API_KEY needs APPLE_API_ISSUER"
         info "Signing and notarizing the app (APPLE_API_KEY)"
     else
         info "Signing the app; it is not notarized: neither APPLE_ID nor APPLE_API_KEY is set"
@@ -842,8 +900,8 @@ resign_desktop_update() {
 # ========== the Flatpak ==========
 
 # The Flatpak's files (docs/Build-Test.md, "The Flatpak"): the manifest, the launcher and the desktop's metadata.
+# They name the project's app; desktop_flatpak_tree puts in the id and the name of this build.
 FLATPAK_FILES=crates/moqui-desktop/linux/flatpak
-FLATPAK_ID=org.moqui.desktop
 # The programs the dev tools take from the computer around the sandbox when they may (linux/flatpak/outside.sh); the
 # runtime has none of them.
 FLATPAK_OUTSIDE='git gh podman docker cargo rustc rustup node npm npx'
@@ -875,12 +933,13 @@ need_flatpak_tools() {
 # and the helpers in one directory, desktop/, where each finds the others beside it, and the resources in lib/<product>,
 # where Tauri looks for them from there. $3 is the version.
 desktop_flatpak_tree() {
-    local data=$1 tree=$2 version=$3 product=MR-Moqui files=$ROOT/$FLATPAK_FILES icon size date name
+    local data=$1 tree=$2 version=$3 product id files=$ROOT/$FLATPAK_FILES icon size date name
+    product=$(desktop_app_name) id=$(desktop_app_id)
     [ -x "$data/usr/share/$product/moqui-desktop" ] && [ -f "$data/usr/share/$product/libcef.so" ] \
         || die "$(rel "$data") is not the desktop app's .deb tree: no usr/share/$product/moqui-desktop with libcef.so"
     rm -rf -- "${tree:?}" || return 1
     mkdir -p "$tree/bin" "$tree/desktop" "$tree/lib/outside" "$tree/share/applications" "$tree/share/metainfo" \
-        "$tree/share/licenses/$FLATPAK_ID" || return 1
+        "$tree/share/licenses/$id" || return 1
     cp -a --reflink=auto "$data/usr/share/$product/." "$tree/desktop/" || return 1
     # the sidecar and the helpers; the app's own executable there is a link to the one above
     find "$data/usr/bin" -maxdepth 1 -type f -exec cp -a --reflink=auto -t "$tree/desktop" {} + || return 1
@@ -888,36 +947,60 @@ desktop_flatpak_tree() {
     install -m 755 "$files/moqui-desktop.sh" "$tree/bin/moqui-desktop" || return 1
     install -m 755 "$files/outside.sh" "$tree/lib/outside/.outside" || return 1
     for name in $FLATPAK_OUTSIDE; do ln -s .outside "$tree/lib/outside/$name" || return 1; done
-    install -m 644 "$files/$FLATPAK_ID.desktop" "$tree/share/applications/" || return 1
-    install -m 644 "$ROOT/LICENSE.md" "$tree/share/licenses/$FLATPAK_ID/" || return 1
+    desktop_flatpak_file "$SIGNING_DESKTOP_ID.desktop" >"$tree/share/applications/$id.desktop" || return 1
+    install -m 644 "$ROOT/LICENSE.md" "$tree/share/licenses/$id/" || return 1
     date=$(git -C "$ROOT" log -1 --format=%cs 2>/dev/null) || date=
-    sed -e "s/@VERSION@/$version/" -e "s/@DATE@/${date:-$(date +%F)}/" "$files/$FLATPAK_ID.metainfo.xml" \
-        >"$tree/share/metainfo/$FLATPAK_ID.metainfo.xml" || return 1
+    desktop_flatpak_file "$SIGNING_DESKTOP_ID.metainfo.xml" \
+        | sed -e "s/@VERSION@/$version/" -e "s/@DATE@/${date:-$(date +%F)}/" \
+            >"$tree/share/metainfo/$id.metainfo.xml" || return 1
     for icon in 32x32:32x32 64x64:64x64 128x128:128x128 256x256:128x128@2x; do
         size=${icon%%:*}
         install -Dm 644 "$ROOT/crates/moqui-desktop/icons/${icon#*:}.png" \
-            "$tree/share/icons/hicolor/$size/apps/$FLATPAK_ID.png" || return 1
+            "$tree/share/icons/hicolor/$size/apps/$id.png" || return 1
     done
+}
+
+# The Flatpak's file $1 (FLATPAK_FILES) as this build's: its id, its name, who made it, and what kind of build it is. The
+# project's pages and issues are none of someone else's app.
+desktop_flatpak_file() {
+    local id name maker notice
+    id=$(desktop_app_id) name=$(desktop_app_name)
+    if signing_project_id "$id"; then
+        maker='The Moqui project'
+        notice='This is a development build, for trying MR Moqui out. It has no production signature, and the project gives no assurance that it is fit or safe for any use.'
+        [ "$name" != "$SIGNING_DESKTOP_NAME" ] || name='MR Moqui'
+        sed -e "s/@NOTICE@/$notice/" -e "s/MR Moqui on this computer/$name on this computer/" \
+            -e "s/^Name=.*/Name=$name/" -e "s/<name>MR Moqui</<name>$name</" -e "s/org\.moqui\.desktop/$id/g" \
+            "$ROOT/$FLATPAK_FILES/$1"
+        return
+    fi
+    maker=$(signing_xml "${MOQUI_SIGNING_MAKER:-$name}" | sed -e 's/[\\&/]/\\&/g')
+    notice="Built by $maker from MR Moqui, which is open source. It is not a release of the MR Moqui project."
+    sed -e "s/@NOTICE@/$notice/" -e '/<url type=/d' -e "s/<developer id=\"org\.moqui\">/<developer id=\"${id%.*}\">/" \
+        -e "s/The Moqui project</$maker</" -e "s/MR Moqui on this computer/$name on this computer/" \
+        -e "s/^Name=.*/Name=$name/" -e "s/<name>MR Moqui</<name>$name</" -e "s/org\.moqui\.desktop/$id/g" \
+        "$ROOT/$FLATPAK_FILES/$1"
 }
 
 # Pack the .deb's tree $1 as the Flatpak file $2, of the version $3. The work is in target/flatpak: the tree and the
 # manifest (app), what flatpak-builder keeps of the other modules (state), and the repository the file is made from.
 desktop_flatpak() {
-    local data=$1 out=$2 version=$3 work=$ROOT/target/flatpak
+    local data=$1 out=$2 version=$3 work=$ROOT/target/flatpak id
+    id=$(desktop_app_id)
     need_flatpak_tools
     if dry_run; then
-        show_cmd flatpak-builder "$work/build" "$work/app/$FLATPAK_ID.yml"
-        show_cmd flatpak build-bundle "$work/repo" "$out" "$FLATPAK_ID" stable
+        show_cmd flatpak-builder "$work/build" "$work/app/$id.yml"
+        show_cmd flatpak build-bundle "$work/repo" "$out" "$id" stable
         return 0
     fi
     mkdir -p "$work/app" "$(dirname "$out")" || die "could not make $(rel "$work")"
     desktop_flatpak_tree "$data" "$work/app/tree" "$version" || die "could not lay out the Flatpak from $(rel "$data")"
-    cp "$ROOT/$FLATPAK_FILES/$FLATPAK_ID.yml" "$work/app/" || die "could not copy the Flatpak's manifest"
+    desktop_flatpak_file "$SIGNING_DESKTOP_ID.yml" >"$work/app/$id.yml" || die "could not write the Flatpak's manifest"
     # only this build's app in the repository
     run_cmd rm -rf -- "$work/repo" "$out" || die "could not remove the last Flatpak"
     run_cmd flatpak-builder --user --install-deps-from=flathub --force-clean --state-dir="$work/state" --repo="$work/repo" \
-        "$work/build" "$work/app/$FLATPAK_ID.yml" || die "flatpak-builder failed"
-    run_cmd flatpak build-bundle --runtime-repo="$FLATPAK_RUNTIME_REPO" "$work/repo" "$out" "$FLATPAK_ID" stable \
+        "$work/build" "$work/app/$id.yml" || die "flatpak-builder failed"
+    run_cmd flatpak build-bundle --runtime-repo="$FLATPAK_RUNTIME_REPO" "$work/repo" "$out" "$id" stable \
         || die "could not write $(rel "$out")"
     # the tree and the build are copies of what the bundle has, gigabytes of them
     run_cmd rm -rf -- "$work/app" "$work/build" "$work/repo"
@@ -931,12 +1014,16 @@ desktop_version() {
 
 # The tree of the .deb of the version $2 in $1, which the bundler leaves beside it.
 desktop_deb_tree() {
-    printf '%s\n' "$1/MR-Moqui_$2_$(case $(uname -m) in aarch64) echo arm64 ;; *) echo amd64 ;; esac)/data"
+    printf '%s\n' "$1/$(desktop_app_name)_$2_$(case $(uname -m) in aarch64) echo arm64 ;; *) echo amd64 ;; esac)/data"
 }
 
-# The Flatpak's file name for the version $1 on this machine's architecture.
+# The Flatpak's file name for the version $1 on this machine's architecture: the release's name, or the app's id for an
+# app of someone's own that has no release name, as the project's would say that it is the project's.
 desktop_flatpak_name() {
-    printf 'mr-moqui-desktop-%s-linux-%s.flatpak\n' "$1" "$(uname -m)"
+    local id name
+    id=$(desktop_app_id) name=$(release_name)-desktop
+    if release_is_ours && ! signing_project_id "$id"; then name=$id; fi
+    printf '%s-%s-linux-%s.flatpak\n' "$name" "$1" "$(uname -m)"
 }
 
 # The notices of what a bundled desktop app ships beside the framework, in $2 (plans/archive/License-Review.md, "Servo,
@@ -1223,8 +1310,13 @@ On Windows it also downloads CMake and Ninja into %USERPROFILE%\.moqui when they
 dev runs on this repository's runtime (MOQUI_RUNTIME to use another); a bundled app keeps its
 runtime in the app data directory. See crates/moqui-desktop/README.md.
 
-build signs the bundles and adds updates when these are set; without them they are unsigned (the
-macOS app signed ad hoc, with no Developer ID) and the app has no updates:
+build makes a development build, with no production signature (the macOS app signed ad hoc), no updates
+and the project's id. To sign and distribute the app as yours, set these in the environment or in the
+settings file of ./moq signing (docs/Signed-Builds.md); a production key signs no org.moqui id:
+
+    MOQUI_DESKTOP_APP_ID          the app's id, its links' scheme and the Flatpak's id (default
+                                  org.moqui.desktop): three or more parts of lower-case letters and digits
+    MOQUI_DESKTOP_APP_NAME        its name (default MR-Moqui)
 
     APPLE_SIGNING_IDENTITY        macOS: sign the app, the moqui sidecar and the CEF helpers
                                   (or APPLE_CERTIFICATE and APPLE_CERTIFICATE_PASSWORD, a .p12)
@@ -1279,8 +1371,8 @@ major*1000000 + minor*1000 + patch.
 
 --phone builds the phone APK, a direct download: the default APK and the phone's SIM texts and
 default phone app (cargo feature phone, crates/tauri-plugin-sim-sms and -sim-dialer), as
-org.moqui.phone, "MR Moqui Phone" (MOQUI_ANDROID_APP_ID and MOQUI_ANDROID_APP_LABEL when set),
-so it installs beside the default APK, whose id (MOQUI_ANDROID_DEFAULT_APP_ID, default
+org.moqui.phone, "MR Moqui Phone" (MOQUI_ANDROID_PHONE_APP_ID and MOQUI_ANDROID_PHONE_APP_LABEL when set,
+else MOQUI_ANDROID_APP_ID and MOQUI_ANDROID_APP_LABEL), so it installs beside the default APK, whose id (MOQUI_ANDROID_DEFAULT_APP_ID, default
 org.moqui.mobile) it looks for. A release makes both: build --release, then build --release
 --phone. Native push needs the phone APK's id in google-services.json too.
 
@@ -1289,10 +1381,14 @@ Speech on the device is in every build (cargo feature speech, the app's default;
 its models downloaded as the person allows. --no-speech leaves it out (about 20 MB less in the APK);
 the shell then uses the server's speech.
 
-A release build is signed with the upload key from these variables, else it is unsigned (with a
-warning: an unsigned APK does not install, and Play takes only a signed AAB):
+A release build is signed with this machine's development key, which is made the first time
+(~/.config/moqui/android-development.p12) and whose certificate says that it is no production
+signature; the app is then named "MR Moqui Dev". For a production key of your own, set these in the
+environment or in the settings file of ./moq signing (docs/Signed-Builds.md), with an app id of your own
+(MOQUI_ANDROID_APP_ID): a production key signs no org.moqui id.
 
-    MOQUI_ANDROID_KEYSTORE           the keystore (.jks or .p12), an absolute path
+    MOQUI_ANDROID_KEYSTORE           the keystore (.jks or .p12), an absolute path; none for an unsigned
+                                     build, which someone else signs
     MOQUI_ANDROID_KEYSTORE_PASSWORD  its password
     MOQUI_ANDROID_KEY_ALIAS          the key's alias
     MOQUI_ANDROID_KEY_PASSWORD       the key's password, when it is not the store's
@@ -1300,10 +1396,9 @@ warning: an unsigned APK does not install, and Play takes only a signed AAB):
 or the passwords' files (their first line): MOQUI_ANDROID_KEYSTORE_PASSWORD_FILE and
 MOQUI_ANDROID_KEY_PASSWORD_FILE. A release build runs Gradle with no daemon, so none is left
 running with the passwords. A prerelease version (0.2.0-rc1) is built only as an APK (--release --apk):
-its version code is its release's, which Play then refuses for the release. Sign a test release with a
-throwaway key and give it an id of its own (MOQUI_ANDROID_APP_ID=org.moqui.mobile.rc,
-MOQUI_ANDROID_APP_LABEL; not org.moqui.mobile.test, the instrumented tests' package): Android installs no update signed by another key, so under the default id the
-real release would not install until the test one is removed, with its data.
+its version code is its release's, which Play then refuses for the release. Android installs no update
+signed by another key: an app signed with the development key of another machine, or with your production
+key, installs only once the one there is removed, with its data.
 
 Other arguments go to the Tauri CLI. The Android SDK is ANDROID_HOME, else ~/Android/Sdk or
 ~/Library/Android/sdk; the NDK the newest under its ndk/ (or ANDROID_NDK_HOME); the JDK JAVA_HOME,

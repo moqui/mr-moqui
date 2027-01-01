@@ -602,7 +602,7 @@ Before mobile distribution, check the actual remote-application and local-code m
 
 - The device evidence (the MD6 exit checks on a phone, with a Firebase project), and from it MT5.
 - The store policy check (§8, Validation and rollout), a decision for the user before Play: the app runs the server's remote screens (qvt templates and the webroot's JavaScript) in its WebView, which Google Play's device and network abuse policy counts as interpreted code. The usual reading is that code run in a WebView is allowed when it does not change the app's purpose as reviewed; the listing and the review notes should say what the app is (the client of the user's own MR Moqui server).
-- Play's declarations for the full-screen intent (calling) and the `phoneCall` foreground service, and the Data safety form ([Build-Test, Release builds and Google Play](../../docs/Build-Test.md#release-builds-and-google-play)).
+- Play's declarations for the full-screen intent (calling) and the `phoneCall` foreground service, and the Data safety form ([Signed-Builds, Google Play](../../docs/Signed-Builds.md#google-play)).
 - The gaps MT3 lists as not built: downloads and attachments, a notification's link, Bluetooth and speaker routing beyond Telecom's default, and the Rust native audio client.
 
 **Throughout:**

@@ -22,6 +22,12 @@ export MOQ_GPL_HELPER=0
 # its cargo run alone.
 export MOQ_ML_HELPER=0
 
+# Nor what this machine signs its builds with (./moq signing): the checks of signing give settings of their own.
+export MOQUI_SIGNING_CONF=none
+unset MOQUI_ANDROID_KEYSTORE MOQUI_ANDROID_APP_ID MOQUI_ANDROID_APP_LABEL MOQUI_DESKTOP_APP_ID MOQUI_DESKTOP_APP_NAME
+unset APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_ID APPLE_API_KEY MOQUI_RELEASE_REPO MOQUI_RELEASE_NAME \
+    MOQUI_RELEASE_SIGNER MOQUI_RELEASE_SIGNERS MOQUI_RELEASE_HOMES MOQUI_RELEASE_DOWNLOADS
+
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 # The physical path: moq resolves its root with cd -P, so its output names /private/var/... on macOS, where TMPDIR is
 # /var/folders/.../T/ (a symlink, and a trailing slash).
@@ -571,7 +577,15 @@ cat >"$FIX/moq-fn.sh" <<'EOF'
 ROOT=$1
 RUNTIME_DIR=$1/runtime
 shift
-for part in core build desktop; do . "$ROOT/scripts/moq/$part.sh" || exit 1; done
+# what moq itself defines before its parts
+set -o pipefail
+MOQ_CWD=$(pwd)
+MOQ_UNAME=$(uname -s)
+eval "$(sed -n -e '/^moq_on_windows() {/,/^}/p' -e '/^is_abs_path() {/,/^}/p' -e '/^abs_path() {/,/^}/p' "$ROOT/moq")"
+for part in core build release signing desktop; do . "$ROOT/scripts/moq/$part.sh" || exit 1; done
+# a command run with the settings file read, and a password as a build reads it
+signing_loaded() { signing_load && "$@"; }
+signing_password() { signing_load && signing_read_passwords "$1" && printf '%s\n' "${!1}"; }
 "$@"
 EOF
 check "the desktop bundle stages the ML helper by its triple, .exe on Windows" 0 '' -- \
@@ -637,6 +651,10 @@ MAC_ENV=APPLE_SIGNING_IDENTITY=me
 lacks "an identity given is the one that signs" 'signingIdentity' -- mac_fn desktop_adhoc_config
 MAC_ENV=APPLE_CERTIFICATE=x
 check "a certificate needs its password" 1 'needs APPLE_CERTIFICATE_PASSWORD' -- mac_fn desktop_signing_info
+MAC_ENV=APPLE_SIGNING_IDENTITY=me
+check "a Developer ID signs none of the project's ids" 1 'id org\.moqui\.desktop, and org\.moqui ids are' -- mac_fn desktop_signing_info
+MAC_ENV='APPLE_SIGNING_IDENTITY=Apple Development: me'
+check "a certificate for development does" 0 'Signing the app' -- mac_fn desktop_signing_info
 MAC_ENV=
 check "a dmg asks for Finder first" 0 'osascript: .*application "Finder"' -- mac_fn ask_finder_for_dmg dmg
 check "the config's bundles have a dmg" 0 'osascript: ' -- mac_fn ask_finder_for_dmg ''
@@ -664,6 +682,169 @@ check "an update feed takes only updates signed with their version" 0 \
 check "an update feed is https" 1 'is not an https:// URL' -- updater_fn cHVi http://updates.example.com/a.json key
 check "an update feed needs its public key" 1 'set both MOQUI_DESKTOP_UPDATER_PUBKEY' -- updater_fn '' https://updates.example.com/a.json key
 check "an update feed needs the signing key" 1 'need TAURI_SIGNING_PRIVATE_KEY' -- updater_fn cHVi https://updates.example.com/a.json ''
+# the app asks the feed once its release check finds a newer version, which an app of someone's own has to be told where
+own_updater() {
+    env MOQUI_DESKTOP_APP_ID=org.example.biziwork MOQUI_DESKTOP_UPDATER_PUBKEY=cHVi TAURI_SIGNING_PRIVATE_KEY=key \
+        MOQUI_DESKTOP_UPDATER_ENDPOINT=https://updates.example.com/a.json "$@" bash "$FIX/moq-fn.sh" "$R" desktop_updater_config
+}
+check "an update feed of someone's own needs their releases" 1 'updates need MOQUI_RELEASE_REPO' -- own_updater A=b
+check "which an empty one does not name" 1 'updates need MOQUI_RELEASE_REPO' -- own_updater MOQUI_RELEASE_REPO=
+check "and with them it is theirs" 0 '"pubkey":"cHVi"' -- own_updater MOQUI_RELEASE_REPO=https://git.example.org/biziwork.git
+
+# ========== signing: the settings file, the development key and the project's ids (docs/Signed-Builds.md) ==========
+
+signing_home=$FIX/signing-home
+mkdir -p "$signing_home"
+# ./moq "$@" of someone whose home has the settings file, and a function of moq's with that file read
+signer() { env -u MOQUI_SIGNING_CONF -u XDG_CONFIG_HOME HOME="$signing_home" "$@"; }
+signer_fn() { signer bash "$FIX/moq-fn.sh" "$R" signing_loaded "$@"; }
+signing_conf=$signing_home/.config/moqui/signing.conf
+signing_settings() {
+    mkdir -p "$(dirname "$signing_conf")"
+    printf '%s\n' "$@" >"$signing_conf"
+    chmod 600 "$signing_conf"
+}
+check "with no settings a build is a development build" 0 'Android .*: a development signature' -- signer "$M" signing
+check "and its app says so" 0 'id org\.moqui\.mobile, named "MR Moqui Dev"' -- signer "$M" signing
+check "signing init --android-key wants to know who signs" 1 'needs --maker' -- signer "$M" signing init --android-key
+check "signing init takes no id of the project's" 1 'is the MR Moqui project.s' -- signer "$M" signing init --id org.moqui.mine
+check "nor one the desktop app cannot have" 1 'three or more parts' -- signer "$M" signing init --id example.app
+check "a dry run writes nothing" 0 'Would write' -- dry signer "$M" signing init --id org.example.biziwork
+check "signing init writes the settings" 0 'Wrote .*signing\.conf' -- \
+    signer "$M" signing init --maker 'Example Co' --id org.example.biziwork --name Biziwork
+check "which others cannot read" 0 '^-rw-------' -- ls -l "$signing_conf"
+check "and which are not written over" 1 'is there already' -- signer "$M" signing init --maker Other
+check "the settings name the app" 0 'id org\.example\.biziwork, named "Biziwork"' -- signer "$M" signing
+check "and its address for a server" 0 'org\.example\.biziwork:/sso' -- signer "$M" signing
+check "and its release's files" 0 'release-archives\): biziwork-<version>' -- signer "$M" signing
+check "a name with no letter of a file name's gives them none" 0 '^#MOQUI_RELEASE_NAME=yourapp$' -- \
+    bash "$FIX/moq-fn.sh" "$R" signing_conf_template 'Example Co' org.example.app '应用'
+check "one with spaces has dashes" 0 '^MOQUI_RELEASE_NAME=bizi-work-2$' -- \
+    bash "$FIX/moq-fn.sh" "$R" signing_conf_template 'Example Co' org.example.app ' Bizi Work (2)'
+check "the environment wins" 0 'id org\.example\.other, named' -- signer env MOQUI_ANDROID_APP_ID=org.example.other "$M" signing
+check "MOQUI_SIGNING_CONF=none reads none" 0 'id org\.moqui\.desktop' -- signer env MOQUI_SIGNING_CONF=none "$M" signing
+check "a settings file named must be there" 1 'is not a file' -- signer env MOQUI_SIGNING_CONF="$FIX/none.conf" "$M" signing
+# read as text: quotes, spaces, a path in the home, and nothing of it is run
+signing_settings '# a comment' '' "MOQUI_SIGNING_MAKER = \"Example \$(touch $FIX/ran) Co\"" \
+    'MOQUI_ANDROID_KEYSTORE_PASSWORD=a=b #c' 'MOQUI_ANDROID_KEYSTORE=~/key.p12'
+check "a value is taken as it stands" 1 'Made by: Example \$\(touch .*\) Co$' -- signer "$M" signing
+check "and never run" 1 '' -- test -e "$FIX/ran"
+check "with its = and #" 0 '^a=b #c$' -- signer_fn printenv MOQUI_ANDROID_KEYSTORE_PASSWORD
+check "a path may start in the home" 0 "^$signing_home/key\\.p12\$" -- signer_fn printenv MOQUI_ANDROID_KEYSTORE
+chmod 644 "$signing_conf"
+case $(uname -s) in
+    MINGW* | MSYS* | CYGWIN*) ;;
+    *) check "a password others can read is refused" 1 'others on this machine can read it: chmod 600' -- signer "$M" signing ;;
+esac
+signing_settings 'APPLE_CERTIFICATE=cHVi' 'MOQUI_DESKTOP_APP_ID=org.example.biziwork' 'MOQUI_DESKTOP_APP_NAME=Biziwork'
+chmod 600 "$signing_conf"
+check "signing says when a certificate has no password" 1 '! APPLE_CERTIFICATE needs APPLE_CERTIFICATE_PASSWORD' -- signer "$M" signing
+signing_settings 'MOQUI_ANDROID_KEYSTORE='
+check "a keystore's empty line is not added to" 1 'names a keystore already' -- signer "$M" signing init --android-key
+signing_settings 'MOQUI_ANDROID_APP_ID=org.example.biziwork'
+check "a key for a settings file wants its maker there" 1 'set MOQUI_SIGNING_MAKER in' -- signer "$M" signing init --android-key
+signing_settings 'MOQUI_ANDROID_APP_IDD=org.example.biziwork'
+check "a mistyped setting is refused" 1 'line 1: no setting MOQUI_ANDROID_APP_IDD' -- signer "$M" signing
+signing_settings 'aSecret=='
+lacks "a line that is no setting is not shown" 'aSecret' -- signer "$M" signing
+signing_settings 'MOQUI_RELEASE_SIGNERS=release-signers'
+check "a file is an absolute path" 1 'give its absolute path' -- signer "$M" signing
+printf 'from-file\n' >"$FIX/android.password"
+chmod 600 "$FIX/android.password"
+signing_settings "MOQUI_ANDROID_KEYSTORE_PASSWORD_FILE=$FIX/android.password"
+check "a password may be in a file of its own" 0 '^from-file$' -- \
+    signer bash "$FIX/moq-fn.sh" "$R" signing_password MOQUI_ANDROID_KEYSTORE_PASSWORD
+check "one in the environment wins over it" 0 '^mine$' -- \
+    signer env MOQUI_ANDROID_KEYSTORE_PASSWORD=mine bash "$FIX/moq-fn.sh" "$R" signing_password MOQUI_ANDROID_KEYSTORE_PASSWORD
+# the gate: a production key signs none of the project's ids, and a name like the project's is warned of
+: >"$FIX/some.p12"
+android_info() {
+    signer env "$@" bash "$FIX/moq-fn.sh" "$R" android_signing_info MOQUI_ANDROID_APP_ID MOQUI_ANDROID_APP_LABEL
+}
+android_key="MOQUI_ANDROID_KEYSTORE=$FIX/some.p12 MOQUI_ANDROID_KEYSTORE_PASSWORD=p MOQUI_ANDROID_KEY_ALIAS=a"
+rm -f "$signing_conf"
+check "a production key does not sign the project's default id" 1 'under the id org\.moqui\.mobile' -- android_info $android_key
+check "nor another of its ids, however written" 1 'under the id Org\.Moqui\.shop' -- \
+    android_info $android_key MOQUI_ANDROID_APP_ID=Org.Moqui.shop
+check "it signs the maker's own" 0 'Signing the release build with the key a of' -- \
+    android_info $android_key MOQUI_ANDROID_APP_ID=org.example.biziwork MOQUI_ANDROID_APP_LABEL=Biziwork
+lacks "without a word about its name" 'named' -- \
+    android_info $android_key MOQUI_ANDROID_APP_ID=org.example.biziwork MOQUI_ANDROID_APP_LABEL=Biziwork
+check "a name like the project's is warned of" 0 'named "MR-Moqui Shop" and gets your signature' -- \
+    android_info $android_key MOQUI_ANDROID_APP_ID=org.example.biziwork 'MOQUI_ANDROID_APP_LABEL=MR-Moqui Shop'
+check "a production key needs its password" 1 'needs MOQUI_ANDROID_KEYSTORE_PASSWORD' -- \
+    android_info MOQUI_ANDROID_KEYSTORE="$FIX/some.p12" MOQUI_ANDROID_APP_ID=org.example.biziwork
+check "MOQUI_ANDROID_KEYSTORE=none leaves the build unsigned" 0 'is not signed' -- android_info MOQUI_ANDROID_KEYSTORE=none
+if have keytool && keytool -help >/dev/null 2>&1; then
+    check "a build with no key gets this machine's development key" 0 'with the development key' -- android_info A=b
+    check "whose certificate says what it is" 0 'CN=Development build from MR Moqui source \(not a production signature\)' -- \
+        keytool -J-Duser.language=en -list -v -keystore "$signing_home/.config/moqui/android-development.p12" -storepass development
+    check "and which is made once" 0 '^0$' -- sh -c \
+        "cp '$signing_home/.config/moqui/android-development.p12' '$FIX/dev.p12'; env -u XDG_CONFIG_HOME HOME='$signing_home' MOQUI_SIGNING_CONF=none bash '$FIX/moq-fn.sh' '$R' android_signing_info A B >/dev/null; cmp '$FIX/dev.p12' '$signing_home/.config/moqui/android-development.p12'; echo \$?"
+    # a test release's own key, kept from one to the next: its certificate says that it is no release key
+    keytool -genkeypair -keystore "$FIX/test-release.p12" -storetype PKCS12 -storepass testing -alias test -keyalg RSA \
+        -keysize 2048 -validity 30 -dname 'CN=Example TEST ONLY - not a release key, OU=Test releases' >/dev/null 2>&1
+    test_key="MOQUI_ANDROID_KEYSTORE=$FIX/test-release.p12 MOQUI_ANDROID_KEY_ALIAS=test MOQUI_ANDROID_KEYSTORE_PASSWORD=testing"
+    check "a test key signs the project's ids" 0 'not for production' -- \
+        android_info $test_key MOQUI_ANDROID_APP_ID=org.moqui.mobile.rc
+    check "with that key and no other" 0 'Signing the release build with the key test of .*test-release\.p12' -- \
+        android_info $test_key MOQUI_ANDROID_APP_ID=org.moqui.mobile.rc
+    check "signing calls it a development signature" 0 'Android .*: a development signature' -- signer env $test_key "$M" signing
+    check "and shows its certificate" 0 'CN=Example TEST ONLY - not a release key' -- signer env $test_key "$M" signing
+    check "its app is labelled as one" 0 'named "MR Moqui Dev"' -- signer env $test_key "$M" signing
+    check "a test key whose password is wrong gets no such leave" 1 'would get a production signature' -- \
+        android_info $test_key MOQUI_ANDROID_KEYSTORE_PASSWORD=wrong1 MOQUI_ANDROID_APP_ID=org.moqui.mobile.rc
+    rm -f "$FIX/test-release.p12"
+    # the maker is read as a build reads it: quotes, spaces and a Windows line end are no part of the name
+    printf 'MOQUI_SIGNING_MAKER = "Ex Co"\r\n' >"$signing_conf" && chmod 600 "$signing_conf"
+    check "a key added to a settings file" 0 'Keep a copy of both' -- signer "$M" signing init --android-key
+    check "has the maker's name as it is" 0 'CN=Ex Co$' -- \
+        signer env MOQUI_ANDROID_APP_ID=org.example.biziwork MOQUI_ANDROID_APP_LABEL=Biziwork "$M" signing
+    rm -f "$signing_home"/.config/moqui/android-production.* "$signing_conf"
+    check "signing init makes a production key" 0 'Keep a copy of both' -- \
+        signer "$M" signing init --maker 'Example, Co' --id org.example.biziwork --name Biziwork --android-key
+    check "in the maker's name" 0 'CN="Example, Co"' -- signer "$M" signing
+    check "and the apps are signed with it" 0 'Android .*: signed with your production key' -- signer "$M" signing
+    check "a second is refused" 1 'names a keystore already' -- signer "$M" signing init --android-key
+    check "signing says when a build would stop" 1 '! The Android app would get a production signature under the id org\.moqui\.mobile' -- \
+        signer env MOQUI_ANDROID_APP_ID=org.moqui.mobile "$M" signing
+else
+    skipped="$skipped signing-keytool"
+fi
+# the desktop app's own id and name: Tauri's config, and the Flatpak's files
+check "the project's desktop app needs no config" 0 '^$' -- bash "$FIX/moq-fn.sh" "$R" desktop_identity_config
+desktop_own() {
+    env MOQUI_DESKTOP_APP_ID=org.example.biziwork 'MOQUI_DESKTOP_APP_NAME=Bizi Work' 'MOQUI_SIGNING_MAKER=Smith & "Co"' \
+        bash "$FIX/moq-fn.sh" "$R" "$@"
+}
+check "one of someone's own has its id, name and link scheme" 0 \
+    '^\{"productName":"Bizi Work","identifier":"org\.example\.biziwork","bundle":\{"shortDescription":"Bizi Work on this computer","publisher":"Smith & \\"Co\\""\},"plugins":\{"deep-link":\{"desktop":\{"schemes":\["mailto","tel","sip","org\.example\.biziwork"\]\}\}\}\}$' -- \
+    desktop_own desktop_identity_config
+for bad in example.app Org.example.app org.example.my-app org.example.1app org..app; do
+    check "the desktop app's id is not $bad" 1 'is not an id for the desktop app' -- \
+        env MOQUI_DESKTOP_APP_ID=$bad bash "$FIX/moq-fn.sh" "$R" desktop_identity_check
+done
+check "nor its name a path" 1 'may have letters' -- env MOQUI_DESKTOP_APP_NAME=a/b bash "$FIX/moq-fn.sh" "$R" desktop_identity_check
+mkdir -p "$R/crates/moqui-desktop/linux"
+cp -R "$SRC/crates/moqui-desktop/linux/flatpak" "$R/crates/moqui-desktop/linux/"
+check "the Flatpak's entry has the name" 0 '^Name=Bizi Work$' -- desktop_own desktop_flatpak_file org.moqui.desktop.desktop
+check "its metadata says who made it, and that the project did not" 0 \
+    'Built by Smith &amp; "Co" from MR Moqui, which is open source\. It is not a release' -- \
+    desktop_own desktop_flatpak_file org.moqui.desktop.metainfo.xml
+for file in desktop yml metainfo.xml; do
+    lacks "no id, page or issue list of the project's in the Flatpak's $file" 'org\.moqui|github\.com/moqui|www\.moqui\.org' -- \
+        desktop_own desktop_flatpak_file "org.moqui.desktop.$file"
+done
+check "a test release's Flatpak has its own id" 0 '<id>org\.moqui\.desktop\.rc<' -- \
+    env MOQUI_DESKTOP_APP_ID=org.moqui.desktop.rc bash "$FIX/moq-fn.sh" "$R" desktop_flatpak_file org.moqui.desktop.metainfo.xml
+check "a Flatpak of someone's own is not named for the project" 0 '^org\.example\.biziwork-1\.0-linux-' -- desktop_own desktop_flatpak_name 1.0
+check "but for their release, when that has a name" 0 '^biziwork-desktop-1\.0-linux-' -- \
+    env MOQUI_RELEASE_NAME=biziwork MOQUI_DESKTOP_APP_ID=org.example.biziwork bash "$FIX/moq-fn.sh" "$R" desktop_flatpak_name 1.0
+check "the project's has the project's" 0 '^mr-moqui-desktop-1\.0-linux-' -- bash "$FIX/moq-fn.sh" "$R" desktop_flatpak_name 1.0
+check "the project's Flatpak says it is a development build" 0 'This is a development build' -- \
+    bash "$FIX/moq-fn.sh" "$R" desktop_flatpak_file org.moqui.desktop.metainfo.xml
+rm -rf "$R/crates/moqui-desktop/linux" "$signing_home" "$FIX/some.p12" "$FIX/dev.p12" "$FIX/android.password"
+
 check "run --enterprise" 0 'target/enterprise/moqui$' -- dry "$M" run --enterprise
 check "build --embed" 0 'features maximal\\?,devtools\\?,embed-production -p moqui$' -- dry "$M" build --embed production
 check "build --embed=all with the programs" 0 'features lite\\?,embed-all\\?,embed-opensearch\\?,embed-chromium -p moqui$' -- \
@@ -2893,6 +3074,25 @@ EOF
     check "nor may the sums change after they are signed" 1 'mismatch  SHA256SUMS.sig' -- rel999 --check "$A"
     rm -f "$A/mr-moqui-mobile-9.9.9-android.apk"
     check "release-archives --sign wants every file" 1 'not signed' -- rel999 --sign "$FIX/release-key" --dir "$A"
+    # a release of someone else's (./moq help release-archives): names, signer and public key of its own
+    biz() { env MOQUI_RELEASE_NAME=biziwork MOQUI_SIGNING_MAKER='Example Co' "$@" "$M" release-archives --version 9.9.9 ${BIZ_ARGS[@]+"${BIZ_ARGS[@]}"}; }
+    B=$FIX/biziwork
+    mkdir "$B"
+    for name in biziwork-9.9.9-source.tar.gz biziwork-9.9.9.cdx.json biziwork-9.9.9-linux-x86_64.tar.gz \
+        moqui-ml-helper-9.9.9-linux-x86_64-vulkan.tar.gz biziwork-desktop-9.9.9-linux-x86_64.flatpak \
+        biziwork-mobile-9.9.9-android.apk biziwork-9.9.9-macos-aarch64.tar.gz biziwork-desktop-9.9.9-macos-aarch64.dmg; do
+        echo "$name" >"$B/$name"
+        (cd "$B" && { sha256sum "$name" 2>/dev/null || shasum -a 256 "$name"; } >"$name.sha256")
+    done
+    echo notes >"$B/DOWNLOADS.md"
+    BIZ_ARGS=(--sign "$FIX/other-key" --dir "$B")
+    check "someone else's release is not checked with the project's key" 1 'the file MOQUI_RELEASE_SIGNERS names has no public key' -- biz
+    printf 'biziwork namespaces="biziwork-release" %s\n' "$(cat "$FIX/other-key.pub")" >"$FIX/biz-signers"
+    check "it is signed with its own" 0 'Signed: .*biz-signers verifies' -- biz MOQUI_RELEASE_SIGNERS="$FIX/biz-signers"
+    BIZ_ARGS=(--check "$B")
+    check "and checked" 0 'release-archives 9.9.9: all 8 files' -- biz MOQUI_RELEASE_SIGNERS="$FIX/biz-signers"
+    BIZ_ARGS=()
+    rm -rf "$B" "$FIX/biz-signers"
     rm -f "$R/docs/release-signers"
 else
     skipped="$skipped release-sign"
@@ -2929,7 +3129,19 @@ case $(uname -s)-$(uname -m) in
             mkdir -p "$L/runtime/components/base/webroot/screen/webroot/libs/vue" "$L/runtime/components/addon/ours/target"
             : >"$L/runtime/components/base/webroot/screen/webroot/libs/vue/vue.js"
             rehearse() { "$L/moq" release-archives --version 9.9.9 --skip source,server,desktop,android --dir "$FIX/made" "$@"; }
+            rehearse_as() { env "$@" "$L/moq" release-archives --version 9.9.9 --skip source,server,desktop,android --dir "$FIX/made"; }
             check "release-archives takes clean clones at the tag, built" 0 'release-archives 9.9.9, made here' -- rehearse
+            check "its page is the project's" 0 '^# Downloads$' -- cat "$FIX/made/DOWNLOADS.md"
+            check "an app of someone's own is not in the project's release" 1 'MOQUI_RELEASE_NAME gives the release a name' -- \
+                rehearse_as MOQUI_ANDROID_APP_ID=org.example.biziwork
+            check "nor a desktop app" 1 'MOQUI_RELEASE_NAME gives the release a name' -- rehearse_as MOQUI_DESKTOP_APP_ID=org.example.biziwork
+            # someone else's release has their page, or one that says whose it is
+            check "release-archives of someone else" 0 'biziwork-9\.9\.9-' -- env MOQUI_RELEASE_NAME=biziwork "$L/moq" \
+                release-archives --version 9.9.9 --skip source,server,desktop,android --dir "$FIX/made"
+            check "whose page says it is not the project's" 0 'It is not a$' -- cat "$FIX/made/DOWNLOADS.md"
+            echo 'Biziwork <version>, by us' >"$FIX/biz.md"
+            check "or is their own" 0 '^Biziwork 9\.9\.9, by us$' -- sh -c "MOQUI_RELEASE_NAME=biziwork MOQUI_RELEASE_DOWNLOADS='$FIX/biz.md' \
+                '$L/moq' release-archives --version 9.9.9 --skip source,server,desktop,android --dir '$FIX/made' >/dev/null && cat '$FIX/made/DOWNLOADS.md'"
             # a Firebase project's file, which git ignores, is never in a release's APK
             firebase=crates/moqui-mobile/gen/android/app
             mkdir -p "$L/$firebase" && echo '{}' >"$L/$firebase/google-services.json"

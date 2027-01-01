@@ -57,8 +57,6 @@ use crate::{NodeStart, NodeState};
 
 /// The settings file in the app's config directory.
 pub(crate) const SETTINGS_FILE: &str = "backups";
-/// The default folder's name, in the user's Documents.
-pub(crate) const DEFAULT_FOLDER: &str = "MR-Moqui Backups";
 /// The environment names of the conf's `database-backup` `dir` and `scheduled`, which the node takes as overrides.
 const DIR_PROPERTY: &str = "moqui_conf__database_backup__dir";
 const SCHEDULED_PROPERTY: &str = "moqui_conf__database_backup__scheduled";
@@ -191,14 +189,15 @@ pub(crate) fn save(config_dir: &Path, settings: &Settings) -> std::io::Result<()
     std::fs::write(config_dir.join(SETTINGS_FILE), settings.to_text())
 }
 
-/// The folder when the user chose none: [`DEFAULT_FOLDER`] in `documents`, except in a development run (`dev`),
+/// The folder when the user chose none: the app's name and `Backups` in `documents`, so that two apps built from this code
+/// do not share one and its rotation, except in a development run (`dev`),
 /// which keeps the framework's `runtime/db/backup` (none here), and in a Flatpak (`flatpak`): the documents it sees are
 /// none of the person's, and what is written there is gone when the app quits.
 pub(crate) fn default_folder(dev: bool, flatpak: bool, documents: Option<&Path>) -> Option<PathBuf> {
     if dev || flatpak {
         return None;
     }
-    documents.map(|documents| documents.join(DEFAULT_FOLDER))
+    documents.map(|documents| documents.join(format!("{} Backups", crate::os::PRODUCT_NAME)))
 }
 
 /// The node's properties for `settings`, with `default` as [`default_folder`] gives it: whether the nightly backup

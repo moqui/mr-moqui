@@ -1,7 +1,16 @@
 # Downloads
 
-What a release of MR Moqui offers to download, what each file is for, and what to know before using it. A release has
-a small set of builds, made by `./moq release-archives` ([Build-Test, Release archives](Build-Test.md#release-archives));
+What a release of MR Moqui offers to download, what each file is for, and what to know before using it.
+
+> **These are development builds, for trying MR Moqui out and for developing with it.** They come with no assurance that
+> they are fit or safe for any use, they have no production signature, and nobody supports them
+> ([Read this first](../README.md#read-this-first)). To run MR Moqui for real, build it yourself from the source you
+> have customized and checked, or use the build of someone who stands behind theirs.
+>
+> **Do not trust a production-signed app, in any app store, that claims to be Moqui or MR Moqui.** The project publishes
+> none ([Signed-Builds](Signed-Builds.md#what-the-project-signs)).
+
+A release has a small set of builds, made by `./moq release-archives` ([Build-Test, Release archives](Build-Test.md#release-archives));
 every other system, package or option is built from the source archive or a clone ([Build](Build-Test.md#build)).
 `<version>` below is the release's version (`0.1.0`).
 
@@ -14,8 +23,8 @@ every other system, package or option is built from the source archive or a clon
 | `mr-moqui-<version>-linux-x86_64.tar.gz` | The server for Linux on x86-64: a runtime directory with the `moqui` binary (the Maximal package: every feature, embedded Postgres, the dev tools) and its ML and GPL helpers. Needs glibc 2.39 or later: Ubuntu 24.04 or later, Debian 13, Fedora 40 or later, RHEL 10. The embedded Postgres brings its libraries. `README.txt` in it says how to start it the first time |
 | `mr-moqui-<version>-macos-aarch64.tar.gz` | The same server for macOS on Apple silicon (M1 and later) |
 | `mr-moqui-desktop-<version>-linux-x86_64.flatpak` | The desktop app for Linux on x86-64, as a Flatpak for any distribution ([below](#the-desktop-app-on-linux)) |
-| `mr-moqui-desktop-<version>-macos-aarch64.dmg` | The desktop app for macOS on Apple silicon, with no Apple Developer ID (below) |
-| `mr-moqui-mobile-<version>-android.apk` | The Android app (Android 8.0 or later), signed by the project. Install it after allowing your browser or file manager to install unknown apps |
+| `mr-moqui-desktop-<version>-macos-aarch64.dmg` | The desktop app for macOS on Apple silicon, signed ad hoc: no certificate, not notarized by Apple (below) |
+| `mr-moqui-mobile-<version>-android.apk` | The Android app (Android 8.0 or later), "MR Moqui Dev", signed with a development key (below) |
 | `moqui-ml-helper-<version>-linux-x86_64-vulkan.tar.gz` | The ML helper alone, for a Linux machine with a GPU that serves local models to a server elsewhere ([Ml-Helper, Standalone](interfaces/Ml-Helper.md#standalone)). The server archives already carry it |
 | `SHA256SUMS`, `<file>.sha256`, `SHA256SUMS.sig` | The files' SHA-256, and the project's signature of the list ([below](#check-what-you-downloaded)) |
 | `<file>.torrent` | The same file by BitTorrent ([below](#where-to-download)), in the releases that have them |
@@ -52,11 +61,10 @@ In the directory of the download, with `SHA256SUMS` and `SHA256SUMS.sig` beside 
 2. The file is the one in the list: `sha256sum --ignore-missing -c SHA256SUMS` (macOS `shasum -a 256 --ignore-missing
    -c SHA256SUMS`).
 
-The two together say that the file is the one the project published. A checksum alone says only that the download is
-whole: whoever could replace a file could replace its checksum. What nothing here shows is that the binaries were built
-from the released source; for that, build them yourself ([below](#before-you-use-them)). The source archive's
-`vendor/revisions.txt` names the commit of each repository in it, and the Android app has its own signature, which
-Android checks at each update.
+The two together say that the file is the one the project published. They say nothing about whether it is fit or safe to
+use. A checksum alone says only that the download is whole: whoever could replace a file could replace its checksum.
+What nothing here shows is that the binaries were built from the released source; for that, build them yourself. The
+source archive's `vendor/revisions.txt` names the commit of each repository in it.
 
 ## Before you use them
 
@@ -65,18 +73,25 @@ Android checks at each update.
   behind them. Links from the app open in your regular browser by default; if you turn on "Open the
   app's links to websites there too" as well, use the built-in browser for your MR Moqui servers and sites you trust, and your
   regular browser for the public internet.
-- **The macOS app has no Apple Developer ID.** The app is signed ad hoc, and is not notarized, so macOS refuses to
-  open it at first: open it once, then choose Open Anyway in System Settings › Privacy & Security. For the server
+- **The macOS app has no production signature.** It is signed ad hoc, with no certificate, and is not notarized, so
+  macOS refuses to open it at first: open it once, then choose Open Anyway in System Settings › Privacy & Security. For the server
   archive, clear the download mark from the unpacked directory before running it:
   `xattr -dr com.apple.quarantine mr-moqui-<version>-macos-aarch64`.
+- **The Android app has a development signature.** Android asks you to allow your browser or file manager to install
+  unknown apps. An update installs only when it was signed with the same key: if Android refuses a newer one, remove the
+  app first, with its data. Google is starting to block apps whose developer is not registered with it, on certified
+  devices, and this app is not registered: where that holds (all countries in 2027, by its plan) it installs only with
+  `adb`, or after you turn on what Google calls the advanced flow, which takes a day
+  ([Google's page](https://developer.android.com/developer-verification)).
 - **Notifications of the Android app.** The app has no Firebase, Google's push service. For calls and messages while it is
   closed, the phone needs a UnifiedPush app such as ntfy: install it and open it once, and the app uses it. A build of
   your own can have Firebase ([Android app](Build-Test.md#android-app)).
-- **Enterprise and other trusted deployments.** For now we generally recommend building the server and client binaries
-  yourself, from the source archive or a clone at the release's tag: you choose the package (`./moq build
-  --enterprise` for external databases, [Packages](Build-Test.md#packages)), sign the apps with your own keys, and
-  rebuild for security fixes on your own schedule. The downloads here are full-featured builds for trying MR Moqui and
-  for small deployments.
+- **For real use, build your own**, from the source archive or a clone: you customize it
+  ([Moq your apps](dev/Customizing.md)), choose the package (`./moq build --enterprise` for external databases,
+  [Packages](Build-Test.md#packages)), sign the apps with your own keys ([Signed-Builds](Signed-Builds.md)), and rebuild
+  for security fixes on your own schedule. Whether the result is fit and safe for your use is yours to decide.
+- **Signed builds by others** are listed at [moqui.org/distributions](https://moqui.org/distributions/): each maker's own,
+  under their name, and not checked by the project.
 - **Other systems and packages** (Linux on ARM, Windows, Intel Macs, the `.deb` and the AppImage, the CUDA ML helper, the Android phone
   APK, a smaller package): build them from the source archive or a clone ([Build](Build-Test.md#build), [Desktop
   app](Build-Test.md#desktop-app), [Android app](Build-Test.md#android-app)).
@@ -115,5 +130,6 @@ Flatpak does not see: make a backup in that app, and restore it in the Flatpak f
 The desktop and Android apps check once a day for a release newer than themselves, by reading the release tags of the
 project's code repository, and tell you once when there is one; the request carries nothing about you
 ([Privacy](Privacy.md)). They do not download or install it: the notice links to the release's page. A build of your
-own checks too, whatever system it is for; turn it off in the account menu's Updates or the desktop tray. A server does
+own checks too, unless you gave it an id of its own: then it checks the repository you name, or none
+([Signed-Builds](Signed-Builds.md#ids-and-names)). Turn it off in the account menu's Updates or the desktop tray. A server does
 not check by itself.

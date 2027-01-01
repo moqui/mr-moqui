@@ -165,8 +165,8 @@ sent before under your account. Groups of like errors and totals, which do not s
   certificate revocation and Certificate Transparency lists current, and a spelling dictionary the first time a
   language is checked. Its Safe Browsing is off, so neither websites in the app's tabs nor their downloads are checked against
   its lists.
-- **Updates**, where a build has an update feed (the project's builds have none yet): when the release check finds a
-  newer release, the app asks that feed for its update, and installs only one signed by the project's key, after you
+- **Updates**, where a build has an update feed (the project's builds have none): when the release check finds a
+  newer release, the app asks that feed for its update, and installs only one signed by the key of whoever made the build, after you
   choose "Install update …". An app installed from a Flatpak, a `.deb` or an `.rpm` asks no feed: its item opens the release page.
 
 ## Removing your data

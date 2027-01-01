@@ -26,6 +26,8 @@ mod instance;
 pub(crate) mod links;
 pub(crate) mod sandbox;
 
+pub(crate) use entries::PRODUCT_NAME;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use moqui_lib::sync::MutexGuard;
@@ -33,9 +35,18 @@ use moqui_lib::sync::MutexGuard;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, Manager, Url};
 
-/// The app's identifier, as `identifier` in tauri.conf.json (a test checks they agree). Its config directory, the
-/// LaunchAgent label and the handler entry are named by it; it is needed before Tauri reads its config.
-pub(crate) const IDENTIFIER: &str = "org.moqui.desktop";
+/// The app's identifier: `MOQUI_DESKTOP_APP_ID` at build time, for an app of someone's own (docs/Signed-Builds.md; `./moq
+/// desktop` gives Tauri the same one), else `identifier` in tauri.conf.json (a test checks they agree). Its config
+/// directory, the LaunchAgent label and the handler entry are named by it; it is needed before Tauri reads its config.
+pub(crate) const IDENTIFIER: &str = own_or(option_env!("MOQUI_DESKTOP_APP_ID"), "org.moqui.desktop");
+
+/// A build-time setting, or `default` when it is not set or empty.
+const fn own_or(set: Option<&'static str>, default: &'static str) -> &'static str {
+    match set {
+        Some(value) if !value.is_empty() => value,
+        _ => default,
+    }
+}
 
 const AUTOSTART_ITEM: &str = "os-autostart";
 const DEFAULT_HANDLER_ITEM: &str = "os-default-handler";
@@ -250,7 +261,7 @@ pub(crate) fn open_share(app: &AppHandle, text: &str) -> Result<(), String> {
 /// development runs; a failure is logged).
 pub(crate) fn claim_app_scheme() {
     if let Err(err) = handlers::claim_app_scheme() {
-        tracing::warn!("org.moqui.desktop: links may not reach this app: {err}");
+        tracing::warn!("{IDENTIFIER}: links may not reach this app: {err}");
     }
 }
 

@@ -24,8 +24,8 @@ use std::path::{Path, PathBuf};
 use super::links::SCHEMES;
 use super::IDENTIFIER;
 
-/// The name the entries show, as `productName` in tauri.conf.json.
-pub(crate) const PRODUCT_NAME: &str = "MR-Moqui";
+/// The name the entries show: `MOQUI_DESKTOP_APP_NAME` at build time, else `productName` in tauri.conf.json.
+pub(crate) const PRODUCT_NAME: &str = super::own_or(option_env!("MOQUI_DESKTOP_APP_NAME"), "MR-Moqui");
 
 /// The program to start: the AppImage file when the app runs from one (`APPIMAGE`; the executable is inside its
 /// mount, which is gone after the app quits), else the executable.

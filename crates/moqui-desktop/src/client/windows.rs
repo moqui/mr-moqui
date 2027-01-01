@@ -236,7 +236,7 @@ impl ShellHost for DesktopShell {
     }
 
     fn sso_redirect(&self) -> &'static str {
-        moqui_client::sso::DESKTOP_REDIRECT
+        crate::os::links::sso_redirect()
     }
 
     fn sso_starting(&self) {

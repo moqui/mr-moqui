@@ -125,8 +125,9 @@ more. "By hand" is `moqui operator secret put NAME`, or `secret rm` and a restar
 `email-client/oauth-provider@client-secret`, the encrypted fields for mail, git, gateways and trunks
 ([Encrypted fields](Attack-Surface-Data.md#encrypted-fields)), and the age identity of a sealed backup, which never comes to the server.
 **A managed instance's credentials** are vault items the manager rotates at their age
-([Rotation](../Run-Deploy.md#rotation)). **The release keys** (the SSH key that signs `SHA256SUMS`, the APK's) are with
-whoever makes the release, on no server ([Release archives](../Build-Test.md#release-archives)).
+([Rotation](../Run-Deploy.md#rotation)). **The release key** (the SSH key that signs `SHA256SUMS`) is with whoever
+makes the release, on no server ([Release archives](../Build-Test.md#release-archives)); the project's APK has only a
+development key ([Signed-Builds](../Signed-Builds.md#what-the-project-signs)).
 
 ## When each is replaced
 

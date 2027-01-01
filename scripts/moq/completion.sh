@@ -377,6 +377,10 @@ complete_task() {
             esac
             filter_prefix "$cur" dev build --release --no-gpl-helper --bundles
             ;;
+        signing)
+            case $prev in --maker | --id | --name) return ;; esac
+            filter_prefix "$cur" init --maker --id --name --android-key
+            ;;
         android) filter_prefix "$cur" emulator init dev build --release --phone --no-speech --window ;;
         test-all | test-framework | test-apps) filter_prefix "$cur" --single-build --lite --debug --release --enterprise --nobuild ;;
         test-limits)
