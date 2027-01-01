@@ -21,6 +21,23 @@ use super::super::super::postgres::PostgresConn;
 use super::super::{APP_PASSWORD_FILE, REPLICATION_PASSWORD_FILE};
 use super::*;
 
+/// The crate keeps the text alone of why a program did not start, so that text is what tells a busy file.
+#[cfg(unix)]
+#[test]
+fn a_busy_program_is_known_by_its_text() {
+    let started = |code| {
+        let why = std::io::Error::from_raw_os_error(code).to_string();
+        postgresql_embedded::Error::DatabaseInitializationError(why)
+    };
+    assert!(busy(&started(rustix::io::Errno::TXTBSY.raw_os_error())));
+    let of_initdb =
+        "Command error: stdout=; stderr=sh: 1: /x/bin/postgres: Text file busy\nno data was returned by command";
+    assert!(busy(&postgresql_embedded::Error::DatabaseInitializationError(
+        of_initdb.to_string()
+    )));
+    assert!(!busy(&started(rustix::io::Errno::NOENT.raw_os_error())));
+}
+
 pub(super) struct DirGuard(pub(super) PathBuf);
 
 impl Drop for DirGuard {
