@@ -283,7 +283,7 @@ tokens, nonces), by directory.
 - `runtime/components/base/framework/service/org/moqui/impl`: `AccountNotice.js` hash
 - `runtime/components/base/framework/service/org/moqui/llm`: `ModelGateway.js` hash
 - `runtime/components/base/framework/service/org/moqui/maps`: `LocationShares.js` hash, random; `MapGeocoders.js` hash; `MapOgc.js` hash; `MapOverlays.js` hash; `MapPackages.js` hash, random; `MapProviders.js` hash; `MapSources.js` hash
-- `runtime/components/base/framework/service/org/moqui/resource`: `DocumentSources.js` random; `Uploads.js` random; `WikiImport.js` random; `WikiServices.xml` hash
+- `runtime/components/base/framework/service/org/moqui/resource`: `DocumentSources.js` random; `TreeImport.js` random; `Uploads.js` random; `WikiImport.js` random; `WikiServices.xml` hash
 - `runtime/components/base/framework/service/org/moqui/ui`: `UnitPolicy.js` hash
 - `runtime/components/base/framework/template/screen`: `ScreenTui.js` random
 - `runtime/components/base/tools/screen/Maps`: `Browse.qvue` hash
