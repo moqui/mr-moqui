@@ -153,6 +153,49 @@ fn relative_file_children_are_read_and_written_under_the_relative_root() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// An input whose read fails.
+struct Broken;
+
+impl std::io::Read for Broken {
+    fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("the connection ended"))
+    }
+}
+
+/// `write_whole` makes a file and its folders, replaces one that is there, and when its input fails leaves the file as it
+/// was and nothing beside it.
+#[test]
+fn a_file_is_written_whole_or_not_at_all() {
+    use std::io::Read as _;
+    let root = std::env::temp_dir().join(format!("moqui-write-whole-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let resources = empty_facade();
+    let location = root.join("new/a.txt").display().to_string();
+    let read = || std::fs::read_to_string(root.join("new/a.txt")).unwrap();
+    assert_eq!(resources.write_whole(&location, &mut &b"first"[..]).unwrap(), 5);
+    assert_eq!(read(), "first");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(root.join("new/a.txt"), std::fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    assert_eq!(resources.write_whole(&location, &mut &b"again"[..]).unwrap(), 5);
+    assert_eq!(read(), "again");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(root.join("new/a.txt")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+    }
+    let err = resources
+        .write_whole(&location, &mut b"half of".chain(Broken))
+        .unwrap_err();
+    assert!(err.to_string().contains("the connection ended"), "{err}");
+    assert_eq!(read(), "again");
+    assert_eq!(std::fs::read_dir(root.join("new")).unwrap().count(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn dbresource_without_facade_is_not_available() {
     let err = empty_facade().get("dbresource://notes/hello.txt").unwrap_err();
@@ -384,6 +427,53 @@ impl crate::native::ResourceProvider for Shelf {
     fn read_version(&self, _location: &str, _version_name: &str) -> Result<Option<Vec<u8>>, Error> {
         Ok(Some(b"first".to_vec()))
     }
+}
+
+/// A storage that notes each write it is given, with the size it is told.
+#[derive(Debug, Default)]
+struct Ledger(std::sync::Mutex<Vec<String>>);
+
+impl crate::native::ResourceProvider for Ledger {
+    fn read_bytes(&self, location: &str) -> Result<Vec<u8>, Error> {
+        Err(Error::new(format!("nothing at {location}")))
+    }
+
+    fn stat(&self, _location: &str) -> Result<Option<ResourceStat>, Error> {
+        Ok(None)
+    }
+
+    fn list(&self, _location: &str) -> Result<Vec<ResourceEntry>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn write_from(&self, location: &str, input: &mut dyn std::io::Read, size: Option<u64>) -> Result<(), Error> {
+        let mut text = String::new();
+        input.read_to_string(&mut text).unwrap();
+        self.0.lock().unwrap().push(format!("{location} {size:?} {text}"));
+        Ok(())
+    }
+}
+
+/// `write_whole` to a storage other than files is one write of the complete content, its size known, and none when the
+/// input fails; the temporary file is gone after both.
+#[test]
+fn another_storage_gets_the_complete_content_once() {
+    let dir = std::env::temp_dir().join(format!("moqui-write-whole-ledger-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let resources = ResourceFacade::new(dir.clone(), HashMap::new(), Arc::new(RwLock::new(None)));
+    let ledger = Arc::new(Ledger::default());
+    resources.install_provider("ledger", ledger.clone()).unwrap();
+    assert_eq!(
+        resources.write_whole("ledger://a/b.txt", &mut &b"content"[..]).unwrap(),
+        7
+    );
+    let err = resources
+        .write_whole("ledger://a/c.txt", &mut std::io::Read::chain(&b"half of"[..], Broken))
+        .unwrap_err();
+    assert!(err.to_string().contains("the connection ended"), "{err}");
+    assert_eq!(*ledger.0.lock().unwrap(), ["ledger://a/b.txt Some(7) content"]);
+    assert_eq!(std::fs::read_dir(dir.join("tmp/write-whole")).unwrap().count(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// A component's storage of its own is read by the code of the server, in each way of the facade; while proposed code

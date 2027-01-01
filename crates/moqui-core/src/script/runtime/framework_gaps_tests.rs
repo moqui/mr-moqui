@@ -1752,7 +1752,7 @@ fn resource_digests_archives_and_line_windows() {
 }
 
 /// A loopback HTTP stub answering each connection with the next of `replies` (whole HTTP response text). It stops
-/// when `stop` is set or the replies run out, and gives back the requests' headers as read.
+/// when `stop` is set or the replies run out, and gives back the requests as read, each with its body.
 #[cfg(feature = "http")]
 fn http_stub(
     replies: Vec<String>,
@@ -1779,7 +1779,15 @@ fn http_stub(
                     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
                     let mut request = Vec::new();
                     let mut buffer = [0u8; 1024];
-                    while !request.windows(4).any(|window| window == b"\r\n\r\n") && request.len() < 65_536 {
+                    // to the end of the headers, and of a body that says its length
+                    let is_whole = |request: &[u8]| {
+                        let text = String::from_utf8_lossy(request).to_ascii_lowercase();
+                        text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                            let length = head.lines().find_map(|line| line.strip_prefix("content-length:"));
+                            body.len() >= length.and_then(|length| length.trim().parse().ok()).unwrap_or(0)
+                        })
+                    };
+                    while !is_whole(&request) && request.len() < 65_536 {
                         match stream.read(&mut buffer) {
                             Ok(0) | Err(_) => break,
                             Ok(count) => request.extend_from_slice(&buffer[..count]),
@@ -1838,6 +1846,7 @@ fn rest_download_streams_to_a_file_with_limits_and_md5() {
             .to_string(),
         "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nreplaced".to_string(),
         ok_reply.clone(),
+        ok_reply.clone(),
     ];
     let (base, stop, server) = http_stub(replies);
     std::fs::write(dir.join("kept.bin"), "kept").unwrap();
@@ -1893,6 +1902,9 @@ fn rest_download_streams_to_a_file_with_limits_and_md5() {
                 .download(dir + "/body.csv", {{md5: "00000000000000000000000000000000"}}); return "keep accepted"; }}
             catch (e) {{ said = String(e.message); if (!said.includes("MD5")) return "keep " + said; }}
             if (ec.resource.getLocationText(dir + "/body.csv") !== "replaced") return "keep wrote";
+            const posted = ec.service.rest().method("POST").uri(base + "/posted").bodyBytes(new Uint8Array([97, 115, 107, 101, 100]))
+                .download(dir + "/posted.csv", {{}});
+            if (!(posted.downloaded === true && posted.size === {length})) return "posted " + posted.statusCode;
             return true;
         }})()"#,
         length = body.len(),
@@ -1913,6 +1925,7 @@ fn rest_download_streams_to_a_file_with_limits_and_md5() {
         Some("Basic bG9pbmMtdXNlcjpzM2NyZXQ="),
         "{seen:?}"
     );
+    assert!(seen[8].starts_with("POST /posted ") && seen[8].ends_with("\r\n\r\nasked"), "{seen:?}");
     let leftovers: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(Result::ok)

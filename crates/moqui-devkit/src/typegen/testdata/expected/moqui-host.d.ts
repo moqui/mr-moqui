@@ -1677,7 +1677,7 @@ interface MoquiRestClient {
     call(): MoquiRestResponse;
     /** As `call()`, with the headers only as given and the body left on the server until it is read or forwarded. */
     send(): MoquiRestResponse;
-    /** Streams a 2xx body into a server file (never whole in script memory), checking options.maxBytes (4 GiB) and options.md5 as it is written; only a complete body is moved into place, replacing a file already there, and a failure removes the partial file. A non-2xx answer writes nothing and comes back with its status, headers and bounded text (downloaded false). */
+    /** As `send()`, with a 2xx body written to a server file as it comes, never whole in script memory, whole or not at all: past options.maxBytes (4 GB) or with another MD5 than options.md5 it throws, and a file already there stays as it was. `timeout()` covers the whole download. An answer that is not a 2xx writes nothing and is the response, with at most 64 KiB of its text (downloaded false). */
     download(location: string, options?: { maxBytes?: number | null; md5?: string | null } | null): MoquiRestResponse;
     /** The call is made now, on this thread; the future holds its response. */
     callFuture(): { get(): MoquiRestResponse; isDone(): boolean };
