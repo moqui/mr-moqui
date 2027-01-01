@@ -27,6 +27,7 @@ pub(crate) const SCHEME: &str = "local:";
 /// The leg a worker would serve.
 #[derive(Debug, Clone)]
 pub(crate) struct Leg {
+    pub room: String,
     pub call: String,
     pub user: Option<String>,
     pub owner: moqui_core::edge::owner::Owner,
