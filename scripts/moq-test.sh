@@ -1842,7 +1842,7 @@ printf 'suite(["Walk"], { server: { components: ["app-x"] } })\n' >"$R/runtime/c
 : >"$R/runtime/components/addon/app-y/test/client/Page.spec.js"
 printf '// No server: offline\nsuite(["Page"])\n' >"$R/runtime/components/addon/app-y/test/client/suite.js"
 : >"$R/runtime/components/base/fw-x/test/Fw.spec.js"
-# As many database workers as keep the CPUs busy.
+# A database worker for each two CPUs, and no more than four.
 mkdir -p "$FIX/cpus"
 printf '#!/bin/sh\necho "$CPU_COUNT"\n' >"$FIX/cpus/nproc"
 chmod +x "$FIX/cpus/nproc"
@@ -1852,8 +1852,9 @@ framework_workers() {
         "$M" test-framework --release --nobuild || return 1
     cat "$CALLS"
 }
-check "a worker for each two CPUs, on eight" 0 'stub: test .*fw-x .*--workers 4' -- framework_workers 8
-check "and on a larger machine" 0 'stub: test .*fw-x .*--workers 12' -- framework_workers 24
+check "a worker for each two CPUs, on six" 0 'stub: test .*fw-x .*--workers 3' -- framework_workers 6
+check "and four on a larger machine" 0 'stub: test .*fw-x .*--workers 4' -- framework_workers 24
+check "more than four where that is asked for" 0 'stub: test .*fw-x .*--workers 12' -- framework_workers 24 12
 check "parallel framework honors the worker override" 0 'stub: test .*fw-x .*--workers 3' -- framework_workers 8 3
 check "test-apps without a shared build can use an installed release" 0 'moq test --release --nobuild -- app-x' -- dry "$M" test-apps
 check "build a shared test server for the app checks" 0 'passed  workspace build' -- \

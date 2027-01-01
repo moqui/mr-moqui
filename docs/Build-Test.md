@@ -1494,8 +1494,9 @@ Each regression command saves its latest summary under `target/` as `test-framew
 `test-apps-times.txt` or `test-all-times.txt`. Step times include any build the step runs and can overlap.
 The speed baseline runs alone before the tests. It selects just the host's `it` target with the workspace's
 features so Cargo reuses that executable. On machines with at least eight logical CPUs the Rust tests then
-run alongside the component tests. The server specs use a database worker for each two logical CPUs, which keeps
-every CPU busy: a worker is a server and its PostgreSQL. Set `MOQ_TEST_WORKERS` to choose the count explicitly. With a shared build, the shell checks overlap the server specs before
+run alongside the component tests. The server specs use a database worker for each two logical CPUs, as a worker
+is a server and its PostgreSQL, and at most four: on 24 logical CPUs the framework's specs took 59 seconds with four and 73 with
+twelve, which also put them over their time budgets (a release build, 2027-01-01). Set `MOQ_TEST_WORKERS` to choose the count explicitly. With a shared build, the shell checks overlap the server specs before
 the Rust tests start, to reduce competition between database workers. With a separate package build the
 shell checks run before the component tests. Component output goes to the log named at the start and prints
 after both groups finish. Set `MOQ_TEST_PARALLEL=0` to run in sequence on a machine short of memory, or `1`
