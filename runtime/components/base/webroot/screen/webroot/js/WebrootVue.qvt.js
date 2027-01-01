@@ -9192,8 +9192,8 @@
     // with no subscreens and a screen after it has that one as its child; the last screen's saved finds are its children. A screen
     // on the path whose active subscreen has its title (its own list) gives way to it, its subtree a level up. Each row:
     // {key, kind (app, screen or find), level, title, image, imageType, to (none for a disabled link), onPath, current (the
-    // screen shown, or its active saved find), inApp (a row of the open app, its own row too), group, and caption on the first
-    // row of a run of siblings in one group}. Pure, for the node tests.
+    // screen shown, or its active saved find), inApp (a row of the open app, its own row too), group, caption on the first
+    // row of a run of siblings in one group, and inset on an app in a group (its suite's) and the rows under it}. Pure, for the node tests.
     moqui.drawerRows = (navMenuList) => {
         const list = Array.isArray(navMenuList) ? navMenuList.filter(Boolean) : [];
         const rows = [];
@@ -9252,6 +9252,12 @@
             }
             if (!before || before.kind !== item.kind || before.group !== item.group) item.caption = item.group;
         });
+        // an app in a group is set in below the group's caption, with all under it, so that one of no group reads as apart
+        let inset = false;
+        rows.forEach((item) => {
+            if (item.kind === "app") inset = !!item.group;
+            if (inset) item.inset = true;
+        });
         return rows;
     };
 
@@ -9308,7 +9314,7 @@
         template:
             '<q-list dense class="m-drawer" :class="{\'m-drawer-mini\': mini}">' +
                 '<template v-for="row in shownRows" :key="row.key">' +
-                '<q-item-label v-if="row.caption && !mini" header class="m-drawer-group" :class="{\'m-drawer-in-app\': row.inApp}" :style="rowStyle(row)">{{row.caption}}</q-item-label>' +
+                '<q-item-label v-if="row.caption && !mini" header class="m-drawer-group" :class="captionClass(row)" :style="captionStyle(row)">{{row.caption}}</q-item-label>' +
                 '<q-item :to="row.to || undefined" :clickable="!!row.to" :title="mini ? undefined : row.title" @keydown.enter.prevent' +
                         ' :class="rowClass(row)" :style="rowStyle(row)">' +
                     '<q-item-section v-if="mini || row.kind === \'app\' || row.image || row.kind === \'find\'" avatar>' +
@@ -9328,8 +9334,8 @@
             currentKey() { const row = this.shownRows.find((row) => row.current); return row ? row.key : null; }
         },
         watch: {
-            // Keep the app heading and parent screens in view. In a long menu bring the current row
-            // at least halfway up the drawer so there is also room for its children.
+            // Keep the app heading and parent screens in view, and the caption of the app's suite above them. In a long menu
+            // bring the current row at least halfway up the drawer so there is also room for its children.
             currentKey: {
                 immediate: true,
                 handler() {
@@ -9339,8 +9345,12 @@
                         const item = list && list.querySelector ? list.querySelector(".m-drawer-current") : null;
                         if (!container || !item) return;
                         const app = list.querySelector(".m-drawer-app.m-drawer-in-app") || item;
+                        let first = app;
+                        if (app.classList && app.classList.contains("m-drawer-inset")) {
+                            while (first && !first.classList.contains("m-drawer-suite")) first = first.previousElementSibling;
+                        }
                         const origin = container.getBoundingClientRect().top - container.scrollTop;
-                        const top = Math.max(app.getBoundingClientRect().top,
+                        const top = Math.max((first || app).getBoundingClientRect().top,
                             item.getBoundingClientRect().top - container.clientHeight / 2);
                         container.scrollTop = Math.max(0, top - origin);
                     });
@@ -9352,13 +9362,18 @@
             // rail the icon is set in 8px a level, the guide line at the left of its level
             rowStyle(row) {
                 if (this.mini) return row.level > 0 ? { paddingLeft: (8 * row.level) + "px", "--m-guide": (4 + 8 * (row.level - 1)) + "px" } : null;
-                const style = { paddingLeft: (8 + 12 * row.level) + "px" };
-                if (row.level > 0) style["--m-guide"] = (12 + 12 * (row.level - 1)) + "px";
+                const level = row.level + (row.inset ? 1 : 0);
+                const style = { paddingLeft: (8 + 12 * level) + "px" };
+                if (row.level > 0) style["--m-guide"] = (12 + 12 * (level - 1)) + "px";
                 return style;
             },
+            // a caption is set in as the rows of its group, but that of a group of apps, which are set in below it and of which the
+            // open one is not the caption's own
+            captionStyle(row) { return row.kind === "app" ? { paddingLeft: "8px" } : this.rowStyle(row); },
+            captionClass(row) { return row.kind === "app" ? "m-drawer-suite" : { "m-drawer-in-app": row.inApp }; },
             rowClass(row) {
                 return ["m-drawer-" + row.kind, "m-drawer-level-" + Math.min(row.level, 2), { "m-drawer-on-path": row.onPath, "m-drawer-current": row.current,
-                    "m-drawer-in-app": row.inApp, "m-drawer-nested": row.level > 0 }];
+                    "m-drawer-in-app": row.inApp, "m-drawer-nested": row.level > 0, "m-drawer-inset": row.inset && !this.mini }];
             },
             // an app's icon is larger than a screen's; in the rail a nested one is smaller a level
             iconSize(row) {
@@ -16563,12 +16578,12 @@
         "            <img v-if=\"shell.logoUrl\" :src=\"shell.logoUrl\" alt=\"\" height=\"28\"><q-icon v-else name=\"sym_o_apps\"></q-icon>\n" +
         "            <q-tooltip>{{labels.allApplications}}</q-tooltip>\n" +
         "        </q-btn>\n" +
-        // the current app's title; the theme's title outside an app (the AppList). In an app the title opens the menu of the
+        // the current app's title, and its suite beside it where the user has apps of several; the theme's title outside an app (the AppList). In an app the title opens the menu of the
         // app root's subscreens (the top-level screens): the menu the app-root breadcrumb had before the trail started below it.
         // The routed menu items leave keyboard activation to Quasar's keyup handler, as the drawer does.
         // (below 600 px the launcher stands for it: the title is hidden, style-guide §2.2 and §7)
         "        <q-btn v-if=\"appScreenMenu\" flat dense no-caps id=\"m-app-screens\" class=\"m-app-screens text-weight-medium\" :class=\"handheld ? '' : 'gt-xs'\">\n" +
-        "            {{headerTitle}}<q-icon name=\"arrow_drop_down\" size=\"xs\"></q-icon>\n" +
+        "            {{headerTitle}}<span v-if=\"headerSuite && !handheld\" class=\"m-app-suite\"> {{headerSuite}}</span><q-icon name=\"arrow_drop_down\" size=\"xs\"></q-icon>\n" +
         "            <q-menu anchor=\"bottom left\" self=\"top left\"><q-list dense style=\"min-width:200px;\">\n" +
         "                <q-item v-for=\"subscreen in appScreenMenu.subscreens\" :key=\"subscreen.name\" clickable v-close-popup :active=\"subscreen.active\" active-class=\"text-primary text-weight-medium\" :to=\"subscreen.pathWithParams\" @keydown.enter.prevent>\n" +
         "                    <q-item-section avatar>\n" +
@@ -16584,7 +16599,7 @@
         "                    <q-item-section>{{labels.openInWindow}}</q-item-section></q-item></template>\n" +
         "            </q-list></q-menu>\n" +
         "        </q-btn>\n" +
-        "        <q-toolbar-title v-else-if=\"headerTitle\" shrink class=\"text-subtitle1 text-weight-medium q-pr-sm\" :class=\"handheld ? '' : 'gt-xs'\">{{headerTitle}}</q-toolbar-title>\n" +
+        "        <q-toolbar-title v-else-if=\"headerTitle\" shrink class=\"text-subtitle1 text-weight-medium q-pr-sm\" :class=\"handheld ? '' : 'gt-xs'\">{{headerTitle}}<span v-if=\"headerSuite && !handheld\" class=\"m-app-suite\"> {{headerSuite}}</span></q-toolbar-title>\n" +
         // the screen path from the app root: not the apps root, nor the app root whose title the header shows (style-guide §2.2)
         "        <q-breadcrumbs v-if=\"!handheld\" id=\"m-breadcrumbs\" class=\"gt-xs\" gutter=\"xs\" separator-color=\"grey-5\" active-color=\"grey-8\">\n" +
         "            <template v-for=\"(navMenuItem, menuIndex) in navMenuList\" :key=\"navMenuItem.path || menuIndex\"><template v-if=\"menuIndex >= breadcrumbStart && (menuIndex === navMenuList.length - 1 || navMenuList[menuIndex + 1].title !== navMenuItem.title)\">\n" +
@@ -18288,6 +18303,15 @@
             currentApp() { return this.shellApps.find((app) => app.name === this.currentAppName) || null; },
             // the current app's title in the header; the theme's title outside an app (the AppList)
             headerTitle() { return this.currentApp ? this.currentApp.title : this.shell.title; },
+            // the name of the current app's suite beside its title, as the drawer has it above the suite's apps (the app's menu-group): two
+            // suites may each have a Commons. "" for an app of no suite, and for who has apps of one suite only.
+            headerSuite() {
+                const app = this.currentApp;
+                if (!app || !app.suite || !this.shellApps.some((other) => other.suite && other.suite !== app.suite)) return "";
+                // the menu data is asked for after the page moves: that of the app left says nothing of this one
+                const item = this.navMenuList[this.basePathSize];
+                return (item && item.name === app.name && item.group) || "";
+            },
             // the apps with the current one first, for the + menu and the account menu
             shellAppsCurrentFirst() {
                 const current = this.currentApp;
