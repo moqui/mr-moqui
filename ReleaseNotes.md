@@ -7,7 +7,7 @@ MR Moqui 0.1.0 is the first release of the Moqui Framework rebuilt in Rust. The 
 and templates and an embedded Postgres, in one binary that serves the web client, the terminal UI and the desktop and
 Android apps. It is released with the MR series of components, each at 0.1.0: mr-mantle, mr-marble, mr-boss, mr-pass,
 mr-home, mr-three and mr-l10n, and the mr-gpl-helper program. mr-home has the first of its apps, Today, Household,
-Commons, Comms, Home Lab, Maps and Media; the rest of it is design. mr-three is built: [its release notes](https://github.com/moqui/mr-three/blob/master/ReleaseNotes.md)
+Commons, Comms, Home Lab, Maps, Media and Chores; the rest of it is design. mr-three is built: [its release notes](https://github.com/moqui/mr-three/blob/master/ReleaseNotes.md)
 say what to set up and what is off. No security review has read these two.
 
 It is a framework, and applications to start from and change, for you to make your own
