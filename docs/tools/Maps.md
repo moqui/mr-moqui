@@ -560,7 +560,8 @@ per row). Optional for any of them: `profileId`, a consumer's map profile (HOME'
 precedence weighs as any consumer's (a profile the user may not be offered falls back), and `routeApp`, the host app
 whose routes the record's [links](#record-links) resolve to; Open in Maps carries both to Browse. With `passRecord` false
 Open in Maps carries the place and not the record (its point, or an approximate one's area): for a wrapper whose
-records are read only under its app's own root, which Browse is not.
+records are read only under its app's own root, which Browse is not. With `passApproximate` false Choose location starts with no
+point where the place shown is a postal area, so that a save alone does not make the area's middle a chosen point.
 
 - **A record.** LocalMap reads the record's place in its actions through `get#EffectiveConfig`, which calls the
   registered adapter's `get#RecordMapContext` as the user; the adapter checks access first (no record layer's adapter

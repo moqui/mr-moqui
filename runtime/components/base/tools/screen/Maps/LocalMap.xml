@@ -39,7 +39,9 @@ along with this software (see the LICENSE.md file). If not, see
     of its wrapper before the include), then those of no app, never another app's; the rest are left out; and none with routeLinks false, which a wrapper of an app that
     resolves its links itself sets. Open in Maps shows only to a user who may open the Maps app; it passes the record, which Browse
     reads again as the user, or with passRecord false the place alone (an approximate one as its area): a wrapper sets that whose
-    records are read only under its own root, as those of a household. -->
+    records are read only under its own root, as those of a household. Choose location starts at the place that is shown; with
+    passApproximate false it starts empty where that is a postal area's, so that Save location alone never makes one a point that
+    somebody chose. -->
 <!-- hemp: tools:outline/RecordMap -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Map" default-menu-include="false" history="false">
@@ -47,6 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="routeApp"/>
     <parameter name="routeLinks"/>
     <parameter name="passRecord"/>
+    <parameter name="passApproximate"/>
     <parameter name="adapterKey"/>
     <parameter name="recordKey"/>
     <parameter name="addressPurpose"/>
@@ -281,8 +284,9 @@ along with this software (see the LICENSE.md file). If not, see
             mayOpenMaps = !!ec.user.userId && !!ec.artifactExecution.isPermittedOwn('component://tools/screen/Maps.xml', 'AT_XML_SCREEN', 'view')
             placeTitle = record?.label || (place ? place.label : '') || ec.l10n.localize('Place')
             const keyText = recordKey == null ? '' : typeof recordKey === 'string' ? recordKey : JSON.stringify(recordKey)
+            const isStart = place && !(String(passApproximate ?? '') === 'false' && record?.approximate && !record.addressMatched)
             storeValues = {adapterKey: adapterKey || '', recordKey: keyText, addressPurpose: addressPurpose || '', recordVersion: record?.recordVersion || '',
-                latitude: place ? place.lat.toFixed(6) : '', longitude: place ? place.lon.toFixed(6) : ''}
+                latitude: isStart ? place.lat.toFixed(6) : '', longitude: isStart ? place.lon.toFixed(6) : ''}
             const isRecordPassed = !!adapterKey && String(passRecord ?? '') !== 'false'
             openParameters = isRecordPassed ? {adapterKey, recordKey: keyText, addressPurpose: addressPurpose || ''}
                 : adapterKey && mapExtent ? {extent: mapExtent}
