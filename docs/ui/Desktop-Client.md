@@ -677,7 +677,7 @@ device and, in the client, the shell. It never closes; closing the main window h
 | Open a window | Ctrl+N (⌘N), or New window in the tray |
 | Open a tab | ＋, Ctrl+T (⌘T), or New tab in the tray |
 | Open a link in a tab beside this one | Ctrl+click (⌘ click), a middle click, or a link that asks for a new window; one that asks for a size (the terminal's Pop out) gets a window |
-| Change tabs | Ctrl+Tab and Ctrl+Shift+Tab, Ctrl+1 to Ctrl+8 (⌘1 to ⌘8), Ctrl+9 (⌘9) for the last |
+| Change tabs | Ctrl+Tab or Ctrl+PgDn for the next (to the right), Ctrl+Shift+Tab or Ctrl+PgUp for the one before, Ctrl+1 to Ctrl+8 (⌘1 to ⌘8), Ctrl+9 (⌘9) for the last |
 | Move a tab to a window of its own | ⧉ on the tab; its page does not load again |
 | Close a tab | × or a middle click on it, Ctrl+W (⌘W); on Home Ctrl+W does nothing, and ⌘W hides the window |
 

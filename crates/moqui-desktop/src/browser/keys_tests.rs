@@ -18,13 +18,14 @@ use super::super::{Kind, Tab};
 use super::*;
 
 fn key(key_code: i32, shift: bool, alt: bool, down: bool) -> WebKey {
-    let mac = cfg!(target_os = "macos");
+    // Control on every OS, where the others have ⌘ on macOS
+    let mac = cfg!(target_os = "macos") && !matches!(key_code, 9 | 33 | 34);
     WebKey {
         key_code,
         shift,
-        control: !mac || key_code == 9,
+        control: !mac,
         alt,
-        command: mac && key_code != 9,
+        command: mac,
         down,
     }
 }
@@ -37,6 +38,10 @@ fn the_keys_of_the_tabs_are_a_browser_s() {
         (87, false, Some(Action::CloseTab)),
         (9, false, Some(Action::Next)),
         (9, true, Some(Action::Previous)),
+        (34, false, Some(Action::Next)),
+        (33, false, Some(Action::Previous)),
+        (34, true, None),
+        (33, true, None),
         (49, false, Some(Action::At(0))),
         (56, false, Some(Action::At(7))),
         (57, false, Some(Action::Last)),

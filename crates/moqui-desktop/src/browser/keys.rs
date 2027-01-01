@@ -13,8 +13,8 @@
  */
 
 //! The keys of the windows and tabs, as a browser's: ⌘ or Ctrl with N for a new window, T for a new tab, W to close, 1 to 8 and 9 for a tab by its place
-//! and the last one, and Ctrl+Tab for the next. A page of the app hears them first and may keep them, as a terminal does
-//! its Ctrl+W (the runtime's `key_left` hook); a website does not, as in any browser (`site::hooks`).
+//! and the last one, and Ctrl+Tab or Ctrl+PageDown for the next, with Shift or PageUp for the one before. A page of the app hears them
+//! first and may keep them, as a terminal does its Ctrl+W (the runtime's `key_left` hook); a website does not, as in any browser (`site::hooks`).
 
 use tauri::AppHandle;
 use tauri_runtime_cef::WebKey;
@@ -39,9 +39,13 @@ pub(crate) fn action(key: &WebKey) -> Option<Action> {
     if !key.down || key.alt {
         return None;
     }
-    // Control and Tab on every OS
-    if key.key_code == 9 && key.control && !key.command {
-        return Some(if key.shift { Action::Previous } else { Action::Next });
+    // Control with Tab, PageUp (33) and PageDown (34) on every OS
+    if key.control && !key.command {
+        match (key.key_code, key.shift) {
+            (9, false) | (34, false) => return Some(Action::Next),
+            (9, true) | (33, false) => return Some(Action::Previous),
+            _ => {}
+        }
     }
     if !key.primary() || key.shift {
         return None;
