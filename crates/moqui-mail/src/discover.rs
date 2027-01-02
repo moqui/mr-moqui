@@ -493,11 +493,6 @@ fn nameserver() -> Option<String> {
     })
 }
 
-/// A DNS query for one SRV name.
-pub(super) fn srv_query(id: u16, name: &str) -> Vec<u8> {
-    dns_query(id, name, 33)
-}
-
 /// A DNS query for one name and record type (33 SRV, 15 MX).
 pub(super) fn dns_query(id: u16, name: &str, kind: u16) -> Vec<u8> {
     let mut packet = Vec::with_capacity(64);
@@ -552,19 +547,53 @@ pub(super) struct SrvRecord {
     pub(super) target: String,
 }
 
-/// The id and SRV records of a DNS answer.
-pub(super) fn srv_answers(packet: &[u8]) -> Option<(u16, Vec<SrvRecord>)> {
-    if packet.len() < 12 {
+/// A question asked of DNS: the id its query was sent with, the name and the record type.
+#[derive(Clone, Debug)]
+pub(super) struct Question {
+    id: u16,
+    name: String,
+    kind: u16,
+}
+
+impl Question {
+    fn query(&self) -> Vec<u8> {
+        dns_query(self.id, &self.name, self.kind)
+    }
+}
+
+/// `count` ids for queries sent together, each of all 16 bits at random and no two the same. None without randomness.
+fn query_ids(count: usize) -> Option<Vec<u16>> {
+    let mut ids: Vec<u16> = Vec::with_capacity(count);
+    while ids.len() < count {
+        let mut bytes = [0u8; 2];
+        getrandom::fill(&mut bytes).ok()?;
+        let id = u16::from_be_bytes(bytes);
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Some(ids)
+}
+
+/// Where the records of `packet` begin and how many there are, when it is the answer to `asked`: a response with its id,
+/// whose one question is the name and type asked.
+fn answer_to(packet: &[u8], asked: &Question) -> Option<(usize, u16)> {
+    let header = packet.get(..12)?;
+    let word = |at: usize| u16::from_be_bytes([header[at], header[at + 1]]);
+    if word(0) != asked.id || header[2] & 0x80 == 0 || word(4) != 1 {
         return None;
     }
-    let id = u16::from_be_bytes([packet[0], packet[1]]);
-    let questions = u16::from_be_bytes([packet[4], packet[5]]);
-    let answers = u16::from_be_bytes([packet[6], packet[7]]);
-    let mut offset = 12;
-    for _ in 0..questions {
-        let (_, next) = read_name(packet, offset)?;
-        offset = next + 4;
-    }
+    let (name, next) = read_name(packet, 12)?;
+    let question = packet.get(next..next + 4)?;
+    let is_asked = name.eq_ignore_ascii_case(asked.name.trim_end_matches('.'))
+        && question[..2] == asked.kind.to_be_bytes()
+        && question[2..] == [0x00, 0x01];
+    is_asked.then(|| (next + 4, word(6)))
+}
+
+/// The SRV records of the answer to `asked`; none when `packet` is not that.
+pub(super) fn srv_answers(packet: &[u8], asked: &Question) -> Option<Vec<SrvRecord>> {
+    let (mut offset, answers) = answer_to(packet, asked)?;
     let mut out = Vec::new();
     for _ in 0..answers {
         let (_, next) = read_name(packet, offset)?;
@@ -584,22 +613,12 @@ pub(super) fn srv_answers(packet: &[u8]) -> Option<(u16, Vec<SrvRecord>)> {
         }
         offset = data + length;
     }
-    Some((id, out))
+    Some(out)
 }
 
-/// The MX hosts of an answer to an MX query, by preference.
-pub(super) fn mx_answers(packet: &[u8]) -> Option<(u16, Vec<String>)> {
-    if packet.len() < 12 {
-        return None;
-    }
-    let id = u16::from_be_bytes([packet[0], packet[1]]);
-    let questions = u16::from_be_bytes([packet[4], packet[5]]);
-    let answers = u16::from_be_bytes([packet[6], packet[7]]);
-    let mut offset = 12;
-    for _ in 0..questions {
-        let (_, next) = read_name(packet, offset)?;
-        offset = next + 4;
-    }
+/// The MX hosts of the answer to `asked`, an MX query, by preference; none when `packet` is not that.
+pub(super) fn mx_answers(packet: &[u8], asked: &Question) -> Option<Vec<String>> {
+    let (mut offset, answers) = answer_to(packet, asked)?;
     let mut out = Vec::new();
     for _ in 0..answers {
         let (_, next) = read_name(packet, offset)?;
@@ -615,7 +634,7 @@ pub(super) fn mx_answers(packet: &[u8]) -> Option<(u16, Vec<String>)> {
         offset = data + length;
     }
     out.sort();
-    Some((id, out.into_iter().map(|(_, host)| host).collect()))
+    Some(out.into_iter().map(|(_, host)| host).collect())
 }
 
 /// The domain's MX hosts alone, for a domain whose servers came from autoconfig. Empty when DNS does not answer.
@@ -645,23 +664,26 @@ fn dns_lookup(domain: &str, address: &str, with_srv: bool, with_mx: bool) -> (Op
     if socket.connect(&server).is_err() {
         return (None, mx);
     }
-    let mut base = [0u8; 2];
-    if getrandom::fill(&mut base).is_err() {
+    let Some(ids) = query_ids(SRV_QUERIES.len() + 1) else {
         return (None, mx);
-    }
-    let base = u16::from_be_bytes(base) & 0xFFF0;
-    let mx_id = base + u16::try_from(SRV_QUERIES.len()).unwrap_or(0);
+    };
+    let question = |at: usize, name: String, kind: u16| Question {
+        id: ids[at],
+        name,
+        kind,
+    };
+    let srv_asked: Vec<Question> = SRV_QUERIES
+        .iter()
+        .enumerate()
+        .map(|(at, (prefix, _, _))| question(at, format!("{prefix}.{domain}"), 33))
+        .collect();
+    let mx_asked = question(SRV_QUERIES.len(), domain.to_string(), 15);
     let mut answered = vec![!with_srv; SRV_QUERIES.len()];
     let mut mx_answered = !with_mx;
-    if with_srv {
-        for (index, (prefix, _, _)) in SRV_QUERIES.iter().enumerate() {
-            let id = base + u16::try_from(index).unwrap_or(0);
-            if socket.send(&srv_query(id, &format!("{prefix}.{domain}"))).is_err() {
-                return (None, mx);
-            }
-        }
+    if with_srv && srv_asked.iter().any(|asked| socket.send(&asked.query()).is_err()) {
+        return (None, mx);
     }
-    if with_mx && socket.send(&dns_query(mx_id, domain, 15)).is_err() {
+    if with_mx && socket.send(&mx_asked.query()).is_err() {
         mx_answered = true;
     }
     let deadline = Instant::now() + DNS_BUDGET;
@@ -679,21 +701,19 @@ fn dns_lookup(domain: &str, address: &str, with_srv: bool, with_mx: bool) -> (Op
             break;
         };
         let packet = &buffer[..read];
-        if packet.len() >= 2 && u16::from_be_bytes([packet[0], packet[1]]) == mx_id {
-            if let Some((_, hosts)) = mx_answers(packet) {
+        if !mx_answered {
+            if let Some(hosts) = mx_answers(packet, &mx_asked) {
                 mx = hosts;
                 mx_answered = true;
+                continue;
             }
-            continue;
         }
-        let Some((id, records)) = srv_answers(packet) else {
-            continue;
-        };
-        let Some(index) = id
-            .checked_sub(base)
-            .map(usize::from)
-            .filter(|index| *index < SRV_QUERIES.len())
-        else {
+        let found = srv_asked
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !answered[*index])
+            .find_map(|(index, asked)| srv_answers(packet, asked).map(|records| (index, records)));
+        let Some((index, records)) = found else {
             continue;
         };
         answered[index] = true;
@@ -786,7 +806,7 @@ fn guess(domain: &str, address: &str) -> Suggestion {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_config, srv_answers, srv_query, valid_domain, SrvRecord};
+    use super::{parse_config, query_ids, srv_answers, valid_domain, Question, SrvRecord};
 
     /// An autoconfig fetch on a thread of its own is still a CLIENT span of the asking request's trace.
     #[test]
@@ -838,7 +858,12 @@ mod tests {
 
     #[test]
     fn srv_packets_round_trip() {
-        let query = srv_query(0x1234, "_imaps._tcp.example.com");
+        let asked = Question {
+            id: 0x1234,
+            name: "_imaps._tcp.example.com".to_string(),
+            kind: 33,
+        };
+        let query = asked.query();
         assert_eq!(&query[..2], &[0x12, 0x34]);
         // an answer: the question, then one SRV record whose name points back at it
         let mut answer = query.clone();
@@ -851,8 +876,7 @@ mod tests {
         answer.extend_from_slice(&length.to_be_bytes());
         answer.extend_from_slice(&[0, 10, 0, 5, 0x03, 0xE1]);
         answer.extend_from_slice(target);
-        let (id, records) = srv_answers(&answer).expect("answer");
-        assert_eq!(id, 0x1234);
+        let records = srv_answers(&answer, &asked).expect("answer");
         assert_eq!(
             records,
             vec![SrvRecord {
@@ -862,5 +886,8 @@ mod tests {
                 target: "mail.example.com".to_string()
             }]
         );
+        // the ids of queries sent together tell their answers apart
+        let ids: std::collections::HashSet<u16> = query_ids(6).unwrap().into_iter().collect();
+        assert_eq!(ids.len(), 6);
     }
 }

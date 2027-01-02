@@ -23,7 +23,8 @@
 //! through `ResourceFacade::open`), an mbox one message at a time, and the messages are taken [`BATCH`] at a time
 //! (or [`BATCH_BYTES`]), whose Message-IDs are looked for in the folder in one query. The Message-IDs taken in this
 //! import are kept, so a message twice in the archive is imported once; one with no Message-ID is never taken for a
-//! duplicate. Each message is stored in a transaction of its own.
+//! duplicate. Each message is stored in a transaction of its own. A message larger than `email-client` `max-message-size`
+//! is read no further than that, and counted as failed; the archive's others go on.
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
@@ -105,22 +106,110 @@ fn read_location(location: &str) -> Result<Box<dyn Read + Send>, String> {
     Ok(Box::new(moqui_core::resource::source::SourceReader::new(opened.source)))
 }
 
-/// The messages of a source, one at a time: an mbox (by name, else by its first line) each without its `From ` line
-/// and with `>From ` unquoted, else the one message the source is.
-fn messages(source: Source) -> Box<dyn Iterator<Item = std::io::Result<Vec<u8>>>> {
+/// Why a message of a source was not read.
+enum Unread {
+    /// It is larger than a message may be.
+    TooLarge,
+    /// The source cannot be read on.
+    Broken(std::io::Error),
+}
+
+/// The start of an mbox's line before each message.
+const SEPARATOR: &[u8] = b"From ";
+/// The most of a line read at a time.
+const PIECE: u64 = 64 * 1024;
+
+/// The messages of an mbox, each after its `From ` line, with `>From ` unquoted. One larger than `max` is passed over to
+/// the next with no more of it held.
+struct Archive<R> {
+    reader: R,
+    max: u64,
+    /// The line of the next message was read.
+    is_begun: bool,
+}
+
+impl<R: BufRead> Archive<R> {
+    /// The next line, or as much of it as [`PIECE`]; empty at the end.
+    fn piece(&mut self) -> std::io::Result<Vec<u8>> {
+        let mut piece = Vec::new();
+        (&mut self.reader).take(PIECE).read_until(b'\n', &mut piece)?;
+        Ok(piece)
+    }
+}
+
+impl<R: BufRead> Iterator for Archive<R> {
+    type Item = Result<Vec<u8>, Unread>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut raw: Vec<u8> = Vec::new();
+        let mut is_over = false;
+        // a message's line was read whole before this, or nothing was
+        let mut at_start = true;
+        loop {
+            let mut piece = match self.piece() {
+                Ok(piece) => piece,
+                Err(error) => return Some(Err(Unread::Broken(error))),
+            };
+            let is_end = piece.is_empty();
+            let is_separator = at_start && piece.starts_with(SEPARATOR);
+            if is_separator {
+                while !piece.is_empty() && !piece.ends_with(b"\n") {
+                    piece = match self.piece() {
+                        Ok(piece) => piece,
+                        Err(error) => return Some(Err(Unread::Broken(error))),
+                    };
+                }
+            }
+            if is_end || is_separator {
+                let was_begun = std::mem::replace(&mut self.is_begun, is_separator);
+                if was_begun {
+                    return Some(if is_over { Err(Unread::TooLarge) } else { Ok(raw) });
+                }
+                if is_end {
+                    return None;
+                }
+                continue;
+            }
+            let line_ends = piece.ends_with(b"\n");
+            if self.is_begun && !is_over {
+                let quotes = piece.iter().take_while(|byte| **byte == b'>').count();
+                let is_quoted = at_start && quotes > 0 && piece[quotes..].starts_with(SEPARATOR);
+                let line = &piece[usize::from(is_quoted)..];
+                if (raw.len() + line.len()) as u64 > self.max {
+                    is_over = true;
+                    raw = Vec::new();
+                } else {
+                    raw.extend_from_slice(line);
+                }
+            }
+            at_start = line_ends;
+        }
+    }
+}
+
+/// The messages of a source, one at a time, none larger than `max`: an mbox (by name, else by its first line) each
+/// without its `From ` line and with `>From ` unquoted, else the one message the source is.
+fn messages(source: Source, max: u64) -> Box<dyn Iterator<Item = Result<Vec<u8>, Unread>>> {
     let name = source.name.to_ascii_lowercase();
     let mut reader = BufReader::with_capacity(64 * 1024, source.reader);
     let mbox = name.ends_with(".mbox")
         || name.ends_with(".mbx")
         || reader.fill_buf().is_ok_and(|head| head.starts_with(b"From "));
     if mbox {
-        Box::new(
-            mail_parser::mailbox::mbox::MessageIterator::new(reader)
-                .map(|message| message.map(mail_parser::mailbox::mbox::Message::unwrap_contents)),
-        )
+        Box::new(Archive {
+            reader,
+            max,
+            is_begun: false,
+        })
     } else {
         let mut raw = Vec::new();
-        Box::new(std::iter::once(reader.read_to_end(&mut raw).map(|_| raw)))
+        Box::new(std::iter::once(
+            match reader.take(max.saturating_add(1)).read_to_end(&mut raw) {
+                Ok(_) if raw.len() as u64 > max => Err(Unread::TooLarge),
+                Ok(_) => Ok(raw),
+                Err(error) => Err(Unread::Broken(error)),
+            },
+        ))
     }
 }
 
@@ -329,16 +418,24 @@ pub(super) fn import_messages(
         errors,
     };
     let size = batch_size();
+    let max = super::inbound::max_message();
     let mut batch: Vec<(String, store::Parsed)> = Vec::new();
     let mut batch_bytes = 0_i64;
     for source in sources {
         let name = source.name.clone();
-        for (index, raw) in messages(source).enumerate() {
+        for (index, raw) in messages(source, max).enumerate() {
             let label = format!("{name} message {}", index + 1);
             let raw = match raw {
                 Ok(raw) => raw,
+                Err(Unread::TooLarge) => {
+                    let text = format!("it is larger than {max} bytes (email-client max-message-size)");
+                    tracing::warn!("Not importing {label} into email folder {folder_id}: {text}");
+                    import.errors.push(format!("{label}: {text}"));
+                    import.failed += 1;
+                    continue;
+                }
                 // the reader is broken: the rest of this source cannot be read, the other sources go on
-                Err(err) => {
+                Err(Unread::Broken(err)) => {
                     tracing::error!("Could not read {label} for email folder {folder_id}: {err}");
                     import.errors.push(format!("{label}: {err}"));
                     import.failed += 1;
@@ -391,4 +488,42 @@ pub(super) fn import_messages(
         Value::List(errors.into_iter().map(Value::String).collect()),
     );
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(name: &str, text: &str, max: u64) -> Vec<Option<String>> {
+        let source = Source {
+            name: name.to_string(),
+            reader: Box::new(std::io::Cursor::new(text.as_bytes().to_vec())),
+        };
+        messages(source, max)
+            .map(|message| match message {
+                Ok(raw) => Some(String::from_utf8(raw).unwrap()),
+                Err(Unread::TooLarge) => None,
+                Err(Unread::Broken(error)) => panic!("{error}"),
+            })
+            .collect()
+    }
+
+    /// Each message of an mbox is without its separator and with its quoted lines as they were; one larger than a message
+    /// may be is passed over, and the others are read; so for a file that is one message.
+    #[test]
+    fn the_messages_of_a_file_are_read_up_to_the_most_a_message_may_be() {
+        let long = "x".repeat(200_000);
+        let mbox = format!(
+            "before\nFrom a@b Sat Jan  3 01:05:34 1996\nSubject: One\n\n>From here\n>>From there\n> From\n\
+             From c@d\nSubject: Two\n\n{long}\nFrom e@f {long}\nSubject: Three\n\nThree"
+        );
+        let one = Some("Subject: One\n\nFrom here\n>From there\n> From\n".to_string());
+        let three = Some("Subject: Three\n\nThree".to_string());
+        assert_eq!(read("a.mbox", &mbox, 1_000), [one.clone(), None, three.clone()]);
+        let two = Some(format!("Subject: Two\n\n{long}\n"));
+        assert_eq!(read("a", &mbox["before\n".len()..], 1_000_000), [one, two, three]);
+        assert_eq!(read("a.eml", "Subject: A", 10), [Some("Subject: A".to_string())]);
+        assert_eq!(read("a.eml", "Subject: AB", 10), [None]);
+        assert_eq!(read("a.mbox", "", 10), []);
+    }
 }

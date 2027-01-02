@@ -19,13 +19,14 @@
 //! for an account that became active and stops one whose account was paused, removed or changed. A worker signs in,
 //! selects INBOX and waits in IDLE, renewed every ten minutes; when the server reports EXISTS, EXPUNGE or a flag change
 //! it runs an Inbox sync (`sync#EmailAccount` with `inboxOnly`), as it does when the Inbox, selected again after each
-//! IDLE and each sync, holds a different count than when the last sync started (mail no report covered). A connection
+//! IDLE and each sync, holds a different count than when the last sync started (mail no report covered). After a few syncs
+//! within a minute the next waits some seconds ([`Pace`]). A connection
 //! that fails is made again after 30 seconds, then twice as long each time up to 15 minutes; a refused sign-in or a
 //! server without IDLE ends the worker.
 //! `email-client idle-enabled="false"` in the conf turns it all off, for tests and small deployments that rely on the job. The factory's
 //! shutdown stops the workers: each connection is shut down, which ends its wait, and the threads are joined.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -45,6 +46,10 @@ use moqui_core::service::util::field_text;
 const IDLE_RENEW: Duration = Duration::from_secs(10 * 60);
 const FIRST_BACKOFF: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
+/// The syncs a worker starts at once within [`SYNC_WINDOW`]; each past them waits [`SYNC_PAUSE`] first.
+const QUICK_SYNCS: usize = 5;
+const SYNC_WINDOW: Duration = Duration::from_secs(60);
+const SYNC_PAUSE: Duration = Duration::from_secs(15);
 /// How long a stop waits for the workers.
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
@@ -328,6 +333,32 @@ fn run_worker(
     }
 }
 
+/// When a worker's last syncs started, so that a server which reports a change each time is not synced without a pause.
+#[derive(Default)]
+struct Pace {
+    started: VecDeque<Instant>,
+}
+
+impl Pace {
+    /// How long a sync that is due at `now` waits; it counts from the end of that.
+    fn next(&mut self, now: Instant) -> Duration {
+        while self
+            .started
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= SYNC_WINDOW)
+        {
+            self.started.pop_front();
+        }
+        let wait = if self.started.len() >= QUICK_SYNCS {
+            SYNC_PAUSE
+        } else {
+            Duration::ZERO
+        };
+        self.started.push_back(now + wait);
+        wait
+    }
+}
+
 /// One connection: sign in, select INBOX, IDLE until stopped or the connection fails, syncing the Inbox on a change
 /// (and once at the start with `resync`, after a connection that failed).
 fn watch(
@@ -383,8 +414,14 @@ fn watch(
         Err(err) => return Ended::Retry(format!("SELECT INBOX: {err}")),
     };
     let mut due = resync;
+    let mut pace = Pace::default();
     while !stop.load(Ordering::SeqCst) {
         if due {
+            // what comes meanwhile is in this sync too
+            let until = Instant::now() + pace.next(Instant::now());
+            while Instant::now() < until && !stop.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(250));
+            }
             sync_inbox(factory, account_id, stop);
             match select(&mut conn, "INBOX", true) {
                 // mail that came while the sync ran: synced again (`due` stays)
@@ -514,5 +551,22 @@ fn sync_inbox(factory: &Arc<ExecutionContextFactory>, account_id: &str, stop: &A
         while Instant::now() < until && !stop.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A few syncs in a row start at once, the next waits, and once a minute passed they start at once again.
+    #[test]
+    fn a_few_syncs_start_at_once_and_the_next_waits() {
+        let mut pace = Pace::default();
+        let now = Instant::now();
+        for _ in 0..QUICK_SYNCS {
+            assert_eq!(pace.next(now), Duration::ZERO);
+        }
+        assert_eq!(pace.next(now), SYNC_PAUSE);
+        assert_eq!(pace.next(now + SYNC_PAUSE + SYNC_WINDOW), Duration::ZERO);
     }
 }
