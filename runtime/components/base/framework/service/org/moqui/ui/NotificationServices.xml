@@ -368,9 +368,9 @@ along with this software (see the LICENSE.md file). If not, see
             (NotificationMessageUser.emailOutcome). One whose email is still being sent waits for the next digest; after six
             hours it counts as not sent. Each goes in one digest at most (NotificationMessageUser.digestDate), so the digest
             looks back three days (hours), for what a digest that was not sent, or an hour in which the server was down,
-            left. Of the notifications older than a day it takes only those sent since the user's choice for the topic, or
-            the topic's default where the user has none, was last changed, so that a digest just turned on does not begin
-            with old ones. The job is hourly; a user is sent only in the hour of their
+            left. Of the notifications older than a day it takes, where the user has a choice of their own for the topic,
+            only those sent since it was last changed, so that a digest just turned on does not begin with old ones. The
+            job is hourly; a user is sent only in the hour of their
             NOTIFICATION_DIGEST_HOUR preference (0–23, missing means 6) in their time zone. A user who cannot be signed
             in (disabled, terminated) or has no email address is passed over; a failing user is logged and the others
             still get theirs. A digest that was not sent (the template has no From address, say, or the mail server was not
@@ -427,8 +427,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const choice = choices.get(row.topic + '\u0000' + row.userId)
                 const digest = choice?.digest ? choice.digest === 'Y' : topic?.digestDefault === 'Y'
                 if (!digest) continue
-                // older than a day and than the choice: from before the digest was wanted, as far as the rows tell
-                if (at < nowMs - 24 * HOUR && at < Number((choice?.digest ? choice : topic).lastUpdatedStamp)) continue
+                // older than a day (26 hours: a day may have 25, and a run starts later than the last) and than the user's
+                // choice: from before the digest was wanted, as far as the rows tell. Not by the topic, which a data load changes.
+                if (at < nowMs - 26 * HOUR && choice?.digest && at < Number(choice.lastUpdatedStamp)) continue
                 if (!byUser.has(row.userId)) byUser.set(row.userId, [])
                 byUser.get(row.userId).push(row.notificationMessageId)
             }
@@ -467,12 +468,13 @@ along with this software (see the LICENSE.md file). If not, see
             if (byUser.size && !ec.user.userId) { ec.user.setTimeZone(null); ec.user.setLocale(null) }
         ]]></script></actions>
     </service>
-    <service verb="send" noun="UserNotificationDigest" authenticate="anonymous-all" allow-remote="false">
+    <service verb="send" noun="UserNotificationDigest" authenticate="anonymous-all" allow-remote="false" transaction-timeout="300">
         <description>One user's digest, for send#NotificationDigests: with nobody signed in (the job) the session takes
             the user's time zone and locale, so the dates and the topics are the user's (the system's default, instance@default-time-zone, when the account has none);
             sends the template with notificationList, notificationCount, userId and userFullName as its body parameters;
             and sets digestDate (and emailMessageId, when the email is saved) on each NotificationMessageUser row it
-            carried, when it was sent or may have been (uncertain). Unless ignoreHour, it sends only when the local hour is
+            carried, when it was sent or may have been (uncertain); a mail session may take longer than a transaction's
+            usual minute, so its own has five. Unless ignoreHour, it sends only when the local hour is
             the user's NOTIFICATION_DIGEST_HOUR (0–23, missing means 6), read from UserPreference by userId (the job is not
             signed in as them), and a skipped hour marks nothing. A disabled or terminated account gets none.</description>
         <in-parameters>
