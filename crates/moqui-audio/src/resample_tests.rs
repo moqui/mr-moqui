@@ -15,7 +15,7 @@
 //! The resampler (plans/archive/Comms-Framework.md §5.2): the voice band kept through a round trip, aliases stopped, and
 //! a whole clip resampled at the speech models' rates (plans/archive/Machine-Learning.md §2.1.1).
 
-use super::{resample, Resampler};
+use super::{resample, Resampler, MAX_RATIO};
 use crate::test_util::{best_correlation, tone};
 use crate::{level_dbov, FRAME};
 
@@ -131,5 +131,43 @@ fn twenty_four_and_thirty_two_khz_round_trip_through_48() {
         );
         let level = level_dbov(&back[edge..]) - level_dbov(&pcm[edge..]);
         assert!(level.abs() < 0.2, "{low} Hz round trip moved the level {level:.2} dB");
+    }
+}
+
+/// A usual pair of rates runs at its own ratio; one of large integers runs at a near ratio within the filter's size, its
+/// tone at its pitch and its clip at its length.
+#[test]
+fn an_unusual_rate_runs_at_a_near_ratio_within_the_filters_size() {
+    for (from, to, ratio) in [
+        (48_000, 16_000, (1, 3)),
+        (11_025, 48_000, (640, 147)),
+        (44_100, 16_000, (160, 441)),
+    ] {
+        let resampler = Resampler::new(from, to);
+        assert_eq!((resampler.up, resampler.down), ratio, "{from} to {to} Hz");
+    }
+    for (from, to) in [
+        (44_099u32, 48_000u32),
+        (47_999, 16_000),
+        (16_000, 22_051),
+        (8_001, 48_000),
+    ] {
+        let resampler = Resampler::new(from, to);
+        let (up, down) = (resampler.up, resampler.down);
+        assert!(up.max(down) <= MAX_RATIO as usize, "{from} to {to} Hz: {up} to {down}");
+        let off = (up as f64 / down as f64) / (f64::from(to) / f64::from(from)) - 1.0;
+        assert!(off.abs() < 2.5e-4, "{from} to {to} Hz: {off} off");
+
+        let pcm = tone(1_000.0, 10_000.0, from, from as usize / 5);
+        let out = resample(&pcm, from, to);
+        let ideal = tone(1_000.0, 10_000.0, to, to as usize / 5);
+        assert!(
+            out.len().abs_diff(ideal.len()) <= 3,
+            "{from} to {to} Hz: {} samples",
+            out.len()
+        );
+        let edge = to as usize / 20;
+        let (corr, _) = best_correlation(&ideal[edge..ideal.len() - edge], &out[edge..ideal.len() - edge], 3);
+        assert!(corr > 0.99, "{from} to {to} Hz: correlation {corr:.5}");
     }
 }

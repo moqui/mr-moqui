@@ -30,6 +30,10 @@ const TAPS: usize = 288;
 /// The least span of the prototype, in sample periods of the lower rate (about the sinc's zero crossings there): what
 /// keeps a ratio of large integers (44.1 to 48 kHz is 147 to 160) from a filter of a tap or two a phase.
 pub const ZERO_CROSSINGS: usize = 48;
+/// The largest integer of a ratio run as it is, which bounds the filter to [`ZERO_CROSSINGS`] times it. The usual rates are
+/// far under it (11.025 to 48 kHz is 147 to 640); a ratio past it is run as the nearest one within it, whose tempo is at
+/// most a quarter of a thousandth off.
+const MAX_RATIO: u32 = 2048;
 /// The Kaiser window's beta: about 70 dB of stop band.
 const KAISER_BETA: f64 = 7.0;
 /// The cutoff, as a share of the lower rate's Nyquist frequency: the band edge sits in the transition band.
@@ -52,11 +56,12 @@ pub struct Resampler {
 }
 
 impl Resampler {
-    /// A resampler from `from` Hz to `to` Hz. Any rates work; a ratio in small integers keeps the filter small.
+    /// A resampler from `from` Hz to `to` Hz. Any rates work; a ratio in small integers keeps the filter small, and one of
+    /// integers past [`MAX_RATIO`] is run as the nearest within it.
     pub fn new(from: u32, to: u32) -> Self {
         let g = gcd(from, to).max(1);
-        let up = (to / g).max(1) as usize;
-        let down = (from / g).max(1) as usize;
+        let (up, down) = near_ratio((to / g).max(1), (from / g).max(1));
+        let (up, down) = (up as usize, down as usize);
         let per_phase = TAPS.max(ZERO_CROSSINGS * up.max(down)).div_ceil(up);
         let n = per_phase * up;
         // the cutoff, in cycles per sample at the up-sampled rate
@@ -150,6 +155,37 @@ pub fn resample(pcm: &[i16], from: u32, to: u32) -> Vec<i16> {
     out.drain(..delay.min(out.len()));
     out.truncate(wanted);
     out
+}
+
+/// The ratio `up` to `down`, or past [`MAX_RATIO`] the nearest one of integers up to it.
+fn near_ratio(up: u32, down: u32) -> (u32, u32) {
+    let (large, small) = (up.max(down), up.min(down));
+    if large <= MAX_RATIO {
+        return (up, down);
+    }
+    let (l, s) = (u64::from(large), u64::from(small));
+    // of each denominator the nearest numerator; how far off it is, in units of 1 / (l * over)
+    let near = |over: u64| {
+        let part = ((s * over + l / 2) / l).max(1);
+        (part, over, (s * over).abs_diff(part * l))
+    };
+    let (part, over, _) =
+        (2..=u64::from(MAX_RATIO)).map(near).fold(
+            near(1),
+            |best, next| {
+                if next.2 * best.1 < best.2 * next.1 {
+                    next
+                } else {
+                    best
+                }
+            },
+        );
+    let (part, over) = (part as u32, over as u32);
+    if up > down {
+        (over, part)
+    } else {
+        (part, over)
+    }
 }
 
 fn gcd(a: u32, b: u32) -> u32 {
