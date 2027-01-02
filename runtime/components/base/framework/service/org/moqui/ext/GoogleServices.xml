@@ -15,12 +15,18 @@ along with this software (see the LICENSE.md file). If not, see
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <service verb="verify" noun="ReCaptcha">
+        <description>Verify a reCAPTCHA token with Google: an error when it does not verify, or when the reCAPTCHA.site.key
+            preference is set and there is no secret key. With neither key set nothing is verified.</description>
         <!-- for documentation see: https://developers.google.com/recaptcha/docs/verify -->
         <in-parameters>
             <parameter name="reCaptchaToken"/>
             <parameter name="reCaptchaSecret" default="ec.user.getPreference('reCAPTCHA.secret.key')"/>
         </in-parameters>
         <actions>
+            <if condition="!reCaptchaSecret &amp;&amp; ec.user.getPreference('reCAPTCHA.site.key')">
+                <log level="error" message="In verify#ReCaptcha the reCAPTCHA.site.key preference is set and reCAPTCHA.secret.key is not: no token can be verified, so the request is refused"/>
+                <return error="true" message="Could not verify reCAPTCHA token"/>
+            </if>
             <if condition="!reCaptchaSecret">
                 <log level="warn" message="In verify#ReCaptcha no secret key found, not verifying"/>
                 <return/>

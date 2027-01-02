@@ -53,6 +53,29 @@ feature("ec.message lists are arrays", {
     }
 });
 
+feature("a reCAPTCHA token is not verified with neither key set, and is refused with the site key alone", {
+    allowMessageErrors: true,
+    when() {
+        seen = {};
+        login("john.doe");
+        const verify = () => {
+            ec.service.sync().name("org.moqui.ext.GoogleServices.verify#ReCaptcha").parameters({ reCaptchaToken: "token" }).disableAuthz().call();
+            const errors = ec.message.getErrorsString();
+            ec.message.clearErrors();
+            return errors;
+        };
+        seen.neither = verify();
+        ec.user.setPreference("reCAPTCHA.site.key", "site");
+        seen.siteAlone = verify();
+        ec.user.setPreference("reCAPTCHA.site.key", null);
+        ec.message.clearAll();
+    },
+    then() {
+        !seen.neither;
+        seen.siteAlone.includes("Could not verify reCAPTCHA token");
+    }
+});
+
 feature("the user's currency, notification messages and anonymous login", {
     when() {
         seen = {};
