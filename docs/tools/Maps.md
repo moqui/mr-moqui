@@ -1175,6 +1175,7 @@ accepted invite:
   (`LocationAudienceJoined`: the person and the room).
 - **A person who leaves**, is taken out or blocks the room reads nothing at the next read and gets no more pushes, and
   their own shares with the room end (`end#RoomShares`). A sharer's block hides that sharer's share from the person.
+- **While the room is archived** the share reaches nobody by it, and its members again once it is not.
 - The room has at most `location@max-audience` members.
 
 ### In Maps

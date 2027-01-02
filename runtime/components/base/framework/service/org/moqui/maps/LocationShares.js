@@ -234,11 +234,13 @@ function roomsOfTwo(chatRoomIds) {
  * sight by a block or the spam filter), read at each read and push, so a person who joins is reached at the next one
  * with no audience row written, and one who leaves, is taken out or blocks the room is not; never the owner, and nobody
  * the owner blocked or who blocked the owner; in a room whose only people are two not one whom the owner's shares do not reach by name
- * (hiddenOwners). With userId, that user only; with reachedBy, those who had joined by that
- * time (epoch millis).
+ * (hiddenOwners). An archived room reaches nobody while it is archived. With userId, that user only; with reachedBy, those
+ * who had joined by that time (epoch millis).
  */
 function roomEntryUserIds(share, row, userId, reachedBy) {
     if (blank(row.chatRoomId)) return []
+    const room = find(CHAT_ROOM).condition("chatRoomId", row.chatRoomId).one()
+    if (!room || room.archivedDate != null) return []
     let members = find(CHAT_MEMBER).condition("chatRoomId", row.chatRoomId).condition("leftDate", null).condition("filterEnumId", null)
     if (userId) members = members.condition("userId", userId)
     const ids = Array.from(
@@ -1794,7 +1796,7 @@ function findShared() {
         .list())
         myRooms[member.chatRoomId] = millis(member.joinedDate)
     if (Object.keys(myRooms).length) {
-        const rows = Array.from(
+        const ofRooms = Array.from(
             find(AUDIENCE)
                 .condition("audienceTypeEnumId", "LsaChatRoom")
                 .condition("chatRoomId", "in", Object.keys(myRooms))
@@ -1802,6 +1804,14 @@ function findShared() {
                 .selectField("locationShareId,chatRoomId,fromDate")
                 .list()
         )
+        // an archived room reaches nobody meanwhile (roomEntryUserIds)
+        const inUse = new Set()
+        if (ofRooms.length) {
+            const roomIds = Array.from(new Set(ofRooms.map(row => row.chatRoomId)))
+            for (const room of find(CHAT_ROOM).condition("chatRoomId", "in", roomIds).condition("archivedDate", null).selectField("chatRoomId").list())
+                inUse.add(room.chatRoomId)
+        }
+        const rows = ofRooms.filter(row => inUse.has(row.chatRoomId))
         const ofTwo = roomsOfTwo(Array.from(new Set(rows.map(row => row.chatRoomId))))
         for (const row of rows) {
             const from = millis(row.fromDate) ?? now

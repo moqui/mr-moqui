@@ -218,6 +218,25 @@ feature("a member who leaves, is taken out or blocks the room reads nothing at t
     }
 })
 
+feature("a share with a room that is archived reaches nobody while it is, and its members again after", {
+    when() {
+        const archive = (archived) => sys(() => {
+            const room = ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", FAMILY).one()
+            room.archivedDate = archived ? ec.user.nowTimestamp : null
+            room.update()
+        })
+        archive(true)
+        const during = {read: reads(OMAR, shared.shareId), lists: listed(OMAR, shared.shareId)}
+        archive(false)
+        return {during, after: reads(OMAR, shared.shareId)}
+    },
+    then({during, after}) {
+        during.read.reasonCode == "SHARE_NOT_FOUND"
+        !during.lists
+        after.latest != null
+    }
+})
+
 feature("a sharer's block hides that sharer's share from the person, who stays in the room", {
     when() {
         shared.block = as(SAM, "org.moqui.chat.ChatBlockServices.block#ChatUser", {blockedUserId: OMAR})
