@@ -40,6 +40,9 @@ pub const LOCKED_ERROR: &str = "locked by another user";
 
 const LOCK_ENTITY: &str = "moqui.resource.ResourceLock";
 
+/// How many times [`put`] looks for the row of a lock that others make and remove at the same moment.
+const PUT_TURNS: usize = 3;
+
 #[derive(Clone, Debug)]
 pub struct Lock {
     pub token: String,
@@ -214,12 +217,14 @@ pub fn live_count_of(facade: &EntityFacade, user_id: &str) -> Result<i64, Error>
         .count()
 }
 
-/// Set the lock of `location`, replacing any there, in a transaction of its own; the expired rows go with it.
+/// Set the lock of `location`, replacing an expired one or one of the same user, in a transaction of its own; the
+/// expired rows go with it. False, and nothing is written, when another user holds a live lock there: of two users who
+/// lock it at the same moment one gets it.
 ///
 /// # Errors
 ///
 /// When the lock cannot be written.
-pub fn put(facade: &EntityFacade, location: &str, lock: &Lock) -> Result<(), Error> {
+pub fn put(facade: &EntityFacade, location: &str, lock: &Lock) -> Result<bool, Error> {
     let key = key(location);
     in_own_transaction(facade, || {
         facade
@@ -242,11 +247,30 @@ pub fn put(facade: &EntityFacade, location: &str, lock: &Lock) -> Result<(), Err
             Value::I64(i64::try_from(lock.seconds).unwrap_or(i64::MAX)),
         );
         row.set("expireDate", stamp_value(lock.expires_millis));
-        row.create_or_update(facade)
+        // a row that is there is held until this commits; one that another transaction makes meanwhile is waited for
+        // and read on the next turn
+        for _ in 0..PUT_TURNS {
+            let held = facade
+                .find(LOCK_ENTITY)?
+                .eq("lockKey", Value::string(row_key(&key)))
+                .for_update(true)
+                .disable_authz()
+                .one()?;
+            match held.as_ref().map(lock_of) {
+                Some((_, held)) if held.user_id != lock.user_id && held.expires_millis > now_millis() => {
+                    return Ok(false);
+                }
+                Some(_) => return row.create_or_update(facade).map(|()| true),
+                None if row.create_if_missing(facade)? => return Ok(true),
+                None => {}
+            }
+        }
+        Err(Error::new(format!("the lock of {key} is being changed by others")))
     })
 }
 
-/// Change the lock of exactly `location`, if it is live, and keep the change; `None` when there is none.
+/// Change the lock of exactly `location`, if it is live, and keep the change; `None` when there is none, or when
+/// another user took it meanwhile.
 ///
 /// # Errors
 ///
@@ -260,8 +284,7 @@ pub fn update<T>(
         return Ok(None);
     };
     let changed = change(&mut lock);
-    put(facade, location, &lock)?;
-    Ok(Some(changed))
+    Ok(put(facade, location, &lock)?.then_some(changed))
 }
 
 /// Remove the lock of exactly `location`.

@@ -32,6 +32,11 @@ pub use changes::millis_of;
 pub(crate) use changes::{
     apply_changes_each, delete_provider_tree, last_change_by_stat, not_walked, tree_total_by_walk,
 };
+
+/// The largest file whose versions are compared ([`ResourceFacade::version_diff`]), as `get#TextDiff` has it.
+const MAX_DIFF_BYTES: u64 = 2 * 1024 * 1024;
+/// The refusal of a larger one; the drive and wiki services know it by its first words.
+const TOO_LARGE_TO_COMPARE: &str = "Too large to compare: versions of a file are compared up to 2 MB";
 pub use changes::{ChangeLogEntry, ChangeSetOutcome, ChangeSource, ResourceChange};
 
 /// A resolved resource with its logical location.
@@ -1292,9 +1297,19 @@ impl ResourceFacade {
     }
 
     /// The line diff from version `lhs` to version `rhs` of a file; an empty name is the current text. A version that
-    /// does not exist is an error naming it.
+    /// does not exist is an error naming it, and one over [`MAX_DIFF_BYTES`] is refused before either is read.
     pub fn version_diff(&self, location: &str, lhs: &str, rhs: &str) -> Result<TextDiff, Error> {
         let location = strip_hash(location);
+        for name in [lhs, rhs] {
+            let stat = if name.is_empty() {
+                self.stat(location)?
+            } else {
+                self.open_version(location, name)?.map(|opened| opened.stat)
+            };
+            if stat.is_some_and(|stat| stat.size > MAX_DIFF_BYTES) {
+                return Err(Error::of_kind(super::ErrorKind::BadRequest, TOO_LARGE_TO_COMPARE));
+            }
+        }
         let text = |name: &str| -> Result<String, Error> {
             if name.is_empty() {
                 return self.get(location)?.read_text();

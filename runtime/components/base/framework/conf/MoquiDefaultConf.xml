@@ -1219,11 +1219,13 @@
             larger folder is refused, not cut. folder-zip-builds-per-link: the zips made for a link in ten minutes (a zip kept and sent again counts
             nothing). folder-zip-downloads-per-requester: the folder zips one requester asks for in ten minutes.
             upload-max-files and upload-max-bytes: one upload call; upload-link-max-files and upload-link-max-bytes: through
-            a link in all; upload-calls-per-link and upload-calls-per-requester: upload calls in an hour. -->
+            a link in all; upload-calls-per-link and upload-calls-per-requester: upload calls in an hour.
+            user-zip-max-bytes is no link's: the most the files of a zip hold that a signed-in user makes of a drive's files
+            (download#Zip, export#Drive); more is refused, not cut. -->
         <drive-share folder-zip-max-bytes="1073741824" folder-zip-max-files="20000" folder-zip-builds-per-link="20"
                 folder-zip-downloads-per-requester="30" upload-max-files="20" upload-max-bytes="104857600"
                 upload-link-max-files="1000" upload-link-max-bytes="2147483648" upload-calls-per-link="30"
-                upload-calls-per-requester="60"/>
+                upload-calls-per-requester="60" user-zip-max-bytes="8589934592"/>
         <!-- Rich-text images (ResourceServices upload#RichTextImage, POST /richTextImage; SEC-CLI-92), per user, counted
             from the moqui.resource.RichTextImage rows: max-per-user images and max-bytes-per-user bytes of them in all. An
             upload past either is refused and nothing is stored. Nothing removes an image yet, so these bound for good

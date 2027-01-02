@@ -1480,6 +1480,15 @@ fn resource_versions_diffs_and_location_text_of_a_version() {
             try { ref.getVersionDiff("01", "09"); return false; } catch (e) { return String(e).includes("version 09 not found"); }
         })()"##,
     );
+    // versions are compared up to 2 MB each
+    holds(
+        r##"(function () {
+            const ref = ec.resource.getLocationReference("dbresource://wiki/long.md");
+            ref.putText("short\n");
+            ref.putText("x".repeat(2 * 1024 * 1024 + 1));
+            try { ref.getVersionDiff("01", ""); return false; } catch (e) { return String(e).includes("compared up to 2 MB"); }
+        })()"##,
+    );
     holds(
         r##"(function () {
             const diff = ec.resource.textDiff("one\ntwo\n", "one\n<b>two</b>\n", "r1", "r2");

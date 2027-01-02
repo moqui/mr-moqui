@@ -62,6 +62,18 @@ function walkFiles({ children, onFile, onSkipped = null, maxFolders = 20000, max
 }
 
 /**
+ * The bytes of the files of a zip a signed-in user asks for (download#Zip, export#Drive), against the most one may hold
+ * (resource-facade/drive-share user-zip-max-bytes): add(size) answers false once they pass it, as full() does then.
+ */
+function zipRoom() {
+  const setting = Number(ec.factory.getConfValue('resource-facade/drive-share@user-zip-max-bytes'))
+  const most = Number.isFinite(setting) && setting > 0 ? setting : 8589934592
+  let bytes = 0
+  const full = () => bytes > most
+  return { full, add: (size) => { bytes += Number(size || 0); return !full() } }
+}
+
+/**
  * The bytes the files of a drive use, with the call recordings of a personal drive's owner, which count toward its quota
  * (CallRecordings.js). Null when they are not known, which is logged: the storage cannot be read, it holds more files than
  * are counted, or they were not counted in maxMillis. A quota refuses what it cannot judge, and a page shows no size.
@@ -136,4 +148,4 @@ function changeReach(driveId, access) {
   return { mayWrite, mayPut, mayTake }
 }
 
-;({ clean, pathWithin, inTrash, hidden, reachable, walkFiles, usedBytes, treeBytes, changeReach })
+;({ clean, pathWithin, inTrash, hidden, reachable, walkFiles, zipRoom, usedBytes, treeBytes, changeReach })

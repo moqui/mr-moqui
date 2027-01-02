@@ -47,7 +47,7 @@ const WEB_SHIM_JS: &str = r#"(function (proto, hidden) {
     });
     define("sendResourceResponse", function sendResourceResponse(location) {
         if (arguments.length < 1) return hidden.sendResourceResponse();
-        return hidden.sendResourceResponse(location, arguments[1] === true, coerced(arguments[2]));
+        return hidden.sendResourceResponse(location, arguments[1] === true, coerced(arguments[2]), arguments[3] === true);
     });
     define("sendPinnedResourceResponse", function sendPinnedResourceResponse(location, checksum, size) {
         if (arguments.length < 3) return hidden.sendPinnedResourceResponse();
@@ -144,7 +144,7 @@ pub(super) static WEB: HostClass = HostClass {
         method!(
             "ec.web",
             "sendResourceResponse",
-            [Text, OptBool, OptNullableText],
+            [Text, OptBool, OptNullableText, OptBool],
             send_resource_response
         ),
         method!(
@@ -251,13 +251,15 @@ fn view_email_message(_call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Undefined)
 }
 
-/// `sendResourceResponse(location, inline, fileName)`: a `#versionName` suffix sends that version, and a file name
-/// names the attachment (a zip or a copy kept under a random name).
+/// `sendResourceResponse(location, inline, fileName, removeAfter)`: a `#versionName` suffix sends that version, a file
+/// name names the attachment (a zip or a copy kept under a random name), and with `removeAfter` true a file under
+/// `runtime://tmp` goes once it was sent.
 fn send_resource_response(call: &mut Call<'_>) -> Result<Ret, HostError> {
     crate::web::send_resource_response(
         call.text(0).unwrap_or_default(),
         call.bool(1).unwrap_or(false),
         call.text(2),
+        call.bool(3).unwrap_or(false),
     );
     Ok(Ret::Undefined)
 }

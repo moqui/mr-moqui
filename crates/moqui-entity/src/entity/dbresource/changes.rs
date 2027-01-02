@@ -338,8 +338,8 @@ impl EntityFacade {
             .map(|(_, change)| change))
     }
 
-    /// The bytes of every file under `location` (a file: its own size), by `fileSize` where the rows have it, as far as
-    /// `walk` lets.
+    /// The bytes of every file under `location` (a file: its own size), by `fileSize` where the rows have it, at any depth
+    /// as far as `walk` lets.
     pub fn db_resource_tree_size(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
         self.ensure_db_tables()?;
         let parts = db_parts(location)?;
@@ -361,15 +361,8 @@ impl EntityFacade {
             }
         };
         let mut total = 0u64;
-        let mut pending = vec![(start, 0usize)];
-        while let Some((parent, depth)) = pending.pop() {
-            if depth > MAX_DEPTH {
-                tracing::warn!(
-                    location,
-                    "dbresource tree is deeper than {MAX_DEPTH}; the size stops there"
-                );
-                continue;
-            }
+        let mut pending = vec![start];
+        while let Some(parent) = pending.pop() {
             let rows = self.rows_under(parent.as_deref())?;
             let ids: Vec<String> = rows
                 .iter()
@@ -387,14 +380,14 @@ impl EntityFacade {
                         _ => self.measured_size(&row.id)?,
                     });
                 } else {
-                    pending.push((Some(row.id), depth + 1));
+                    pending.push(Some(row.id));
                 }
             }
         }
         Ok(total)
     }
 
-    /// How many files are under `location` (1 for a file, 0 where nothing is), as far as `walk` lets.
+    /// How many files are under `location` (1 for a file, 0 where nothing is), at any depth as far as `walk` lets.
     pub fn db_resource_file_count(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
         self.ensure_db_tables()?;
         let parts = db_parts(location)?;
@@ -408,21 +401,14 @@ impl EntityFacade {
             }
         };
         let mut count = 0u64;
-        let mut pending = vec![(start, 0usize)];
-        while let Some((parent, depth)) = pending.pop() {
-            if depth > MAX_DEPTH {
-                tracing::warn!(
-                    location,
-                    "dbresource tree is deeper than {MAX_DEPTH}; the count stops there"
-                );
-                continue;
-            }
+        let mut pending = vec![start];
+        while let Some(parent) = pending.pop() {
             for row in self.rows_under(parent.as_deref())? {
                 walk.count()?;
                 if row.is_file {
                     count += 1;
                 } else {
-                    pending.push((Some(row.id), depth + 1));
+                    pending.push(Some(row.id));
                 }
             }
         }

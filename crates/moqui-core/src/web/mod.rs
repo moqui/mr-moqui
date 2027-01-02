@@ -91,6 +91,7 @@ pub mod vault_policy;
 
 use crate::context::{Error, ErrorKind, ExecutionContext};
 use crate::entity::query_rest;
+use crate::resource::source::TemporarySource;
 
 /// The cap on a request body that is not multipart, unless `webapp-list/webapp[webroot]/web-protection/requests@max-body` says otherwise.
 const DEFAULT_MAX_BODY: usize = 10 * 1024 * 1024;
@@ -1866,10 +1867,21 @@ fn attachment_disposition(file_name: &str) -> String {
 /// a proxy or a shared browser keeps no copy of what a user was allowed to read; such a file is never sniffed, shown
 /// inline it is sandboxed (`file_headers`), and one of an active type is sent as an attachment even when asked inline
 /// ([`FileDisposition::Inline`]).
-pub(crate) fn send_resource_response(location: &str, inline: bool, file_name: Option<&str>) {
-    let Some(opened) = open_or_answer(location) else {
+///
+/// With `remove_after` a file under `runtime://tmp`, made for this response alone, is removed once it was sent, or when
+/// its client went away ([`TemporarySource`]); a file elsewhere stays.
+pub(crate) fn send_resource_response(location: &str, inline: bool, file_name: Option<&str>, remove_after: bool) {
+    let Some(mut opened) = open_or_answer(location) else {
         return;
     };
+    if remove_after {
+        match temporary(location) {
+            Some(source) => opened.source = std::sync::Arc::new(source),
+            None => {
+                tracing::warn!("The file at {location} is kept after its response: it is not one under runtime://tmp")
+            }
+        }
+    }
     let base = location.split_once('#').map_or(location, |(base, _)| base);
     let last = base.trim_end_matches('/').rsplit('/').next().unwrap_or(base);
     let file_name = file_name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(last);
@@ -1891,6 +1903,17 @@ pub(crate) fn send_resource_response(location: &str, inline: bool, file_name: Op
             format!("Resource at {location} cannot be read").into_bytes(),
         );
     }
+}
+
+/// The file at `location` to remove after it was read, when it is one under `runtime://tmp`.
+fn temporary(location: &str) -> Option<TemporarySource> {
+    let below = location.strip_prefix("runtime://tmp/")?;
+    if below.contains('#') || below.split(['/', '\\']).any(|part| part == "..") {
+        return None;
+    }
+    let found = ExecutionContext::with_current(|ec| ec.factory().resource().get(location)).transpose();
+    let path = found.ok()??.file_path()?.to_path_buf();
+    TemporarySource::open(path).ok()
 }
 
 /// The file at `location` opened for a response, or `None` with the response sent: 404 when nothing is there, 500 when

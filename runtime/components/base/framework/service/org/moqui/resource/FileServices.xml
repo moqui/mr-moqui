@@ -822,7 +822,8 @@ along with this software (see the LICENSE.md file). If not, see
             targetPath goes to export#GitRepository, which holds it under runtime/git-export. targetLocation, with
             authorization on, is a relative path of letters, digits, '.', '_' and '-' segments under runtime/drive-export
             (an absolute path, a location with a scheme or '..' is refused); with authorization disabled (a job, a setup
-            service) it is any location, as the caller answers for it.</description>
+            service) it is any location, as the caller answers for it. With authorization on a folder drive of more than
+            resource-facade/drive-share user-zip-max-bytes is refused before anything is written.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="targetPath"/>
@@ -862,17 +863,22 @@ along with this software (see the LICENSE.md file). If not, see
             }
             const root = drive.rootLocation.replace(/\/+$/, '')
             const entries = []
-            const {inTrash, walkFiles} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const {inTrash, walkFiles, zipRoom} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const room = ec.artifactExecution.authzDisabled() ? null : zipRoom()
             const whole = walkFiles({
                 maxFolders: 100000,
                 children: (folder) => ec.resource.getChildChanges(folder ? `${root}/${folder}` : root)
                         .filter((child) => folder || !inTrash(child.name)),
                 onFile: (child, path) => {
-                    if (entries.length >= 100000) return false
+                    if (entries.length >= 100000 || (room && !room.add(child.size))) return false
                     entries.push({path: path, location: `${root}/${path}`})
                 },
                 onSkipped: (path) => ec.message.addMessage(`Not exported: ${path}: a name with # in it`, 'warning')
             })
+            if (room?.full()) {
+                ec.message.addError(ec.l10n.localize('This folder is too large to download as one zip; download its folders or files one at a time'))
+                return
+            }
             if (!whole) ec.message.addMessage(ec.l10n.localize('This export was cut short: it holds at most 100000 files, 32 folders deep'), 'warning')
             // a drive manager's named zip goes under runtime/drive-export, never to a place on the server they name
             // (a component, the conf, another drive)
@@ -2605,7 +2611,7 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="VersionDiff">
         <description>The line diff of a text file from one version to another (an empty name is the current text): the
             resource facade's getVersionDiff, {fromName, toName, unifiedDiff, html (a moqui-diff table), stats, hunks}.
-            View permission; refused for a binary file, and for a text that is not UTF-8.</description>
+            View permission; refused for a binary file, for a text that is not UTF-8, and when a version is over 2 MB.</description>
         <in-parameters>
             <parameter name="driveId" required="true"/>
             <parameter name="path" required="true"/>
@@ -2626,6 +2632,8 @@ along with this software (see the LICENSE.md file). If not, see
             try {
                 diff = ec.resource.getLocationReference(`${access.drive.rootLocation.replace(/\/+$/, '')}/${path}`).getVersionDiff(fromVersion || '', toVersion || '')
             } catch (err) {
+                if (/^too large to compare/i.test(String(err?.message ?? err))) {
+                    ec.message.addError(ec.l10n.localize('This file is too large to compare its versions here; download them')); return }
                 // bytes that are not UTF-8 (Latin-1) are an error of a drive in the database or in git
                 if (!/not utf-8/i.test(String(err?.message ?? err))) throw err
                 ec.message.addError(ec.l10n.localize('This file is not UTF-8 text, so its versions are not compared here; download them'))
@@ -3031,7 +3039,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="download" noun="Zip">
         <description>A zip of files and folders of a drive (path, or pathList; the drive's top folder when neither),
             written to runtime://tmp/drive-zip for the caller to send (zipLocation, zipFilename: send it with
-            ec.web.sendResourceResponse(zipLocation, false, zipFilename); clean#DriveTempFiles removes it after a day). A
+            ec.web.sendResourceResponse(zipLocation, false, zipFilename, true), which removes it once it was sent;
+            clean#DriveTempFiles removes one that was not after a day). Files of more than resource-facade/drive-share
+            user-zip-max-bytes in all are refused before anything is written. A
             file that cannot be read is left out and reported; on a records drive below the manage level the folders of
             records the user may not see are left out. View permission.</description>
         <in-parameters>
@@ -3045,11 +3055,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="fileCount" type="Integer"/>
         </out-parameters>
         <actions><script><![CDATA[
-            const {clean, inTrash, walkFiles} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
+            const {clean, inTrash, walkFiles, zipRoom} = ec.resource.script('component://framework/service/org/moqui/resource/DrivePaths.js')
             zipLocation = null; zipFilename = null; fileCount = 0
             const items = (pathList ? Array.from(pathList) : [path || '']).map((item) => String(item))
             if (items.some((item) => item.split('/').includes('..'))) { ec.message.addError(ec.l10n.localize('File not found')); return }
             const entries = []
+            const room = zipRoom()
             let drive = null
             let whole = true
             const accesses = ec.resource.script('component://framework/service/org/moqui/resource/Shares.js').accessOf(driveId, items.map(clean))
@@ -3072,17 +3083,21 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                     return children.filter((child) => child.name !== '.gitkeep' && !(!sourcePath && inTrash(child.name)))
                 }
-                const add = (sourcePath, zipPath) => {
-                    if (entries.length >= 20000) return false
+                const add = (sourcePath, zipPath, size) => {
+                    if (entries.length >= 20000 || !room.add(size)) return false
                     entries.push({path: zipPath, location: `${root}/${sourcePath}`})
                 }
-                if (change.isFile) { whole = add(item, base) !== false && whole; continue }
+                if (change.isFile) { whole = add(item, base, change.size) !== false && whole; continue }
                 const under = (folder, path) => folder && path ? `${folder}/${path}` : folder || path
                 whole = walkFiles({
                     children: (folder) => below(under(item, folder)),
-                    onFile: (child, path) => add(under(item, path), under(items.length === 1 ? '' : base, path)),
+                    onFile: (child, path) => add(under(item, path), under(items.length === 1 ? '' : base, path), child.size),
                     onSkipped: (path) => ec.message.addMessage(`Not in the zip: ${under(item, path)}: a name with # in it`, 'warning')
                 }) && whole
+            }
+            if (room.full()) {
+                ec.message.addError(ec.l10n.localize('This folder is too large to download as one zip; download its folders or files one at a time'))
+                return
             }
             if (!whole) ec.message.addMessage(ec.l10n.localize('This zip was cut short: it holds at most 20000 files, 32 folders deep'), 'warning')
             const single = items.length === 1 ? clean(items[0]) : ''
@@ -3938,7 +3953,8 @@ along with this software (see the LICENSE.md file). If not, see
             in the shared folder and never in a folder it names. Limits of a link's own, the drive's quota or not
             (SEC-FIL-06), within the resource-facade/drive-share settings: upload-max-files and upload-max-bytes in one
             call (20, 100 MiB); upload-link-max-files and upload-link-max-bytes through the link in all (1000, 2 GiB;
-            uploadCount and uploadBytes of its ResourceShare); and upload-calls-per-link and upload-calls-per-requester
+            uploadCount and uploadBytes of its ResourceShare, taken before the files are written and given back for a file
+            that was not taken, so calls at the same time share them); and upload-calls-per-link and upload-calls-per-requester
             calls an hour (30, 60). A file is an uploaded one: a text in its place, which was not scanned for malware as it
             arrived, is refused.</description>
         <in-parameters>
@@ -3991,9 +4007,19 @@ along with this software (see the LICENSE.md file). If not, see
                     || !attempt('share-upload:ip:' + requester, conf('upload-calls-per-requester', 60))) {
                 ec.message.addError(ec.l10n.localize('Too many uploads through this link; try again later')); return
             }
-            if (Number(row.uploadCount || 0) + files.length > LINK_FILES || Number(row.uploadBytes || 0) + bytes > LINK_BYTES) {
-                ec.message.addError(ec.l10n.localize('This link has taken all the files it may')); return
-            }
+            // the link's counts changed under a lock in a transaction of their own, never held while files are written:
+            // false when what is added does not fit
+            const count = (moreFiles, moreBytes) => ec.transaction.runRequireNew(null, 'The files of a share link were not counted', () => {
+                const counted = ec.entity.find('moqui.resource.ResourceShare').condition('resourceShareId', row.resourceShareId)
+                        .forUpdate(true).disableAuthz().one()
+                if (counted == null) return false
+                const sums = [Number(counted.uploadCount || 0) + moreFiles, Number(counted.uploadBytes || 0) + moreBytes]
+                if (moreFiles > 0 && (sums[0] > LINK_FILES || sums[1] > LINK_BYTES)) return false
+                counted.set('uploadCount', Math.max(0, sums[0]))
+                counted.set('uploadBytes', Math.max(0, sums[1]))
+                counted.update()
+                return true
+            })
             // only the last segment of a file's own name: an anonymous name makes no folders, and none is the trash
             const names = files.map((item) => {
                 const given = item == null ? '' : String(item.fileName || item.name || '')
@@ -4001,16 +4027,23 @@ along with this software (see the LICENSE.md file). If not, see
                 return last && String(last).toLowerCase() !== '.trash' ? last : 'upload'
             })
             const who = String(uploaderName || '').trim().slice(0, 100)
-            const out = ec.service.sync().name('org.moqui.resource.FileServices.upload#Resource').parameters({driveId: row.driveId, path: folder,
-                fileList: files, relativePathList: names, conflictPolicy: 'keepBoth', asInternal: true,
-                versionNote: who ? `Uploaded by ${who} through a link` : 'Uploaded through a link'}).disableAuthz().call()
-            // upload#Resource answers one item for each file, in order
-            const taken = (out.uploadedList || []).map((item, index) => ({item, index})).filter(({item}) => item.outcome !== 'failed' && item.outcome !== 'skipped')
-            if (taken.length) {
-                const counted = ec.entity.find('moqui.resource.ResourceShare').condition('resourceShareId', row.resourceShareId).disableAuthz().one()
-                counted.set('uploadCount', Number(counted.uploadCount || 0) + taken.length)
-                counted.set('uploadBytes', Number(counted.uploadBytes || 0) + taken.reduce((sum, {index}) => sum + sizeOf(files[index]), 0))
-                counted.update()
+            // room for all of them first; what was not taken is given back
+            if (!count(files.length, bytes)) { ec.message.addError(ec.l10n.localize('This link has taken all the files it may')); return }
+            let out = {}
+            let taken = []
+            try {
+                out = ec.service.sync().name('org.moqui.resource.FileServices.upload#Resource').parameters({driveId: row.driveId, path: folder,
+                    fileList: files, relativePathList: names, conflictPolicy: 'keepBoth', asInternal: true,
+                    versionNote: who ? `Uploaded by ${who} through a link` : 'Uploaded through a link'}).disableAuthz().call() || {}
+                // upload#Resource answers one item for each file, in order; an error undoes them all
+                if (!ec.message.hasError()) taken = (out.uploadedList || []).map((item, index) => ({item, index}))
+                        .filter(({item}) => item.outcome !== 'failed' && item.outcome !== 'skipped')
+            } finally {
+                const takenBytes = taken.reduce((sum, {index}) => sum + sizeOf(files[index]), 0)
+                if (taken.length < files.length) {
+                    try { count(taken.length - files.length, takenBytes - bytes) }
+                    catch (e) { ec.logger.warn(`The room of files that share link ${row.resourceShareId} did not take was not given back: ${e}`) }
+                }
             }
             uploadedList = (out.uploadedList || []).map((item) => ({name: item.name, outcome: item.outcome, error: item.error ?? null,
                 path: item.path && sharePath && String(item.path).startsWith(sharePath + '/') ? String(item.path).slice(sharePath.length + 1) : (sharePath ? null : item.path)}))

@@ -88,6 +88,21 @@ fn a_lock_holds_its_own_location_and_nothing_beside_it() {
         .is_none());
 }
 
+/// A location has one live lock: another user's is not put in its place, its holder's own is, and an expired one is.
+#[test]
+fn a_live_lock_is_replaced_by_its_holder_only() {
+    let facade = facade();
+    let location = "dbresource://locks-test-three/a.txt";
+    assert!(put(&facade, location, &lock("alice", false)).unwrap());
+    assert!(!put(&facade, location, &lock("bob", false)).unwrap());
+    assert_eq!(get(&facade, location).unwrap().unwrap().user_id, "alice");
+    let mut ending = lock("alice", true);
+    ending.expires_millis = now_millis() - 1000;
+    assert!(put(&facade, location, &ending).unwrap());
+    assert!(put(&facade, location, &lock("bob", false)).unwrap());
+    assert_eq!(get(&facade, location).unwrap().unwrap().user_id, "bob");
+}
+
 #[test]
 fn an_expired_lock_holds_nothing_and_goes_when_a_lock_is_taken() {
     let facade = facade();

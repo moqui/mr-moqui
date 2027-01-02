@@ -312,8 +312,10 @@ feature("a folder drive's named export goes under runtime/drive-export; any othe
         const named = exported("spec/files-export.zip")
         const zipThere = named.location ? ec.resource.getLocationReference(named.location).exists : false
         if (named.location) ec.resource.getLocationReference(named.location).delete()
+        // more than user-zip-max-bytes is refused, for an export and a download alike
+        const tooLarge = withConf("resource-facade/drive-share@user-zip-max-bytes", "1", () => exported("spec/files-export-2.zip"))
         const outcome = {
-            named, zipThere,
+            named, zipThere, tooLarge,
             absolute: exported("/tmp/files-spec-export.zip"),
             scheme: exported("component://example/files-export.zip"),
             up: exported("spec/../../conf/files-export.zip"),
@@ -327,7 +329,9 @@ feature("a folder drive's named export goes under runtime/drive-export; any othe
         ec.entity.find("moqui.security.UserGroup").condition("userGroupId", GROUP).deleteAll()
         return outcome
     },
-    then({ named, zipThere, absolute, scheme, up }) {
+    then({ named, zipThere, tooLarge, absolute, scheme, up }) {
+        tooLarge.location == null
+        tooLarge.errors.includes("too large to download as one zip")
         named.errors == ""
         named.location == "runtime://drive-export/spec/files-export.zip"
         zipThere

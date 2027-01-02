@@ -1372,7 +1372,7 @@ interface MoquiWebFacade {
     /** text/plain by default; a file name sends the text as an attachment of that name. */
     sendTextResponse(text: string | null, contentType?: string | null, filename?: string | null): void;
     /** The bytes at a resource location, inline or (the default) as an attachment. 404 when nothing is there. */
-    sendResourceResponse(location: string, inline?: boolean): void;
+    sendResourceResponse(location: string, inline?: boolean, fileName?: string | null, removeAfter?: boolean): void;
     /** One revision of a file (`location#versionName`, read by range where the storage can) when it is still the
      * content recorded by getContentAddress (its tag and size; else 409 and false), with that tag as its ETag (a
      * digest of a disk:// file's, which is its size and time); cached private, a GET's range and If-Range answered,

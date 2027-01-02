@@ -349,7 +349,7 @@ full or the server stops; and a call whose `tx-commit` rules read it, since they
 | `getVersion(versionName)`, `getCurrentVersion()`, `currentVersion`, `getRootVersion()` | A version (below), or null |
 | `getVersionHistory()` | The versions |
 | `getNextVersions(versionName)` | The versions made from that one |
-| `getVersionDiff(versionNameLhs, versionNameRhs)` | The line diff between two versions (an empty name is the current text): `{fromName, toName, unifiedDiff, html, stats: {insertions, deletions, hunks}, hunks}` |
+| `getVersionDiff(versionNameLhs, versionNameRhs)` | The line diff between two versions of at most 2 MB each (an empty name is the current text): `{fromName, toName, unifiedDiff, html, stats: {insertions, deletions, hunks}, hunks}` |
 
 A version is `{versionName, previousVersionName, versionDate, userId, note}` with `getVersionName()`,
 `getPreviousVersionName()`, `getVersionDate()`, `getUserId()`, `getNote()`, `getText()`, `getPreviousVersion()`,
@@ -1287,7 +1287,7 @@ empty, and a send needs a request.
 | `sendJsonError(status, message)` | A JSON error response, `{errorCode, errors}`: `errorCode` is the status. A code in the message goes to `reasonCodes`, as above |
 | `sendError(errorCode, message, throwable)` | An error response as HTML, JSON or plain text, by the request's `Accept` |
 | `sendTextResponse(text, contentType, filename)` | A text response, `text/plain` by default; a file name sends it as an attachment. With errors in the message facade the errors go instead, with the status `sendJsonResponse` gives them |
-| `sendResourceResponse(location, inline, filename)` | The bytes at a resource location (`location#versionName` for a version), inline or (the default) as an attachment; 404 when nothing is there |
+| `sendResourceResponse(location, inline, filename, removeAfter)` | The bytes at a resource location (`location#versionName` for a version), inline or (the default) as an attachment; 404 when nothing is there. With `removeAfter` true a file under `runtime://tmp`, made for this response alone, is removed once it was sent or its client went away |
 | `sendPinnedResourceResponse(location, checksum, size, inline, filename)` | One revision of a file, for a reader that asks for it by range many times (a map archive, a media file): `location#versionName` (a location without one on storage that keeps versions is refused), read by range where the storage can, sent only while it is still the content recorded for it, `checksum` and `size` being the `tag` and `size` of `ec.resource.getContentAddress` (a `file://` one, which has none, is checked by size only); else 409. `checksum` is the `ETag` (`ec.resource.getPublicTag` of it), `Cache-Control: private, max-age=<resource-facade@pinned-max-age>, immutable` (a day) in place of `no-store`, a GET's one `Range`, `If-None-Match` and a strong `If-Range` answered, 405 for a method other than GET and HEAD; it writes nothing, so check access first. The URL must name the revision. True when the content was answered |
 | `sendBytesResponse(bytes, contentType, inline, filename)` | Bytes as the response. With no content type PDF, PNG, GIF and JPEG are told from the first bytes. Null bytes are a 404 |
 | `viewEmailMessage()` | The tracking pixel of `/email/{emailMessageId}` |

@@ -118,7 +118,8 @@ pub(crate) fn lock(
                 lock.seconds = seconds;
                 lock.expires_millis = Lock::expiry(seconds);
                 match table::put(&facade, location, &lock) {
-                    Ok(()) => Some(lock),
+                    Ok(true) => Some(lock),
+                    Ok(false) => None,
                     Err(err) => return unavailable(&err),
                 }
             }
@@ -168,10 +169,12 @@ pub(crate) fn lock(
         seconds,
         expires_millis: Lock::expiry(seconds),
     };
-    if let Err(err) = table::put(&facade, location, &lock) {
-        return unavailable(&err);
+    match table::put(&facade, location, &lock) {
+        Ok(true) => lock_answer(200, href, &lock),
+        // another user took it since it was looked for above
+        Ok(false) => DavResponse::condition(423, xml::DAV, "no-conflicting-lock"),
+        Err(err) => unavailable(&err),
     }
-    lock_answer(200, href, &lock)
 }
 
 fn lock_answer(status: u16, href: &str, lock: &Lock) -> DavResponse {

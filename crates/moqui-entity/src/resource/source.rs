@@ -191,6 +191,39 @@ impl ByteSource for FileSource {
     }
 }
 
+/// A temporary file on disk, removed when its last reader lets go of it: a file made for one response, which reads it a
+/// window at a time after the code that made it is done.
+pub struct TemporarySource(FileSource);
+
+impl TemporarySource {
+    /// # Errors
+    ///
+    /// When there is no file at `path`; nothing is removed then.
+    pub fn open(path: impl Into<PathBuf>) -> Result<Self, Error> {
+        FileSource::open(path).map(Self)
+    }
+}
+
+impl ByteSource for TemporarySource {
+    fn len(&self) -> u64 {
+        self.0.len()
+    }
+
+    fn read_at(&self, offset: u64, max: usize) -> Result<Vec<u8>, Error> {
+        self.0.read_at(offset, max)
+    }
+}
+
+impl Drop for TemporarySource {
+    fn drop(&mut self) {
+        if let Err(err) = std::fs::remove_file(self.0.path()) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("the temporary file {} was not removed: {err}", self.0.path().display());
+            }
+        }
+    }
+}
+
 /// Content read whole on first use, for storage that cannot read part of a file: nothing is read for a `HEAD`, a 304,
 /// or a response the client does not take.
 pub struct LazySource {

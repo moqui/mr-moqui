@@ -2996,9 +2996,14 @@ fn a_past_version_and_a_zip_are_sent_by_their_names_privately_and_a_link_sends_i
     assert_eq!(zip_name, "docs.zip");
     let (_, headers, body) = sent(|| {
         script(&format!(
-            "ec.web.sendResourceResponse('{zip_location}', false, '{zip_name}')"
+            "ec.web.sendResourceResponse('{zip_location}', false, '{zip_name}', true)"
         ))
     });
+    // sent, the temporary zip is gone
+    script(&format!(
+        "ec.context.sharedMap.zipThere = ec.resource.getLocationReference('{zip_location}').exists"
+    ));
+    assert_eq!(context.shared_map().get("zipThere"), Some(&Value::Bool(false)));
     assert!(body.starts_with(b"PK"));
     assert!(
         header(&headers, "Content-Disposition").contains("filename=\"docs.zip\""),

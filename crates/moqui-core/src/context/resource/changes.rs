@@ -395,7 +395,7 @@ pub fn millis_of(value: &Value) -> Option<i64> {
     }
 }
 
-/// The sum of what `of` takes from each file under a location, by walking it as far as `walk` lets.
+/// The sum of what `of` takes from each file under a location, by walking it at any depth as far as `walk` lets.
 pub(crate) fn tree_total_by_walk<P: ResourceProvider + ?Sized>(
     provider: &P,
     location: &str,
@@ -403,21 +403,16 @@ pub(crate) fn tree_total_by_walk<P: ResourceProvider + ?Sized>(
     of: impl Fn(&ResourceStat) -> u64,
 ) -> Result<u64, Error> {
     let mut total = 0u64;
-    let mut pending = vec![(location.to_string(), 0usize)];
-    while let Some((location, depth)) = pending.pop() {
+    let mut pending = vec![location.to_string()];
+    while let Some(location) = pending.pop() {
         walk.count()?;
         let Some(stat) = provider.stat(&location)? else {
             continue;
         };
         if stat.is_file {
             total = total.saturating_add(of(&stat));
-        } else if depth <= 64 {
-            pending.extend(
-                provider
-                    .list(&location)?
-                    .into_iter()
-                    .map(|entry| (entry.location, depth + 1)),
-            );
+        } else {
+            pending.extend(provider.list(&location)?.into_iter().map(|entry| entry.location));
         }
     }
     Ok(total)
@@ -735,23 +730,19 @@ impl ResourceFacade {
         self.tree_total(location, walk, |_| 1)
     }
 
-    /// The sum of what `of` takes from each file under a location, by walking it as far as `walk` lets.
+    /// The sum of what `of` takes from each file under a location, by walking it at any depth as far as `walk` lets.
     fn tree_total(&self, location: &str, walk: &mut SizeWalk, of: impl Fn(&ResourceStat) -> u64) -> Result<u64, Error> {
         let mut total = 0u64;
-        let mut pending = vec![(location.to_string(), 0usize)];
-        while let Some((location, depth)) = pending.pop() {
+        let mut pending = vec![location.to_string()];
+        while let Some(location) = pending.pop() {
             walk.count()?;
             let Some(stat) = self.stat(&location)? else {
                 continue;
             };
             if stat.is_file {
                 total = total.saturating_add(of(&stat));
-            } else if depth <= 64 {
-                pending.extend(
-                    self.list(&location)?
-                        .into_iter()
-                        .map(|entry| (entry.location, depth + 1)),
-                );
+            } else {
+                pending.extend(self.list(&location)?.into_iter().map(|entry| entry.location));
             }
         }
         Ok(total)

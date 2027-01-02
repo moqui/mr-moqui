@@ -15,7 +15,7 @@ From a script, on `ec.resource.getLocationReference(location)`:
 | `getVersionHistory()` | Every version, newest first: `{versionName, previousVersionName, versionDate, userId, note}` with Java's `getVersionName()` and the other getters (`getNote()`), `getText()`, `getPreviousVersion()`, `getNextVersions()` and `getMap()` |
 | `getCurrentVersion()`, `getRootVersion()`, `getVersion(name)`, `getNextVersions(name)` | As in Java |
 | `getText(versionName)` | The text of that version, or null |
-| `getVersionDiff(lhs, rhs)` | The line diff from version `lhs` to `rhs` (an empty name is the current text): `{fromName, toName, unifiedDiff, html, stats: {insertions, deletions, hunks}, hunks}`. A version that is not there throws |
+| `getVersionDiff(lhs, rhs)` | The line diff from version `lhs` to `rhs` (an empty name is the current text): `{fromName, toName, unifiedDiff, html, stats: {insertions, deletions, hunks}, hunks}`. A version that is not there throws, and so does one over 2 MB |
 
 `ec.resource.textDiff(oldText, newText, fromName, toName)` returns the same diff shape for two texts that are kept
 outside resource versioning, such as forum post revisions. The names default to `old` and `new`.
@@ -441,7 +441,9 @@ service, or kept in the context, stays the stream, and anything else that is not
 item: no write stores a value as its text.
 
 **Downloads.** `get#ResourceInfo` gives a location (`location#versionName` for a past version), `download#Zip` a zip under
-`runtime://tmp/drive-zip` with its name. Send either with `ec.web.sendResourceResponse(location, inline, fileName)`: a
+`runtime://tmp/drive-zip` with its name; it refuses files of more than `resource-facade/drive-share`
+`user-zip-max-bytes` (8 GiB) in all. Send either with `ec.web.sendResourceResponse(location, inline, fileName)`, a zip
+with a fourth argument `true`, which removes it once it was sent: a
 version suffix sends that version, `fileName` names the attachment (`Content-Disposition`, so a zip or a copy under a
 random name downloads under its own name), a type the name does not tell is `application/octet-stream`, and the response
 is `Cache-Control: private, no-store` (only an application's own `component://` or `classpath://` file shown inline may be
