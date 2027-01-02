@@ -78,7 +78,8 @@ the Mac when the configuration is new or changed, makes the webhook's secret, an
 (`oneBridge`) and a new owner for a bridge with rooms (`ownerFixed`).
 
 **The webhook.** New messages come at once only when the Mac can post to this server: `channels@webhooks-enabled` true
-and an address (`channels@public-url`, or the bridge's `webhookUrl`). Otherwise the catch-up alone brings them, every
+and an https address (`channels@public-url`, or the bridge's `webhookUrl`; http only to a private address of a bridge with
+`lanHttp`). Otherwise the catch-up alone brings them, every
 `syncMinutes`, and the health line says "No webhook: new messages come every N minutes". On the Mac, a webhook to a
 private address goes only with BlueBubbles' "Allow API webhooks to reach local network addresses" on.
 

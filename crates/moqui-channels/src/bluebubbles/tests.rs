@@ -1849,6 +1849,18 @@ fn a_catch_up_of_long_messages_reads_fewer_a_page() {
 #[test]
 fn the_address_guard_with_and_without_lan_http() {
     use super::address_refusal;
+    // the webhook's address, which carries its secret, is held to the same
+    let webhook = |url: &str, lan_http: bool| {
+        let config = super::Config::of(&json!({"webhookSecret": secret(), "webhookUrl": url, "lanHttp": lan_http}));
+        super::sync::webhook_address(&config, "IM1", &public_webhooks().unwrap())
+    };
+    assert!(webhook("https://chat.example.com/hook", false)
+        .unwrap()
+        .starts_with("https://chat.example.com/hook?secret="));
+    assert!(webhook("http://192.168.1.5/hook", true).is_ok());
+    assert!(webhook("http://192.168.1.5/hook", false)
+        .unwrap_err()
+        .contains("not https"));
     assert!(address_refusal("https://mac.example.com", false, false).is_none());
     assert!(address_refusal("http://mac.example.com", false, false)
         .unwrap()

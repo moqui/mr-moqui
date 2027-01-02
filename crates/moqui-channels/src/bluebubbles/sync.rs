@@ -57,7 +57,7 @@ use serde_json::{json, Value as Json};
 
 use super::api::{encode, ApiError, ServerInfo};
 use super::events::{Inbound, Taken};
-use super::{Config, Inner, BRIDGE_TYPE, OLD_SERVER, REFUSED};
+use super::{address_refusal, Config, Inner, BRIDGE_TYPE, OLD_SERVER, REFUSED};
 
 const BRIDGE: &str = "moqui.chat.ChatBridge";
 /// The lock rows' prefix: `imessage:<bridge>`.
@@ -203,7 +203,8 @@ fn cursor_of(facade: &EntityFacade, bridge_id: &str) -> Option<i64> {
         .and_then(|cursor| cursor.parse::<i64>().ok())
 }
 
-/// The address the bridge's webhook is made at on the Mac, with its secret, else why there is none.
+/// The address the bridge's webhook is made at on the Mac, with its secret, else why there is none: as the Mac's own
+/// address, https, or http to a private address of a bridge with `lanHttp` ([`address_refusal`]).
 pub fn webhook_address(config: &Config, bridge_id: &str, settings: &WebhookSettings) -> Result<String, String> {
     if !settings.enabled {
         return Err("webhooks are off on this server (channels@webhooks-enabled)".to_string());
@@ -216,6 +217,15 @@ pub fn webhook_address(config: &Config, bridge_id: &str, settings: &WebhookSetti
         (None, Some(public)) => format!("{public}/channels/{bridge_id}/webhook"),
         (None, None) => return Err("this server has no public address (channels@public-url)".to_string()),
     };
+    if let Some(refused) = address_refusal(&base, config.lan_http, config.allow_internal) {
+        return Err(if refused.starts_with("notHttps") {
+            "the webhook's address (the bridge's webhookUrl, or channels@public-url) is not https: its secret and the \
+             messages would go in clear text"
+                .to_string()
+        } else {
+            refused
+        });
+    }
     let separator = if base.contains('?') { '&' } else { '?' };
     Ok(format!("{base}{separator}secret={}", encode(secret)))
 }
