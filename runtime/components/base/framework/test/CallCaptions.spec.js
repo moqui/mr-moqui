@@ -322,6 +322,23 @@ feature("transcribe#Audio answers a reason, not a failure, when there is no audi
     }
 })
 
+feature("transcribe#Audio refuses a file over the assist's most audio by its size", {
+    when() {
+        const ref = ec.resource.getLocationReference("dbresource://captions-spec/long.wav")
+        try {
+            return withConf("llm-facade/assist@max-audio-bytes", "100", () => sys(() => {
+                ref.putBytes(new Uint8Array(200))
+                return ec.service.sync().name("org.moqui.call.SpeechServices.transcribe#Audio")
+                    .parameters({mediaType: "audio/wav", audioLocation: ref.getLocation()}).call()
+            })) || {}
+        } finally { sys(() => ref.delete()) }
+    },
+    then(out) {
+        out.reasonCode == "tooLarge"
+        out.errorText.includes("max-audio-bytes")
+    }
+})
+
 feature("a fake model on the built-in engine's local endpoint transcribes for captions through transcribe-live", {
     requires: ["llm"],
     when() {

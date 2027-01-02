@@ -69,6 +69,17 @@ fn refused(error: &SpeechError) -> BTreeMap<String, Value> {
 /// `calls/transcript@max-file-mb` when it is empty or not a number: the most of a whole recording read at once.
 const DEFAULT_TURNS_MAX_MB: u64 = 256;
 
+/// `llm-facade/assist@max-audio-bytes` when it is empty or not a number: the most of one piece of audio.
+const DEFAULT_AUDIO_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// The most bytes one piece of audio may have: `llm-facade/assist@max-audio-bytes`, which the transcription holds it to.
+fn audio_max_bytes() -> u64 {
+    crate::context::conf_env::setting("llm-facade/assist@max-audio-bytes")
+        .trim()
+        .parse::<u64>()
+        .unwrap_or(DEFAULT_AUDIO_MAX_BYTES)
+}
+
 /// The most bytes a whole recording (`turns`) may have: `calls/transcript@max-file-mb`, at least 1 MiB.
 fn turns_max_bytes() -> u64 {
     crate::context::conf_env::setting("calls/transcript@max-file-mb")
@@ -98,17 +109,22 @@ fn transcribe_audio(
     let turns = parameters
         .get("turns")
         .is_some_and(|value| to_plain_string(value) == "true");
-    // a whole recording is read into memory and decoded there: its size is checked first, by its stat
-    if let (true, Some(location)) = (turns, text(parameters, "audioLocation")) {
-        let max = turns_max_bytes();
+    // a file is read whole into memory (a recording is decoded there too): its size is checked first, by its stat
+    if let Some(location) = text(parameters, "audioLocation") {
+        let (max, setting) = if turns {
+            (turns_max_bytes(), "calls/transcript@max-file-mb")
+        } else {
+            (audio_max_bytes(), "llm-facade/assist@max-audio-bytes")
+        };
         if let Some(stat) = factory.resource().stat(&location)? {
             if stat.size > max {
+                let mb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
                 return Ok(refused(&SpeechError::new(
                     "tooLarge",
                     format!(
-                        "the audio is {} MB, over calls/transcript@max-file-mb ({} MB)",
-                        stat.size / (1024 * 1024),
-                        max / (1024 * 1024)
+                        "the audio is {:.1} MB, over {setting} ({:.1} MB)",
+                        mb(stat.size),
+                        mb(max)
                     ),
                 )));
             }

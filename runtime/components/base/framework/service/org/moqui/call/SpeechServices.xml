@@ -31,7 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal: the audio at audioLocation (a resource location), or in audio (bytes, or base64 text), as
             text. A transcription that does not work is an answer, not a failed service: reasonCode (notBuiltIn: no agent
             runtime, or a model on the built-in engine with no engine in this binary; notConfigured, invalid, quota,
-            timeout, failed; refused: the models are refused to userId, or somebody of speakerUserIdList is a guarded account,
+            timeout, failed; tooLarge: the file at audioLocation is over llm-facade/assist@max-audio-bytes, or with turns over
+            calls/transcript@max-file-mb, and is not read; refused: the models are refused to userId, or somebody of speakerUserIdList is a guarded account,
             docs/ai/Guarded-Accounts.md; canceled: stopped by its progressService) and errorText, so the caller keeps the audio and
             records the state. The quota and the LlmCall are userId's (the current user by default); purpose is kept as the call's
             client (captions:&lt;callSessionId&gt;, voicemail:&lt;voicemailId&gt;).</description>
