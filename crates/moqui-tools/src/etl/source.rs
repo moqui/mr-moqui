@@ -361,7 +361,12 @@ pub fn open(facade: &EntityFacade, mapping: &Mapping, options: &SourceOptions) -
             })
         }
         SourceKind::Sql => {
-            let limit = options.max_rows.unwrap_or(MAX_SQL_ROWS).min(MAX_SQL_ROWS);
+            // the rows before the start row are read too, and skipped
+            let skipped = options.start_row.saturating_sub(1);
+            let limit = options
+                .max_rows
+                .map_or(MAX_SQL_ROWS, |max| max.saturating_add(skipped))
+                .min(MAX_SQL_ROWS);
             let run_options = || moqui_core::entity::info::SqlRunOptions {
                 limit,
                 read_only: true,
