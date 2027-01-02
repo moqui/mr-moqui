@@ -2986,6 +2986,12 @@ fn respond(
             if !web::output_sent() {
                 send_refusal_if_errors();
             }
+        } else if json && !web::output_sent() {
+            // what the actions say, in the field the answer with a screen has it; with nothing to say the answer is empty, as Java's
+            if let Some(infos) = message_infos() {
+                let answer = indexmap::IndexMap::from_iter([("messageInfos".to_string(), infos)]);
+                web::send_json_response(Value::Map(answer));
+            }
         }
         return Ok(());
     }
@@ -3140,6 +3146,23 @@ fn same_origin(url: &str) -> bool {
     !host.is_empty() && authority.eq_ignore_ascii_case(&host)
 }
 
+/// The messages held, as a JSON answer has them in `messageInfos`: each `{message, type}`. None when there are none.
+fn message_infos() -> Option<Value> {
+    let infos: Vec<Value> = ExecutionContext::with_current(|ec| {
+        let facade = ec.message();
+        let messages = facade.messages().iter().enumerate();
+        let as_info = |(index, text): (usize, &String)| {
+            Value::Map(indexmap::IndexMap::from_iter([
+                ("message".to_string(), Value::string(text)),
+                ("type".to_string(), Value::string(facade.message_type(index))),
+            ]))
+        };
+        messages.map(as_info).collect()
+    })
+    .unwrap_or_default();
+    (!infos.is_empty()).then_some(Value::List(infos))
+}
+
 /// Java's `sendJsonRedirect`: `screenUrl` (the path with its parameters), `screenPathList` and `screenParameters` for a screen, else
 /// `redirectUrl`, with the messages and the current parameters. The errors give it their status, as for any JSON answer
 /// (`web::error_status`: 400 for a refusal, 500 for a fault). `again` (a response `url="."`) adds `screenAgain: true`, so the
@@ -3193,33 +3216,10 @@ fn send_json_redirect(
             );
         }
     }
-    let (messages, validation) = ExecutionContext::with_current(|ec| {
-        let facade = ec.message();
-        let messages: Vec<(String, String)> = facade
-            .messages()
-            .iter()
-            .enumerate()
-            .map(|(index, text)| (text.clone(), facade.message_type(index).to_string()))
-            .collect();
-        (messages, facade.validation_errors().to_vec())
-    })
-    .unwrap_or_default();
-    if !messages.is_empty() {
-        map.insert(
-            "messageInfos".to_string(),
-            V::List(
-                messages
-                    .iter()
-                    .map(|(message, kind)| {
-                        let mut info = indexmap::IndexMap::default();
-                        info.insert("message".to_string(), V::string(message));
-                        info.insert("type".to_string(), V::string(kind));
-                        V::Map(info)
-                    })
-                    .collect(),
-            ),
-        );
+    if let Some(infos) = message_infos() {
+        map.insert("messageInfos".to_string(), infos);
     }
+    let validation = ExecutionContext::with_current(|ec| ec.message().validation_errors().to_vec()).unwrap_or_default();
     if !validation.is_empty() {
         map.insert(
             "validationErrors".to_string(),

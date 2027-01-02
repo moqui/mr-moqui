@@ -168,7 +168,8 @@ The response is chosen after the actions (`pick_response`):
 The response's `url` is a `${}` template, and its `parameter` elements and `parameter-map` are evaluated in the
 context the actions left; a null in the map takes a parameter off ([What a link carries](#widget-expressions)). A `type="none"` response sends nothing: the actions answered. When they left errors and
 answered nothing themselves, the errors are the answer, as JSON with their status (400 for a refusal): a drop-down's
-choices that are refused say why.
+choices that are refused say why. When they left messages alone, a JSON request is answered `{messageInfos, messages}`, so a
+background form shows them; with no message the answer is empty. (Moqui Java sends no messages here.)
 
 A response to a screen has that screen's declared parameters from the same context, besides those it names. For `url="."` after a
 link or a form in a row, which posts the row's values of them, one that is still as posted and that the response does not name has

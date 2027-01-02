@@ -58,6 +58,18 @@ const TRANSITIONS: &str = r#"
         <actions><script>ec.message.addError('Write a title')</script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="said" require-session-token="false">
+        <actions><script>ec.message.addMessage('Marked as read', 'success')</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="quiet" require-session-token="false">
+        <actions><script>1</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="wrote" require-session-token="false">
+        <actions><script>ec.message.addMessage('Marked as read'); ec.web.sendTextResponse('3 rows')</script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="thrown" require-session-token="false">
         <actions><script>const error = new Error('ORDER_CLOSED: The order is closed'); error.moquiErrorKind = 'Conflict'; throw error</script></actions>
         <default-response url="."/>
@@ -199,6 +211,31 @@ fn a_pages_transition_tells_a_refusal_in_words_with_its_codes_beside_them() {
     // no code, no field for one
     let plain = json_of(&post("/none"));
     assert_eq!(plain, json!({"errorCode": 400, "errors": "Write a title"}));
+}
+
+/// A background form shows what the transition it posts to has to say; with nothing to say the answer is empty.
+#[test]
+fn a_transition_with_no_response_answers_its_messages_to_a_json_request() {
+    let site = Site::new("said");
+    let world = World::open("");
+    let said = posted(&world, &site.page, "/said", "application/json");
+    assert_eq!(said.status, 200);
+    assert_eq!(
+        json_of(&said),
+        json!({"messageInfos": [{"message": "Marked as read", "type": "success"}], "messages": "Marked as read"})
+    );
+    for (path, accept, body) in [
+        ("/said", "text/html", ""),
+        ("/quiet", "application/json", ""),
+        ("/wrote", "application/json", "3 rows"),
+    ] {
+        let answer = posted(&world, &site.page, path, accept);
+        assert_eq!(
+            (answer.status, answer.body_text().as_str()),
+            (200, body),
+            "{path} {accept}"
+        );
+    }
 }
 
 /// The plain html client goes on to the next page, which shows what the transition left.
