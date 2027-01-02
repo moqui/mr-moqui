@@ -1073,10 +1073,13 @@ on for a reason, and off once no reason holds it: no screenshot, no screen recor
 Chat's view-once viewer holds `viewOnce` while it is open (plans/archive/Comms-Messaging.md §18.3 phase 16); the reasons are a
 set, so a screen-security setting of the app or of a room can hold its own. Phase 21's are `room:<chatRoomId>`, held by
 Chat while an encrypted room is shown with Settings, Chat, Privacy on "in encrypted rooms" or the room's own Block
-screenshots here (these and `viewOnce` end as another document takes the page's place, `ScreenSecurity.pageGone`), and `app:<account>` (the page's storage scope), from "everywhere in the app": WebrootChat.js applies it
+screenshots here, and `app:<account>` (the page's storage scope), from "everywhere in the app": WebrootChat.js applies it
 when the shell loads and Chat opens, and the `CHAT_SCREEN_SECURITY` preference applier on each change, on and off at
 once. Each account holds its own: any account set to everywhere keeps the flag on, and turning it off in that account
-takes away only that account's reason. The `app:` reasons are remembered on the phone (`ScreenSecurity.kt`, its
+takes away only that account's reason. When another document takes the page's place, what the page held is let go, but
+only with the new document's first frame handed to the screen (`ScreenSecurity.pageGone`, then `pageVisible` from
+`onPageCommitVisible`), since the page before can be drawn until then; a reason the new document took meanwhile stays,
+and where the new document is never shown the block stays. The `app:` reasons are remembered on the phone (`ScreenSecurity.kt`, its
 SharedPreferences, one forgotten when it is turned off), so from the next start the flag is on before the first frame,
 the splash and the account list included.
 

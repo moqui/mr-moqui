@@ -372,6 +372,9 @@ class MainActivity : TauriActivity() {
   /** The page's renderer went, and the activity is about to be made again or to end: the page's calls are left for it. */
   override fun onRendererGone() = CallManager.rendererGone(this)
 
+  /** A new page is drawn from the next frame on: what the page before blocked is blocked no more ([ScreenSecurity]). */
+  override fun onPageVisible(webView: WebView) = ScreenSecurity.pageVisible(webView)
+
   /** A server page's media plays in the background ([MediaPlayback]): the webview is not paused with the activity. */
   override fun keepWebViewRunning(): Boolean = MediaPlayback.active
 

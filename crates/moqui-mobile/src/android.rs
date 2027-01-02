@@ -263,7 +263,8 @@ pub(crate) fn secure_screen(reason: &str, on: bool) -> Result<bool, String> {
     })
 }
 
-/// The page went (`ScreenSecurity.pageGone`): the screenshots it blocked for what it showed are blocked no more.
+/// The page went (`ScreenSecurity.pageGone`): the screenshots it blocked for what it showed are blocked until the next
+/// page is drawn.
 pub(crate) fn screen_security_page_gone() -> Result<(), String> {
     with_context(|env, app| {
         let class = app_class(env, app, jni_str!("org.moqui.mobile.ScreenSecurity"))?;

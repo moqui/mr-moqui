@@ -811,7 +811,7 @@ impl MobileHost {
         if let Err(err) = crate::android::chat_room_shown("", "") {
             log::warn!("The chat notifications were not told the page went: {err}");
         }
-        // a room or a photo whose screenshots it blocked: while the host only asks for the next page it still shows
+        // a room or a photo whose screenshots it blocked: they stay blocked until the next page is drawn
         #[cfg(target_os = "android")]
         if navigating.is_none() {
             if let Err(err) = crate::android::screen_security_page_gone() {
