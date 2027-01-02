@@ -16,7 +16,7 @@ import java.lang.ref.WeakReference
  * Phase 21's reasons are `room:<id>` while such a room is shown and `app:<account>` for the whole app, one an account.
  * The `app:` reasons are remembered on the phone, so from the next start the flag is on before the first frame (the
  * splash and the account list too); turning one off forgets it, so any account with "everywhere" keeps the flag on and
- * none does once each has turned it off.
+ * none does once each has turned it off. The others are the page's, and go with it ([pageGone]).
  */
 object ScreenSecurity {
     private val reasons = mutableSetOf<String>()
@@ -31,7 +31,6 @@ object ScreenSecurity {
         apply()
     }
 
-    private const val APP = "app"
     private const val PREFS = "moqui-screen-security"
     private const val KEPT = "appReasons"
 
@@ -41,7 +40,7 @@ object ScreenSecurity {
     /** The `app:` reasons held now, kept for the next start; one turned off is forgotten. */
     private fun remember() {
         val activity = screen?.get() ?: return
-        val app = synchronized(reasons) { reasons.filter { it == APP || it.startsWith("$APP:") }.toSet() }
+        val app = synchronized(reasons) { reasons.filter(ScreenReasons::ofTheApp).toSet() }
         activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putStringSet(KEPT, app).apply()
     }
 
@@ -52,9 +51,16 @@ object ScreenSecurity {
             if (on) reasons.add(reason) else reasons.remove(reason)
             reasons.isNotEmpty()
         }
-        if (reason == APP || reason.startsWith("$APP:")) remember()
+        if (ScreenReasons.ofTheApp(reason)) remember()
         apply()
         return held
+    }
+
+    /** Another document has taken the page's place (`MobileHost.page_gone`): what it showed is gone, so its reasons are too. */
+    @JvmStatic
+    fun pageGone() {
+        synchronized(reasons) { reasons.retainAll(ScreenReasons::ofTheApp) }
+        apply()
     }
 
     private fun apply() {
@@ -65,4 +71,12 @@ object ScreenSecurity {
             else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
+}
+
+/** The rules of [ScreenSecurity] that need no Android runtime (ScreenReasonsTest). */
+internal object ScreenReasons {
+    private const val APP = "app"
+
+    /** Whether the reason is the whole app's, an account's "everywhere", and not of something the page shows. */
+    fun ofTheApp(reason: String): Boolean = reason == APP || reason.startsWith("$APP:")
 }

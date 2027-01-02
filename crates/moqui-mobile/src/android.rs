@@ -263,6 +263,15 @@ pub(crate) fn secure_screen(reason: &str, on: bool) -> Result<bool, String> {
     })
 }
 
+/// The page went (`ScreenSecurity.pageGone`): the screenshots it blocked for what it showed are blocked no more.
+pub(crate) fn screen_security_page_gone() -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ScreenSecurity"))?;
+        env.call_static_method(&class, jni_str!("pageGone"), jni_sig!("()V"), &[])?;
+        Ok(())
+    })
+}
+
 /// The phone's calendar app on a new event (`CalendarIntent.insert`): whether one took it.
 pub(crate) fn calendar_insert(
     title: &str,
