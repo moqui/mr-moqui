@@ -37,7 +37,8 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="stepCommand" method="post">
         <actions><script><![CDATA[
             const kept = JSON.parse(String(ec.web.sessionAttributes.get('jmpCommand') || '{}'))
-            if (kept.chatBridgeId !== chatBridgeId || !kept.sessionId) {
+            // only a command that still asks: a completed or canceled one is started again, which asks for a recent sign-in
+            if (kept.chatBridgeId !== chatBridgeId || !kept.sessionId || kept.status !== 'executing') {
                 ec.message.addError(ec.l10n.localize('That command is no longer running: start it again'))
                 return
             }

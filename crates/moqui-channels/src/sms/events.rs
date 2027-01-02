@@ -237,6 +237,9 @@ pub(crate) fn noted(bridge: &BridgeInfo, receipt: &Receipt) -> (WebhookResponse,
     if let Some(own) = &receipt.other_remote_event_id {
         parameters.insert("otherRemoteEventId".to_string(), Value::string(own));
     }
+    if let Some(room) = &receipt.external_room_id {
+        parameters.insert("externalRoomId".to_string(), Value::string(room));
+    }
     if let Some(stamp) = receipt
         .receipt_millis
         .and_then(|at| jiff::Timestamp::from_millisecond(at).ok())

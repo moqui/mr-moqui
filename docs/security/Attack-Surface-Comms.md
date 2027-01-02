@@ -799,12 +799,14 @@ sign-ins by source are kept across its starts (one guard for every start of it),
   bridge's lease connects out to the account's server: the host its config names or the domain's SRV targets, at public
   addresses only unless `allowInternalAddresses`; TLS always, the certificate checked against the public roots and the
   config's `caPem` for the account's domain; SASL refuses anything weaker than PLAIN over that TLS, and a SCRAM
-  server's signature is checked. The password is kept in the bridge's encrypted `configJson`. From the stream only the
+  server's signature is checked and it may send one challenge. A whole sign-in ends after a minute (`SIGN_IN`). The
+  password is kept in the bridge's encrypted `configJson`. From the stream only the
   gateway's messages (or carbons and archived copies of them, which count only from the account itself) are
   taken, by the same checks as `receive#JmpStanza`; a server's ping is answered, anything else is dropped.
 - **JMP's account commands** (J7, moqui-channels `jmp_commands.rs`). `JmpServices.list#Commands` and `run#Command`
   (not remote) run only for the JMP bridge's owner, while the bridge's number is routed to them, or a ChatBridgeAdmin,
-  and send only to that bridge's gateway, from its number's address; starting a command needs a recent sign-in. What is
+  and send only to that bridge's gateway, from its number's address; starting a command needs a recent sign-in, and
+  the screen sends a step only to one that still asks. What is
   written in the bot room goes to JMP's bot only from the bridge's holder. When an administrator routes the number to
   another person or deletes it, the first person's own bridge, its kept password and its bot room end with it
   (`Jmp.js` `numberPassed`). The answers are data forms shown as text and fields, never markup. A result's SIP account

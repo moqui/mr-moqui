@@ -604,7 +604,8 @@ SIP trunk ([SIP, JMP](SIP.md#jmp-not-yet-verified)), or by Jingle through the ga
   which takes it only from the bridge's gateway domain: from `+outside@gateway` it is a text (the pair room, keywords,
   the spam filter, as any text in); its XEP-0066 links are its files (fetched over https from public addresses), and a
   body that is only its file's link is no words. A receipt (XEP-0184 `received`) marks the delivery it answers, and an
-  error answering a sent text (`type='error'`, its id the delivery's) fails the delivery with its condition. A
+  error answering a sent text (`type='error'`, its id the delivery's) fails the delivery with its condition: each counts
+  only from the number the text went to, and an error also from the gateway itself. A
   message from the gateway itself is JMP's bot's, kept in the number's bot room (its owner's private room, mapped
   `bot`), whose messages go back to the gateway, the owner's only (`notBridgeOwner`): commands by hand until J7.
 - **Out.** After `check#SmsSend` (grants, limits, opt-out), a `chat` message from the number's address asking for a

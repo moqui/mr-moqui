@@ -412,6 +412,9 @@ pub struct Receipt {
     pub recipient_number: Option<String>,
     /// A group text's: the recipient's own message id.
     pub other_remote_event_id: Option<String>,
+    /// The conversation it came in, from a network whose ids do not say who may answer for them (JMP): a receipt of a
+    /// text to another number is not found.
+    pub external_room_id: Option<String>,
     pub receipt_millis: Option<i64>,
     /// An opt-out the receipt tells of (Twilio's failed status with 21610: the person sent STOP), applied after it,
     /// once by its event id.

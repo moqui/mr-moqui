@@ -430,10 +430,14 @@ async fn authenticate<S: AsyncRead + AsyncWrite + Unpin>(
         STANDARD.encode(first)
     ))
     .await?;
+    // SCRAM has one challenge
+    let mut challenged = false;
     loop {
         let answer = conn.element().await?;
         match answer.name() {
+            "challenge" if challenged => return Err(ClientError::Protocol("a second challenge".to_string())),
             "challenge" => {
+                challenged = true;
                 let challenge = STANDARD
                     .decode(answer.text().trim())
                     .map_err(|err| ClientError::Protocol(err.to_string()))?;

@@ -859,6 +859,7 @@ fn receipt(event: &Json, report: &Json, rcs: bool) -> Result<SmsEvent, WebhookRe
         error: error.filter(|_| status == ReceiptStatus::Failed),
         recipient_number: None,
         other_remote_event_id: None,
+        external_room_id: None,
         receipt_millis: millis_of(str_at(event, "/event_time").or_else(|| str_at(event, "/accepted_time"))),
         opt_signal: None,
         path: rcs

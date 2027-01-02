@@ -537,6 +537,18 @@ fn delivery_of(id: &str) -> String {
     id.to_string()
 }
 
+/// The outside number whose JID at `account`'s gateway `from` is (a bare one).
+fn number_of<'a>(from: &'a str, account: &Account) -> Option<&'a str> {
+    from.strip_suffix(account.gateway.as_str())?
+        .strip_suffix('@')
+        .filter(|their| their.starts_with('+') && their.len() > 1)
+}
+
+/// The external room id of `account`'s pair room with `theirs` ([`crate::sms::pair_of`]).
+fn pair_room(account: &Account, theirs: &str) -> String {
+    format!("{}/{theirs}", account.number)
+}
+
 /// Take `stanza` for `account`'s bridge: only from its gateway; a text from an outside number (its pair room, through
 /// the SMS core), a receipt, or the bot's message (the bot room). outcome accepted, or refused with reasonCode.
 ///
@@ -567,12 +579,22 @@ pub(crate) fn take(
             "" => "undefined-condition",
             condition => condition,
         };
+        // the gateway's own may be of any text, also one to its bot; a number's only of a text to that number
+        let external_room_id = if from == account.gateway {
+            None
+        } else {
+            match number_of(&from, account) {
+                Some(theirs) => Some(pair_room(account, theirs)),
+                None => return Ok(outcome("refused", Some("notTaken"))),
+            }
+        };
         let event = SmsEvent::Receipt(Receipt {
             remote_event_id: delivery_of(&stanza.id),
             status: ReceiptStatus::Failed,
             error: Some(format!("JMP refused the text: {condition}")),
             recipient_number: None,
             other_remote_event_id: None,
+            external_room_id,
             receipt_millis: None,
             opt_signal: None,
             path: None,
@@ -598,10 +620,7 @@ pub(crate) fn take(
         }
         return to_bot_room(bridge, account, &id, &body, stanza).map(|()| outcome("accepted", None));
     }
-    let Some(theirs) = from
-        .strip_suffix(&format!("@{}", account.gateway))
-        .filter(|their| their.starts_with('+') && their.len() > 1)
-    else {
+    let Some(theirs) = number_of(&from, account) else {
         return Ok(outcome("refused", Some("notTaken")));
     };
     // a receipt the owner's other app sent is not this server's delivery's
@@ -618,6 +637,7 @@ pub(crate) fn take(
                 error: None,
                 recipient_number: None,
                 other_remote_event_id: None,
+                external_room_id: Some(pair_room(account, theirs)),
                 receipt_millis: None,
                 opt_signal: None,
                 path: None,

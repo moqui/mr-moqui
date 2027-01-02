@@ -718,6 +718,7 @@ pub fn event(
                 .or_else(|| (status == ReceiptStatus::Failed).then(|| "Twilio could not deliver it".to_string())),
             recipient_number: Some(number),
             other_remote_event_id: form.get("ChannelMessageSid").map(str::to_string),
+            external_room_id: None,
             receipt_millis: None,
             opt_signal: None,
             path: None,

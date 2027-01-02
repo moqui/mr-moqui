@@ -79,6 +79,8 @@ const LEASE_FOR: Duration = Duration::from_secs(60);
 const PASS_EVERY: Duration = Duration::from_secs(15);
 /// The waits between a session's reconnects: doubling to the last.
 const BACKOFF: [u64; 5] = [2, 5, 15, 30, 60];
+/// How long a whole sign-in may take, TLS to the binding, whatever the other server sends meanwhile.
+const SIGN_IN: Duration = Duration::from_secs(60);
 /// How many archived messages a catch-up's page reads, how many pages it reads one after the other, and how long it waits
 /// then, or when the archive asks to be left alone for now.
 const CATCH_UP_MAX: u32 = 200;
@@ -742,13 +744,14 @@ async fn run_once(
     let mut session = None;
     for place in &places {
         match connect(place, login.allow_internal).await {
-            Ok(stream) => match client::sign_in(stream, place, &config).await {
-                Ok(signed_in) => {
+            Ok(stream) => match tokio::time::timeout(SIGN_IN, client::sign_in(stream, place, &config)).await {
+                Ok(Ok(signed_in)) => {
                     session = Some(signed_in);
                     break;
                 }
-                Err(error @ ClientError::Auth(_)) => return Err(error),
-                Err(error) => last = error,
+                Ok(Err(error @ ClientError::Auth(_))) => return Err(error),
+                Ok(Err(error)) => last = error,
+                Err(_) => last = ClientError::Timeout,
             },
             Err(error) => last = ClientError::Io(error),
         }

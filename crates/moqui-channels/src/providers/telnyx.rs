@@ -379,6 +379,7 @@ fn receipt(event: &Json, payload: &Json) -> Result<SmsEvent, WebhookResponse> {
             .and_then(|_| str_at(payload, "/to/0/phone_number"))
             .map(str::to_string),
         other_remote_event_id: group_id.map(|_| own_id.to_string()),
+        external_room_id: None,
         receipt_millis: millis_of(str_at(event, "/data/occurred_at")),
         opt_signal: None,
         path: None,

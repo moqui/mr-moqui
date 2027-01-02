@@ -394,7 +394,13 @@ fn a_text_comes_in_its_reply_leaves_as_a_stanza_and_the_receipt_marks_it() {
     assert_eq!(state, "CdsAccepted");
     assert_eq!(remote, attr(stanza, "id"));
 
-    // the receipt (XEP-0184) marks the delivery delivered
+    // the receipt (XEP-0184) marks the delivery delivered: that of the number the text went to
+    bed.stanza_in(
+        GATEWAY,
+        &format!("+15550009999@{GATEWAY}"),
+        &[("id", text("r-0")), ("receivedId", text(&remote))],
+    );
+    assert_ne!(bed.delivery(&room, seq).3, "delivered");
     let (outcome, _) = bed.stanza_in(
         GATEWAY,
         &format!("{THEIRS}@{GATEWAY}/phone"),
