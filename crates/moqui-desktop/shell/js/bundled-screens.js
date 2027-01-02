@@ -29460,7 +29460,7 @@ module.exports = {
                                       ]),
                                       _: 1
                                     })),
-                                (!_ctx.loadingList && _ctx.loaded && !_ctx.threads.length && !_ctx.listError)
+                                (!_ctx.loadingList && _ctx.loaded && !_ctx.threads.length && !_ctx.listError && !(_ctx.params.view === 'outbox' && _ctx.outboxSends.length))
                                   ? (_openBlock(), _createElementBlock("div", {
                                       key: 8,
                                       class: "column items-center q-pa-xl m-muted"
