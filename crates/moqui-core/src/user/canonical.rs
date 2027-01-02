@@ -165,6 +165,14 @@ pub fn claim(facade: &EntityFacade, user_id: &str, username: &str) -> Result<Opt
             "The username {username} begins with +, which an XMPP address reads as a phone number's: choose another"
         )));
     }
+    // a name that reads like another with a character in it that draws nothing: a new or changed username has none. The
+    // form keeps them, so an account that has such a name still signs in; find#UsernameCollisions lists it
+    if hidden_in(username) && !crate::entity::load_feed::seed_load_running() {
+        let shown = moqui_lib::visible::mark(username, &mut moqui_lib::visible::Hidden::default()).into_owned();
+        return Err(Error::new(format!(
+            "The username {shown} has characters in it that are not seen: choose one without them"
+        )));
+    }
     fill_once(facade);
     let others = others_with_form(facade, &canonical, user_id)?;
     if others.is_empty() {
@@ -189,6 +197,57 @@ pub fn claim(facade: &EntityFacade, user_id: &str, username: &str) -> Result<Opt
         clear_form(facade, &text(other, "userId"))?;
     }
     Ok(None)
+}
+
+/// Whether `username` has a character in it that its reader does not see. Those that the writing of a language needs
+/// between two letters do not count ([`moqui_lib::visible::visible_text`]).
+fn hidden_in(username: &str) -> bool {
+    !username.bytes().all(|byte| matches!(byte, b' '..=b'~')) && moqui_lib::visible::visible_text(username).1 > 0
+}
+
+/// The accounts whose usernames have hidden characters, as the first look of this process found them.
+#[derive(Default)]
+struct HiddenNames(Option<Vec<String>>);
+
+/// The accounts (id and username) whose username has a character in it that is not seen: from before [`claim`] refused
+/// one, or loaded so by a seed or install load. Every account is read once in this process, since no other write makes
+/// one; after that only those found then are.
+///
+/// # Errors
+///
+/// The accounts cannot be read.
+pub fn hidden_usernames(facade: &EntityFacade) -> Result<Vec<(String, String)>, Error> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let find = || -> Result<_, Error> {
+        Ok(facade
+            .find(USER_ACCOUNT)?
+            .select_field("userId")
+            .select_field("username")
+            .order_by("userId", false)
+            .use_cache(false))
+    };
+    let named = |row: &EntityValue| (text(row, "userId"), text(row, "username"));
+    if let Some(ids) = facade.with_slot_read(HiddenNames::default, |names| names.0.clone()) {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = find()?
+            .condition(Condition::is_in("userId", ids.iter().map(Value::string).collect()))
+            .list()?;
+        return Ok(rows.iter().map(named).filter(|(_, name)| hidden_in(name)).collect());
+    }
+    let mut found = Vec::new();
+    let mut rows = find()?.iterator()?;
+    while let Some(row) = rows.next_value()? {
+        let account = named(&row);
+        if hidden_in(&account.1) {
+            found.push(account);
+        }
+    }
+    rows.close()?;
+    let ids = found.iter().map(|(user_id, _)| user_id.clone()).collect();
+    facade.with_slot(HiddenNames::default, |names| names.0 = Some(ids));
+    Ok(found)
 }
 
 /// Fill the forms of the accounts from before the rule once in this process, at the first claim of a name: after it

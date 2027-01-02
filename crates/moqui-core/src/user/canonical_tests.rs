@@ -179,3 +179,28 @@ fn a_username_beginning_with_plus_is_refused_but_an_existing_one_is_kept() {
     assert!(claim(&facade, "U_PLUS", "+15550100002").is_ok(), "its own name");
     assert!(claim(&facade, "U_PLUS", "+15550100003").is_err(), "not another of them");
 }
+
+/// A new or changed username is one its reader sees whole; the joiner that a language writes between two letters is a
+/// name's. An account loaded with another keeps its own name, signs in by it, and is listed for an administrator.
+#[test]
+fn a_new_username_has_no_hidden_characters_and_an_existing_one_is_listed() {
+    let (_ctx, facade) = open();
+    let _entered = _ctx.enter();
+    account(&facade, "U_GUS", "gu\u{200b}s");
+    account(&facade, "U_HAL", "hal");
+    let refused = claim(&facade, "", "ivy\u{200b}").unwrap_err();
+    assert!(refused.message().contains("<U+200B>"), "{}", refused.message());
+    let persian = "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}";
+    for name in ["ivy", "Ren\u{e9}", "\u{738b}\u{82b3}", persian] {
+        assert!(claim(&facade, "", name).unwrap().is_some(), "{name}");
+    }
+    assert!(claim(&facade, "U_GUS", "gu\u{200b}s").is_ok(), "its own name");
+    assert_eq!(found(&facade, "gu\u{200b}s").as_deref(), Some("U_GUS"));
+    let listed = || hidden_usernames(&facade).unwrap();
+    assert_eq!(listed(), [("U_GUS".to_string(), "gu\u{200b}s".to_string())]);
+    let mut gus = facade.make_value(USER_ACCOUNT).unwrap();
+    gus.set("userId", Value::string("U_GUS"));
+    gus.set("username", Value::string("gus"));
+    gus.update(&facade).unwrap();
+    assert!(listed().is_empty(), "renamed");
+}

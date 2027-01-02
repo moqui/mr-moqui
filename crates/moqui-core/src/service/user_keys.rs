@@ -1005,8 +1005,9 @@ fn revoke_held_key(
 
 /// `org.moqui.admin.IdentityServices.find#UsernameCollisions`: the accounts whose usernames give one canonical form
 /// (plans/archive/Sealed-Secrets.md §3.6, S7b), by form. Each such account signs in by its exact username until an
-/// administrator renames all but one of them; with none, every sign-in finds its account by the canonical form. Needs
-/// ADMIN_IDENTITY_VIEW.
+/// administrator renames all but one of them; with none, every sign-in finds its account by the canonical form. Beside
+/// them the accounts whose usernames have characters that are not seen ([`crate::user::canonical::hidden_usernames`]).
+/// Needs ADMIN_IDENTITY_VIEW.
 fn find_username_collisions(
     _parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -1016,25 +1017,29 @@ fn find_username_collisions(
     }
     let groups = crate::user::canonical::collisions(facade).map_err(LibError::from)?;
     let count = groups.len();
+    let listed = |accounts: Vec<(String, String)>| {
+        let accounts = accounts.into_iter().map(|(user_id, username)| {
+            let mut account = moqui_lib::object::ValueMap::default();
+            account.insert("userId".to_string(), Value::string(user_id));
+            account.insert("username".to_string(), Value::string(username));
+            Value::Map(account)
+        });
+        Value::List(accounts.collect())
+    };
     let list = groups
         .into_iter()
         .map(|(form, accounts)| {
             let mut group = moqui_lib::object::ValueMap::default();
             group.insert("canonicalUsername".to_string(), Value::string(form));
-            let accounts = accounts
-                .into_iter()
-                .map(|(user_id, username)| {
-                    let mut account = moqui_lib::object::ValueMap::default();
-                    account.insert("userId".to_string(), Value::string(user_id));
-                    account.insert("username".to_string(), Value::string(username));
-                    Value::Map(account)
-                })
-                .collect();
-            group.insert("accountList".to_string(), Value::List(accounts));
+            group.insert("accountList".to_string(), listed(accounts));
             Value::Map(group)
         })
         .collect();
+    let hidden = crate::user::canonical::hidden_usernames(facade).map_err(LibError::from)?;
+    let hidden_count = i64::try_from(hidden.len()).unwrap_or(i64::MAX);
     Ok(out([
+        ("hiddenList", listed(hidden)),
+        ("hiddenCount", Value::I64(hidden_count)),
         ("collisionList", Value::List(list)),
         ("collisionCount", Value::I64(i64::try_from(count).unwrap_or(i64::MAX))),
     ]))

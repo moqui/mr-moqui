@@ -161,11 +161,16 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The accounts whose usernames give one canonical form (Unicode NFKC, trimmed, case folded;
             plans/archive/Sealed-Secrets.md §3.6), by form: data loaded before the form was kept. Every sign-in finds an account by
             its canonical form; an account of such a group keeps none and signs in by its exact username until an
-            administrator renames all but one of the group. Needs ADMIN_IDENTITY_VIEW.</description>
+            administrator renames all but one of the group. Also the accounts whose usernames have characters that are
+            not seen (hiddenList), which no new or changed username may have, for an administrator to rename; they sign in
+            as before. Needs ADMIN_IDENTITY_VIEW.</description>
         <out-parameters>
             <parameter name="collisionList" type="List"><description>Each with canonicalUsername and accountList (userId,
                 username)</description></parameter>
             <parameter name="collisionCount" type="Integer"/>
+            <parameter name="hiddenList" type="List"><description>Each with userId and username, those of a data load
+                after the server's start left out until its next start</description></parameter>
+            <parameter name="hiddenCount" type="Integer"/>
         </out-parameters>
     </service>
     <service verb="fill" noun="CanonicalUsernames" type="rust" location="moqui_core::service::user_keys::fill_canonical_usernames"
