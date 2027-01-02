@@ -187,7 +187,8 @@
         // the documents the user wrote in lately, each with the timer that ends it
         written: new Map(),
         // the dialogs on the page
-        dialogs: new Set(),
+        // reactive, so what lies over an open dialog goes back under when it closes
+        dialogs: root.Vue && root.Vue.shallowReactive ? root.Vue.shallowReactive(new Set()) : new Set(),
         // the documents edited together that were closed here, each with when
         leftAt: new Map(),
         // what was typed in forms that are being made again (keep); the load of the client's own that makes them again (keepWhile), what
@@ -226,7 +227,7 @@
         now: () => Date.now(),
         random: () => Math.random(),
         state: reactive({ on: false, notice: null, postponed: false, lists: 0, conflicts: [], lost: [], once: [], conflictShow: false, overDialog: false,
-            people: [], peopleOpen: false, peopleOver: false, chipsOver: false, changer: "" }),
+            people: [], peopleOpen: false, peopleOver: false, changer: "" }),
 
         // ---- the tab ----
 
@@ -597,6 +598,8 @@
         showPeople(open) {
             const state = watch.state;
             state.peopleOpen = open;
+            // pressed on its chip over a dialog, it opens over that
+            state.peopleOver = open && watch.anyDialog();
             watch.drawPeople();
         },
         drawPeople() {
@@ -2565,15 +2568,20 @@
                 const text = people === 1 ? this.t("1 other here") : people ? this.t("${n} others here") : agents === 1 ? this.t("1 agent here") : agents ? this.t("${n} agents here") : "";
                 return text.replace("${n}", String(people || agents));
             },
+            dialog() { return watch.anyDialog(); },
+            // the people chip opens the window where Edit together is, so the chips lie over a dialog with a form that may be
+            together() { return !!moqui.together && Object.values(moqui.together.state.rooms).some((room) => room.can); },
             shown() { return !!this.s.notice && !this.s.postponed && (!!this.target || this.bar); },
             decided() { return this.s.conflicts.every((item) => item.choice); }
         },
+        // the next dialog opens over the window
+        watch: { dialog(isOpen) { if (!isOpen) this.s.peopleOver = false; } },
         template:
             '<div class="m-watch-layer">' +
                 '<teleport :to="target || \'body\'" :disabled="!target"><m-watch-notice v-if="shown" :class="{ \'m-watch-bar\': !target, \'m-watch-bar--over\': s.overDialog }"></m-watch-notice></teleport>' +
-                '<teleport :to="peopleTarget || \'body\'" :disabled="!peopleTarget"><m-watch-people v-if="peopleShown" :bar="!peopleTarget" :class="{ \'m-watch-bar\': !peopleTarget }"></m-watch-people></teleport>' +
+                '<teleport :to="peopleTarget || \'body\'" :disabled="!peopleTarget"><m-watch-people v-if="peopleShown" :bar="!peopleTarget" :class="{ \'m-watch-bar\': !peopleTarget, \'m-watch-bar--over\': s.peopleOver && dialog }"></m-watch-people></teleport>' +
                 // there from the start and empty, as a screen reader may not say a region that comes with its text
-                '<div class="m-watch-chips" :class="{ \'m-watch-chips--over\': s.chipsOver }" role="status">' +
+                '<div class="m-watch-chips" :class="{ \'m-watch-chips--over\': dialog && together }" role="status">' +
                     '<q-btn v-if="peopleChip && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleChip" @click="people"></q-btn>' +
                     '<q-btn v-if="s.notice && s.postponed" dense rounded unelevated no-caps color="primary" icon="sym_o_sync" class="q-px-sm" data-watch="again" :label="t(\'Page changed\')" @click="again"></q-btn>' +
                     '<q-btn v-if="s.lists" dense rounded unelevated no-caps color="primary" icon="refresh" class="q-px-sm" data-watch="lists" :label="t(\'Something changed: refresh\')" @click="refresh"></q-btn></div>' +

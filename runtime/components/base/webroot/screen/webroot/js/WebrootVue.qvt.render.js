@@ -20022,7 +20022,7 @@
               ]))
             }
         } },
-        "m-watch-layer": { hash: "4f00263a", make: function (Vue) {
+        "m-watch-layer": { hash: "9b702e8b", make: function (Vue) {
             const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementVNode: _createElementVNode, createVNode: _createVNode, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -20053,12 +20053,12 @@
                     ? (_openBlock(), _createBlock(_component_m_watch_people, {
                         key: 0,
                         bar: !_ctx.peopleTarget,
-                        class: _normalizeClass({ 'm-watch-bar': !_ctx.peopleTarget })
+                        class: _normalizeClass({ 'm-watch-bar': !_ctx.peopleTarget, 'm-watch-bar--over': _ctx.s.peopleOver && _ctx.dialog })
                       }, null, 8, ["bar", "class"]))
                     : _createCommentVNode("", true)
                 ], 8, ["to", "disabled"])),
                 _createElementVNode("div", {
-                  class: _normalizeClass(["m-watch-chips", { 'm-watch-chips--over': _ctx.s.chipsOver }]),
+                  class: _normalizeClass(["m-watch-chips", { 'm-watch-chips--over': _ctx.dialog && _ctx.together }]),
                   role: "status"
                 }, [
                   (_ctx.peopleChip && !_ctx.s.peopleOpen)

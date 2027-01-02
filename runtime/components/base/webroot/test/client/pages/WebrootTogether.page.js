@@ -108,20 +108,11 @@ test("a form others share is offered, and what was typed before is taken along o
     await until("the dialog closed", () => !$("[data-conflict=name]"));
 });
 
-test("folded, the window is a chip, which lies over a dialog with a form that may be edited together", async () => {
-    const chips = $(".m-watch-chips");
-    const { anyDialog } = watch;
+// over a dialog: WebrootTogetherDialog.spec.js
+test("folded, the window is a chip", async () => {
     watch.showPeople(false);
     await settle();
     assert.ok(button("people"));
-    watch.anyDialog = () => true;
-    together.draw();
-    await settle();
-    assert.ok(chips.classList.contains("m-watch-chips--over"));
-    watch.anyDialog = anyDialog;
-    together.draw();
-    await settle();
-    assert.ok(!chips.classList.contains("m-watch-chips--over"));
     await press("people");
 });
 
