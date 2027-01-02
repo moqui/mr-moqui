@@ -252,6 +252,8 @@ along with this software (see the LICENSE.md file). If not, see
                 ec.message.addError(ec.resource.expand('A chunk other than the last is at least ${bytes} bytes', '', {bytes: minChunk})); return }
             const now = ec.user.nowTimestamp
             if (!row) {
+                // the user's account locked, so new uploads that start at once are counted one after another
+                ec.entity.find('moqui.security.UserAccount').condition('userId', userId).selectField('userId').forUpdate(true).disableAuthz().one()
                 // what the user has open: a new upload past the limits waits for one to finish or expire
                 const open = Array.from(ec.entity.find(UPLOAD).condition('userId', userId).condition(ec.entity.conditionFactory.makeCondition('completedDate', 'is-null', null))
                         .selectField('totalSize').disableAuthz().list())
