@@ -2707,10 +2707,19 @@ impl Session {
     fn focus_field_in_scope(&self, form: Option<&str>) -> Option<usize> {
         let at = |info: &forms::FormInfo| {
             let field = &info.focus_field;
-            self.focus.iter().position(|item| !field.is_empty() && item.node == *field)
+            self.focus
+                .iter()
+                .position(|item| !field.is_empty() && item.node == *field)
         };
         let own = form.and_then(|form| self.index.forms.get(form)).and_then(at);
-        own.or_else(|| self.index.forms.values().filter(|info| !info.list_row).filter_map(at).min())
+        own.or_else(|| {
+            self.index
+                .forms
+                .values()
+                .filter(|info| !info.list_row)
+                .filter_map(at)
+                .min()
+        })
     }
 
     /// A keep-open dialog's next entry: the focus on the form's `focus-field`, or the screen's, when it is in the scope, else on
