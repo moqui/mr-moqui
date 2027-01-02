@@ -249,6 +249,39 @@ fn a_page_the_user_does_not_have_is_refused_in_plain_words() {
     assert_eq!(model_from(&output).err(), Some(LinkError::Remote(NOT_YOUR_PAGE.into())));
 }
 
+/// A link's transition that answers nothing (`type="none"`) did its work: the screen shown loads again. The transition is not
+/// asked for as a screen, which a transition of method post refuses.
+#[test]
+fn a_transition_that_answers_nothing_stays_on_the_screen() {
+    let output = |status: u16, kind: &str, body: &str| RenderOutput {
+        status,
+        headers: vec![("Content-Type".into(), kind.into())],
+        body: body.as_bytes().to_vec(),
+    };
+    let fields = BTreeMap::from([("id".to_string(), "1".to_string())]);
+    let outcome = |output: &RenderOutput| transition_outcome("/apps/x/markRead", &fields, output).unwrap();
+    for (status, kind) in [(200, "text/html"), (204, "")] {
+        let none = outcome(&output(status, kind, ""));
+        assert_eq!(none.screen_url, "", "{status}");
+        assert_eq!(none.messages, Messages::default());
+    }
+    // what its actions said is shown
+    let said = outcome(&output(
+        200,
+        "application/json",
+        r#"{"messageInfos":[{"message":"Marked as read","type":"success"}],"messages":"Marked as read"}"#,
+    ));
+    assert_eq!(
+        (said.screen_url.as_str(), &said.messages.info[..]),
+        ("", &["Marked as read".to_string()][..])
+    );
+    // a screen in its answer is that screen, with what was posted
+    assert_eq!(
+        outcome(&output(200, "text/html", "<p>x</p>")).screen_url,
+        "/apps/x/markRead?id=1"
+    );
+}
+
 #[test]
 fn a_failed_transition_is_never_a_navigation_and_keeps_its_errors() {
     let output = |status: u16, body: &str| RenderOutput {

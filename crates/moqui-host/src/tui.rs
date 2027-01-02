@@ -1270,11 +1270,13 @@ fn transition_outcome(
         return outcome_from(output);
     }
     check_status(output)?;
-    // A plain text answer (a click-to-edit text's transition sends the new text) did its work and has no screen: the
-    // current one loads again.
-    if output
-        .header("Content-Type")
-        .is_some_and(|kind| kind.trim_start().starts_with("text/plain"))
+    // An answer with nothing (a `type="none"` response of actions that said nothing), or a plain text one (a click-to-edit
+    // text's transition sends the new text), did its work and has no screen: the current one loads again.
+    let is_empty = (200..300).contains(&output.status) && trimmed.is_empty();
+    if is_empty
+        || output
+            .header("Content-Type")
+            .is_some_and(|kind| kind.trim_start().starts_with("text/plain"))
     {
         return Ok(TransitionOutcome {
             screen_url: String::new(),
