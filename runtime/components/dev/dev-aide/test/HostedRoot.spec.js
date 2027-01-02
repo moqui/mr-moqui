@@ -276,7 +276,7 @@ feature("a Save over a file the branch moved past is a conflict with the branch'
     }
 })
 
-feature("the terminal's Save of a hosted root's file commits with the message its form gives, kept through a conflict", {
+feature("the terminal's Save of a hosted root's file commits with the message its form gives, kept through a conflict and a refusal", {
     when() {
         const tui = () => ec.screen.makeTest().rootScreen("component://dev-aide/screen/DevAide.xml")
         const save = fields => tui().render("WorkspaceTui/saveFile", {rootId, path: "README.md", ...fields}, "post")
@@ -289,10 +289,15 @@ feature("the terminal's Save of a hosted root's file commits with the message it
         // the branch moved past the text read first
         save({baseHash: opened.hash, fileText: opened.text + "Mine again.\n", commitMessage: "Say it my way"})
         const moved = top()
+        // what is refused otherwise than for a conflict keeps the text and its message too
+        asSystem(() => call(GIT + "store#GitBranchRule", {repositoryId: REPO, refPattern: "main", requireMergeRequest: "Y"}))
+        const refused = save({overDisk: "true"})
+        asSystem(() => ec.entity.find("moqui.resource.GitBranchRule").condition("repositoryId", REPO).deleteAll())
         const over = save({overDisk: "true"})
         const page = String(tui().renderMode("tui").render("WorkspaceTui", {rootId, path: "README.md"}, null).output)
         return {
             errors: [named, over].flatMap(one => Array.from(one.errorMessages)),
+            refusal: Array.from(refused.errorMessages).join(),
             first,
             moved,
             last: top(),
@@ -300,8 +305,9 @@ feature("the terminal's Save of a hosted root's file commits with the message it
             page
         }
     },
-    then({errors, first, moved, last, text, page}) {
+    then({errors, refusal, first, moved, last, text, page}) {
         errors.join() == ""
+        refusal.includes("protected")
         first == "Name it"
         moved == "Name it"
         last == "Say it my way"

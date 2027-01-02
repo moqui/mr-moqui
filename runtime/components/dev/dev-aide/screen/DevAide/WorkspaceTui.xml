@@ -125,7 +125,6 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             }
             if (ready) {
-                ec.web.sessionAttributes.remove(conflictKey)
                 const out = ec.service.sync().name('org.moqui.devaide.WorkspaceServices.save#File').parameters({rootId: rootId, path: path,
                     text: String(text ?? ''), baseHash: String(base || ''), message: commitMessage}).call() || {}
                 if (!ec.message.hasError() && out.conflict) {
@@ -133,6 +132,8 @@ along with this software (see the LICENSE.md file). If not, see
                         diskHash: out.diskHash || '', diskText: out.diskText || '', commitMessage: commitMessage})
                     ec.message.addMessage(path + ' ' + ec.l10n.localize('changed on disk since it was opened: compare them below'), 'warning')
                 } else if (!ec.message.hasError()) {
+                    // a save refused for another reason leaves the text a conflict kept
+                    ec.web.sessionAttributes.remove(conflictKey)
                     const files = Array.from((out.reload && out.reload.files) || [])
                     const problems = Array.from(out.problems || [])
                     const summary = files.map((file) => file.summary).filter((one) => one).join('; ')
