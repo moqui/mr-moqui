@@ -551,7 +551,9 @@ run until it answers (five tries), so a stop or a failed read loses nothing.
   event; a kept page that holds one is written again without it. A room's `expired` push and its feed's marker (a change
   with no `eventSeq`, `{cause: 'expired', before}`) delete what they name, with the room's kept timeline, room view and
   room answers and the kept room lists (built from the rows again offline). A view-once message opened by anyone loses
-  what could open it on the disk, and its room's feed reads it again. The store runs with `secure_delete`, so a deleted
+  what could open it on the disk, and its room's feed reads it again. Of a room with a message timer the store keeps the
+  room list and the room's fields without the first words of its last message, and the list offline says Disappearing
+  message there. The store runs with `secure_delete`, so a deleted
   row's bytes do not stay in the file.
 - **The store's schema before 0.1.0:** there are no migrations; a change raises `SCHEMA_REV` (`PRAGMA application_id`).
   A store of an earlier revision is made again when it opens: its outbox, drafts and chunked uploads are copied across

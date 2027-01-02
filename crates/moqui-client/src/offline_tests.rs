@@ -706,6 +706,44 @@ fn a_room_view_and_the_room_list_answer_offline_from_the_rows() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The words of a last message are kept but of a room whose messages disappear, in the rows, the room's fields and the
+/// whole answers.
+#[test]
+fn a_room_with_a_message_timer_is_kept_without_its_last_words() {
+    let (store, dir) = store("timed-words");
+    let last = |text: &str| json!({ "eventSeq": 3, "sentDate": 300, "snippet": text });
+    let list = json!({ "roomList": [
+        { "chatRoomId": "R1", "messageTimerSeconds": 3600, "lastMessage": last("for an hour") },
+        { "chatRoomId": "R2", "messageTimerSeconds": null, "lastMessage": last("to stay") }] });
+    let rooms = "/apps/BasicComms/Chat/rooms";
+    // the whole list as rows, and a filtered one kept whole only
+    for query in ["", "filter=unread"] {
+        keep(&store, Kind::Rooms, rooms, query, list.to_string().as_bytes());
+        let kept = offline(&store, Kind::Rooms, rooms, query).unwrap();
+        let of = |id: &str| {
+            let rows = kept["roomList"].as_array().unwrap();
+            rows.iter().find(|row| row["chatRoomId"] == id).unwrap()["lastMessage"].clone()
+        };
+        assert_eq!((&of("R1")["eventSeq"], &of("R1")["snippet"]), (&json!(3), &Value::Null));
+        assert_eq!(of("R2")["snippet"], "to stay");
+    }
+    let (room, query) = ("/apps/BasicComms/Chat/room", "chatRoomId=R1");
+    let fields = json!({ "room": { "chatRoomId": "R1", "messageTimerSeconds": 3600, "lastMessageSeq": 3,
+        "lastMessageSnippet": "for an hour" }, "member": {} });
+    keep(&store, Kind::Room, room, query, fields.to_string().as_bytes());
+    let whole = offline(&store, Kind::Room, room, query).unwrap();
+    for kept in [&whole["room"], &super::room_meta(&store, "R1")["room"]] {
+        assert_eq!(
+            (&kept["lastMessageSeq"], &kept["lastMessageSnippet"]),
+            (&json!(3), &Value::Null)
+        );
+    }
+    assert_eq!(super::newest_seq(&store, "R1"), Some(3));
+    assert_eq!(super::newest_seq(&store, "R9"), None);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 const COMPOSE: &str = "/apps/BasicComms/Inbox/Compose/composeData";
 
 /// The new message's `composeData`, kept as the mirror keeps it: two identities of account A, and the internal one.

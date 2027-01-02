@@ -100,7 +100,21 @@ fn a_pushed_message_joins_the_timeline_and_counts_once() {
         json!({ "eventSeq": 5, "type": "message", "senderUserId": ME, "sentDate": 50 }),
     );
     assert_eq!(room(&store)["unreadCount"], json!(1));
-    // read on another device
+    // read on another device, part of the way: the count waits for the server's list
+    push(
+        &store,
+        "chatUser:ME",
+        json!({ "kind": "read", "chatRoomId": "R1", "lastReadEventSeq": 3 }),
+    );
+    let row = room(&store);
+    assert_eq!(
+        (row["unreadCount"].clone(), row["lastReadEventSeq"].clone()),
+        (json!(1), json!(3))
+    );
+    assert!(store
+        .sync_cursor(&format!("{}list", crate::sync::feeds::PENDING))
+        .is_some());
+    // and all of it
     push(
         &store,
         "chatUser:ME",

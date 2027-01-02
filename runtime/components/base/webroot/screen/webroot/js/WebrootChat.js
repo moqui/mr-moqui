@@ -1731,7 +1731,10 @@
             if (!room.isMember) return tr("Public room: not joined");
             if (!last) return room.topic || tr("No messages yet");
             const who = last.senderUserId === meUserId ? tr("You") : String(last.senderName || "").split(" ")[0];
-            const text = last.encrypted ? tr("Encrypted message") : last.redacted || !last.snippet ? tr("Message removed") : last.snippet;
+            // the apps keep a room's list offline without the last words where messages disappear (moqui-client offline.rs)
+            const unkept = !last.snippet && !last.redacted && !last.hidden && Number(room.messageTimerSeconds) > 0;
+            const text = last.encrypted ? tr("Encrypted message") : unkept ? tr("Disappearing message")
+                : last.redacted || !last.snippet ? tr("Message removed") : last.snippet;
             return room.roomTypeEnumId === "CrtDirect" && last.senderUserId !== meUserId && room.otherUserId ? text : (who ? who + ": " : "") + text;
         },
         // ---- the new-chat pickers (Chat's New direct message, the chat panel's New message, the phone home's Start chat) ----

@@ -37,7 +37,10 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::{json, Value};
 
 use super::{note_pending, Run, LIMIT, MAIL_CURSOR, MAX_PAGES, UNSUPPORTED};
-use crate::offline::{self, folder_meta_query, kept_object, mail_base, number, put_object, FOLDER_META, THREAD_META};
+use crate::offline::{
+    self, folder_meta_query, forget_mail_thread_pages, kept_object, mail_base, number, put_object, FOLDER_META,
+    THREAD_META,
+};
 use crate::store::{MailMessage, MailThread, Store, SyncCursor};
 use crate::sync::mirror::{encode, Ended};
 
@@ -235,11 +238,17 @@ fn fold_change(store: &Store, folders: &HashMap<String, String>, change: &Value)
                     .map_err(|err| err.to_string())?;
             }
         }
-        return store
+        store
             .remove_answer(THREAD_META, &format!("thread={key}"))
-            .map_err(|err| err.to_string());
+            .map_err(|err| err.to_string())?;
+        // the answers kept whole hold what was deleted
+        return forget_mail_thread_pages(store, thread_id);
     }
-    for removed in change["removedMessageIds"].as_array().into_iter().flatten() {
+    let removed_ids = change["removedMessageIds"].as_array();
+    if removed_ids.is_some_and(|ids| !ids.is_empty()) {
+        forget_mail_thread_pages(store, thread_id)?;
+    }
+    for removed in removed_ids.into_iter().flatten() {
         if let Some(id) = id_of(removed) {
             let id = format!("email:{id}");
             store.remove_mail_message(&id).map_err(|err| err.to_string())?;

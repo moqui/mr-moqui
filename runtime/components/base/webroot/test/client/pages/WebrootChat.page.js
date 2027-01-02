@@ -1021,6 +1021,7 @@ test("the shared list helpers: times in the user's zone by calendar day, the roo
     assert.equal(chat.roomSnippet({ isMember: true, roomTypeEnumId: "CrtPrivate", lastMessage: last }, "ann"), "Bob: hello");
     assert.equal(chat.roomSnippet({ isMember: true, roomTypeEnumId: "CrtDirect", otherUserId: "bob", lastMessage: last }, "ann"), "hello");
     assert.equal(chat.roomSnippet({ isMember: true, roomTypeEnumId: "CrtDirect", otherUserId: "bob", lastMessage: Object.assign({}, last, { senderUserId: "ann" }) }, "ann"), "You: hello");
+    assert.equal(chat.roomSnippet({ isMember: true, roomTypeEnumId: "CrtPrivate", messageTimerSeconds: 3600, lastMessage: Object.assign({}, last, { snippet: null }) }, "ann"), "Bob: Disappearing message", "as the apps keep it offline");
     assert.equal(chat.roomSnippet({ isMember: false }, "ann"), "Public room: not joined");
     assert.deepEqual(chat.countsOf({ isMember: false, unreadCount: 3 }), { unread: 0, mentions: 0 });
     assert.deepEqual(chat.countsOf({ isMember: true, chatRoomId: "NONE", unreadCount: 3, mentionCount: 1 }), { unread: 3, mentions: 1 });

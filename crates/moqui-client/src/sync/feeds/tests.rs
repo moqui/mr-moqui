@@ -573,6 +573,15 @@ fn the_mail_feed_makes_a_thread_match_the_server() {
             row: "{}".to_string(),
         }])
         .unwrap();
+        // whole answers: of the deleted thread, a list, and of a thread nothing happened to
+        for (path, query) in [
+            ("thread", "store=email&threadId=T9"),
+            ("threads", "view=inbox&searchText=x"),
+            ("thread", "store=email&threadId=T7"),
+        ] {
+            let path = format!("{MAIL}/{path}");
+            kept.put_answer(&path, query, "application/json", b"{}").unwrap();
+        }
         kept.set_sync_seq(CHAT_CURSOR, 0).unwrap();
         kept.set_sync_seq(MAIL_CURSOR, 5).unwrap();
     }
@@ -618,6 +627,9 @@ fn the_mail_feed_makes_a_thread_match_the_server() {
     assert!(row["recipientList"].is_null(), "M4 never inherits T1's recipients");
     assert_eq!(row["snippet"], "newest");
     assert!(kept.mail_threads_of("email:T9").is_empty());
+    let whole = |path: &str, query: &str| kept.answer(&format!("{MAIL}/{path}"), query).is_some();
+    assert!(!whole("thread", "store=email&threadId=T9") && !whole("threads", "view=inbox&searchText=x"));
+    assert!(whole("thread", "store=email&threadId=T7"));
     assert_eq!(kept.sync_seq(MAIL_CURSOR), Some(7));
     drop(kept);
     let _ = std::fs::remove_dir_all(&dir);

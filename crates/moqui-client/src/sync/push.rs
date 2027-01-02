@@ -523,9 +523,20 @@ fn new_message(store: &Store, me: &str, room: &str, seq: i64, event: &Value) -> 
     store.put_chat_room(&kept).map_err(|err| err.to_string())
 }
 
-/// The room read up to `last_read` (none: all of it) here or on another device, or by a mark-read waiting in the outbox:
-/// no unread or mentions.
-pub(crate) fn read_room(store: &Store, room: &str, last_read: Value) -> Result<(), String> {
+/// The room read here, by a mark-read that waits in the outbox: no unread or mentions. The server's own marker comes once
+/// it has it.
+pub(crate) fn read_here(store: &Store, room: &str, last_read: Value) -> Result<(), String> {
+    mark_read(store, room, last_read, true)
+}
+
+/// The room read up to `last_read` (none: all of it) as the server pushes it, here or on another device: no unread or
+/// mentions when that is its last message; read part of the way, the room list is to be read again, as the server counts
+/// the rest.
+fn read_room(store: &Store, room: &str, last_read: Value) -> Result<(), String> {
+    mark_read(store, room, last_read, false)
+}
+
+fn mark_read(store: &Store, room: &str, last_read: Value, is_all: bool) -> Result<(), String> {
     crate::offline::note_read(store, room, &last_read)?;
     let Some(mut kept) = store.chat_room(room) else {
         return Ok(());
@@ -533,11 +544,16 @@ pub(crate) fn read_room(store: &Store, room: &str, last_read: Value) -> Result<(
     let Ok(mut row) = serde_json::from_str::<Value>(&kept.row) else {
         return Ok(());
     };
+    let read = number(&last_read);
     if !last_read.is_null() {
         row["lastReadEventSeq"] = last_read;
     }
-    row["unreadCount"] = json!(0);
-    row["mentionCount"] = json!(0);
+    if is_all || read.is_none_or(|read| read >= number(&row["lastMessage"]["eventSeq"]).unwrap_or(0)) {
+        row["unreadCount"] = json!(0);
+        row["mentionCount"] = json!(0);
+    } else {
+        super::feeds::note_pending(store, "list")?;
+    }
     kept.row = row.to_string();
     store.put_chat_room(&kept).map_err(|err| err.to_string())
 }

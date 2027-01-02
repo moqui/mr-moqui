@@ -38,7 +38,8 @@
 //! - A disappearing message (its `expireDate`, plans/archive/Comms-Messaging.md phase 16) is never answered once due: a chat
 //!   answer sweeps the due rows first ([`sweep_expired`], which drops the room's kept `timeline` and `roomView` answers
 //!   too), and a kept answer is given less its due events. The pushes and the feeds remove what the server says went
-//!   ([`expire_room`]).
+//!   ([`expire_room`]). The first words of the last message that the server lists with such a room are not kept
+//!   (`drop_timed_words`).
 //! - `composeData` ([`compose_answer`]): the kept answer of the same query, else built as `get#ComposeData` answers
 //!   (BasicComms' and BOSS's, the same for email) from the new message's (no parameters, which the mirror reads; else
 //!   the identities of any kept `composeData`) and the rows: a reply or forward from the kept message it answers, a
@@ -206,7 +207,19 @@ pub fn keep(store: &Store, kind: Kind, bare: &str, query: &str, body: &[u8]) {
     {
         return;
     }
-    if let Err(err) = store.put_answer(bare, &kept_query(kind, query), "application/json", body) {
+    let mut json = serde_json::from_slice::<Value>(body).ok();
+    // the last message's words of a room whose messages disappear are not kept: nothing here says when they are due
+    let is_chat = matches!(
+        kind,
+        Kind::ChatData | Kind::Rooms | Kind::RoomView | Kind::Room | Kind::Timeline
+    );
+    let dropped = is_chat && json.as_mut().is_some_and(drop_timed_words);
+    let without = json
+        .as_ref()
+        .filter(|_| dropped)
+        .map(|json| json.to_string().into_bytes());
+    let whole = without.as_deref().unwrap_or(body);
+    if let Err(err) = store.put_answer(bare, &kept_query(kind, query), "application/json", whole) {
         tracing::warn!("The answer of {bare} was not kept: {err}");
     }
     if kind == Kind::Compose {
@@ -215,7 +228,7 @@ pub fn keep(store: &Store, kind: Kind, bare: &str, query: &str, body: &[u8]) {
     if matches!(kind, Kind::Shell | Kind::Compose | Kind::Layouts) {
         return;
     }
-    let Ok(json) = serde_json::from_slice::<Value>(body) else {
+    let Some(json) = json else {
         tracing::warn!("The answer of {bare} is not JSON; kept whole only");
         return;
     };
@@ -333,6 +346,25 @@ pub(crate) fn sweep_expired(store: &Store, now_ms: i64) -> Vec<String> {
     rooms
 }
 
+/// Take the first words of the last message out of each room of a chat answer whose messages disappear: the rows of a
+/// room list (`lastMessage.snippet`) and a room's fields (`lastMessageSnippet`). Whether any were there.
+fn drop_timed_words(json: &mut Value) -> bool {
+    let timed = |room: &Value| number(&room["messageTimerSeconds"]).is_some_and(|seconds| seconds > 0);
+    let drop = |words: Option<&mut Value>| words.is_some_and(|words| !words.take().is_null());
+    let mut dropped = false;
+    if let Some(rooms) = json.get_mut("roomList").and_then(Value::as_array_mut) {
+        for room in rooms.iter_mut().filter(|room| timed(room)) {
+            dropped |= drop(room.pointer_mut("/lastMessage/snippet"));
+        }
+    }
+    for pointer in ["/room", "/timeline/room"] {
+        if let Some(room) = json.pointer_mut(pointer).filter(|room| timed(room)) {
+            dropped |= drop(room.get_mut("lastMessageSnippet"));
+        }
+    }
+    dropped
+}
+
 /// The server says events of `room` went (its `expired` push, or the marker of its changes feed): those of `seqs`, and
 /// every one due by `before`, with the room's kept pages. Gives how many were kept here.
 ///
@@ -366,6 +398,39 @@ pub(crate) fn forget_room_pages(store: &Store, room: &str) -> Result<(), String>
         })
         .map(|_| ())
         .map_err(|err| err.to_string())
+}
+
+/// The kept whole answers of a mail thread of the server's own mail (`thread`, under any comms app's path) and the kept
+/// thread lists (`threads`), which may show what was deleted; offline they are built from the rows again.
+///
+/// # Errors
+///
+/// Returns an error when an answer cannot be removed.
+pub(crate) fn forget_mail_thread_pages(store: &Store, thread_id: &str) -> Result<(), String> {
+    store
+        .remove_answers("/", |key| {
+            let Some((path, query)) = key.split_once('?') else {
+                return false;
+            };
+            if path.ends_with("/Inbox/Mail/thread") {
+                let params = Params::of(query);
+                return params.text("threadId") == Some(thread_id)
+                    && params.text("store").unwrap_or("email") == "email";
+            }
+            path.ends_with("/Inbox/Mail/threads")
+        })
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+/// The newest event the store knows of `room`, by the server's room list and the timeline kept up with pushes: none
+/// when it has neither.
+pub fn newest_seq(store: &Store, room: &str) -> Option<i64> {
+    let listed = store.chat_room(room).map(|kept| {
+        let row = serde_json::from_str::<Value>(&kept.row).unwrap_or(Value::Null);
+        kept.last_seq.max(number(&row["lastEventSeq"]).unwrap_or(0))
+    });
+    listed.max(store.chat_head(room, None)).filter(|seq| *seq > 0)
 }
 
 /// A timeline or room view answer less its events due by `now_ms`.

@@ -1146,7 +1146,7 @@ pub(crate) fn add(store: &Store, mut op: OutboxOp) -> Result<(OutboxOp, bool), S
             store.outbox_add(&op)?;
             let payload = payload_of(&op);
             let applied = match op.kind.as_str() {
-                CHAT_READ => super::push::read_room(store, &op.target, payload["lastReadEventSeq"].clone()),
+                CHAT_READ => super::push::read_here(store, &op.target, payload["lastReadEventSeq"].clone()),
                 MAIL_STATE => apply_mail_state(store, &payload),
                 _ => Ok(()),
             };
