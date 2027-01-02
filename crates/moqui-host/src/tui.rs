@@ -1447,8 +1447,16 @@ fn model_from(output: &RenderOutput) -> Result<ScreenModel, LinkError> {
         tracing::warn!("Terminal page refused: {}", snippet(&output.body_text()));
         return Err(LinkError::Remote(NOT_YOUR_PAGE.into()));
     }
-    check_status(output)?;
     let text = output.body_text();
+    if output.status >= 400 && output.status != 401 {
+        // what the JSON answer says, in words. Assist reads the text of `check_status`, which keeps the answer as it came
+        let said = serde_json::from_str(&text).map(|value| outcome_of(&value).messages.errors.join("; "));
+        if let Some(said) = said.ok().filter(|said| !said.trim().is_empty()) {
+            tracing::warn!("Terminal page failed: HTTP {}: {}", output.status, snippet(&text));
+            return Err(LinkError::Remote(said));
+        }
+    }
+    check_status(output)?;
     let mut model =
         ScreenModel::from_json(&text).map_err(|err| LinkError::Remote(format!("{err}: {}", snippet(&text))))?;
     if tab_ask().is_some() {
