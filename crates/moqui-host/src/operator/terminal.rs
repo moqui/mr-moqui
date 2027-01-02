@@ -297,7 +297,7 @@ fn wait_before_retry(keeper: &Keeper) {
             said = true;
         }
         // the status rounds the wait down to the millisecond: a little past it, so the next attempt is taken
-        std::thread::sleep(std::time::Duration::from_millis(wait + 20));
+        crate::echo::wait_quietly(std::time::Duration::from_millis(wait + 20));
     }
 }
 
