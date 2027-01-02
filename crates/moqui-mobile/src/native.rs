@@ -458,20 +458,19 @@ pub(crate) fn decline_call(dir: &Path, id: &str, account: &str) -> String {
 /// The shell's page went with its renderer (`MainActivity.onRendererGone`): whether it had a call to leave
 /// ([`leave_lost`]). Before the activity is made again, whose new page would have the legs forgotten.
 pub(crate) fn renderer_gone() -> bool {
-    host().is_some_and(|host| moqui_lib::sync::lock(&host.legs).renderer_gone())
+    host().is_some_and(|host| host.legs(calls::Legs::renderer_gone))
 }
 
-/// Leave the calls of a page whose renderer went, on their account's server: what happened, for the log.
+/// Leave the calls of a page whose renderer went, or of a process that ended, on their account's server: what happened,
+/// for the log.
 pub(crate) fn leave_lost(dir: &Path) -> String {
-    let lost = host()
-        .map(|host| moqui_lib::sync::lock(&host.legs).take_lost())
-        .unwrap_or_default();
+    let lost = host().map(|host| host.legs(calls::Legs::take_lost)).unwrap_or_default();
     if lost.is_empty() {
         return "no call to leave".to_string();
     }
     let done = leave_legs(dir, &lost);
     if let Some(host) = host() {
-        moqui_lib::sync::lock(&host.legs).all_left();
+        host.legs(calls::Legs::all_left);
     }
     done
 }
@@ -483,7 +482,7 @@ pub(crate) fn await_leave(path: &str, body: &[u8]) {
         return;
     };
     let until = std::time::Instant::now() + LEAVE + Duration::from_secs(1);
-    while moqui_lib::sync::lock(&host.legs).comes_back(&call) && std::time::Instant::now() < until {
+    while host.legs(|legs| legs.comes_back(&call)) && std::time::Instant::now() < until {
         std::thread::sleep(Duration::from_millis(50));
     }
 }

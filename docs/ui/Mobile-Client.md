@@ -442,9 +442,11 @@ and at the start screen Back leaves the app.
   once. The leave has five seconds, and a person who comes back is not put out by it: a leave not sent yet is dropped as
   they join again, the join waits for one on its way (`native::await_leave`), and it names the lost page's connection
   (`generation`, from the socket's `joined`), so the server refuses one that comes after the next page's. A second
-  within a minute ends the activity, after the same. When Android ends the app's whole process nothing is left to say
-  so: the others wait for the server's timeout ([WebRTC](../interfaces/WebRTC.md)). Unhandled, the WebView ended the
-  app's whole process.
+  within a minute ends the activity, after the same. Unhandled, the WebView ended the app's whole process. When Android
+  ends that process nothing is left to say so, and the others wait for the server's timeout
+  ([WebRTC](../interfaces/WebRTC.md)) or the app's next start, whichever is first: the legs not left yet are kept in
+  `call-legs.json` of the client's directory (the ids of the call, the leg and the account and the connection's number,
+  no key; readable by the app alone), and the next start leaves them in the same way (`calls::Legs::of_last_process`).
 - **A page's request with a body** (`scheme_fetch`) is made on Tauri's blocking pool: reqwest's blocking client
   panics on an async runtime's thread, so until MT2 every such POST from the shell answered 500.
 - **Notifications:** the page bridge's `notify` shows a native notification (tauri-plugin-notification). Its `tag` (a

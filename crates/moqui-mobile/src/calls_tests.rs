@@ -210,6 +210,76 @@ fn the_legs_of_a_page_that_went_are_left_once() {
     assert!(!legs.renderer_gone());
 }
 
+/// Android ends the app's whole process in a call: the legs it had, kept in a file of the app's alone, are left by the
+/// next one, with the connection each had; a call the page left, and one the server was told of, is kept no more.
+#[test]
+fn the_legs_of_a_process_that_ended_are_left_by_the_next() {
+    let dir = std::env::temp_dir().join(format!("moqui-mobile-legs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = || std::fs::read_dir(&dir).unwrap().count();
+    let account = || Some("a".to_string());
+
+    let mut legs = Legs::of_last_process(&dir);
+    assert!(!legs.any_lost(), "no process before");
+    legs.keep(&dir).unwrap();
+    assert_eq!(files(), 0, "no call, no file");
+    legs.said("7", "joined", Some("L1"), account());
+    legs.bound("L1".to_string(), 3);
+    legs.said("8", "joined", Some("L2"), account());
+    legs.said("9", "joined", Some("L3"), account());
+    legs.said("9", "left", None, account());
+    legs.keep(&dir).unwrap();
+    assert_eq!(files(), 1);
+    let file = dir.join("call-legs.json");
+    let held: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        held,
+        json!([
+            {"call": "7", "leg": "L1", "account": "a", "generation": 3},
+            {"call": "8", "leg": "L2", "account": "a", "generation": null}
+        ]),
+        "ids alone, no key"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // the process ends here; the next one's page starts, and the person goes back to call 8 before its leave is sent
+    let mut next = Legs::of_last_process(&dir);
+    assert!(next.any_lost());
+    next.page_gone();
+    assert!(!next.comes_back("8"));
+    let lost = next.take_lost();
+    assert_eq!(lost.len(), 1);
+    next.keep(&dir).unwrap();
+    assert!(
+        Legs::of_last_process(&dir).any_lost(),
+        "kept while its leave is on its way"
+    );
+    let left = fake(vec![("a", Ok((200, json!({"reasonCode": null}))))]);
+    assert_eq!(leave(&asked("a"), &lost[0], &left), Declined::Told);
+    assert_eq!(
+        left.posted.borrow()[0].2,
+        "callSessionId=7&callLegId=L1&generation=3".to_string()
+    );
+    next.all_left();
+    next.keep(&dir).unwrap();
+    assert_eq!(files(), 0, "told: kept no more");
+
+    // a page that goes to another document leaves its own; a file that cannot be read is no call
+    next.said("7", "joined", Some("L1"), account());
+    next.keep(&dir).unwrap();
+    next.page_gone();
+    next.keep(&dir).unwrap();
+    assert_eq!(files(), 0);
+    std::fs::write(&file, "[{").unwrap();
+    assert!(!Legs::of_last_process(&dir).any_lost());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The person comes back to a call whose leave is slow: the join waits for it, one not sent yet is not sent, and one the
 /// server gets late names the connection of the page that went, not the one made since.
 #[test]
