@@ -393,7 +393,9 @@ feature("the overview and the support summary are a reader's; the summary's JSON
         // the operator reads the settings and the connections too
         const plain = as(users.operator, () => invoke(S + "get#SupportSummary", {})).summary
         const administrator = as(users.operator, () => invoke(S + "get#SupportSummary", {redacted: true})).summary
-        const inside = row => /\.(host|listenHost|mediaHost|allowedAddresses)$|File$/.test(row.settingKey)
+        const inside = row =>
+            /\.(host|listenHost|mediaHost|allowedAddresses)$|File$/.test(row.settingKey) ||
+            /^code\.server\.(worktreesDirectory|deviceHosts|observability|project\w+)$/.test(row.settingKey)
         return {
             overview,
             cards: Array.from(overview.cards || []),
@@ -460,6 +462,7 @@ feature("the overview and the support summary are a reader's; the summary's JSON
         redacted.settings.reason.length > 0
         // for one who reads the settings: a setting that names the server's inside is only set or not in the redacted JSON
         insideRows.length > 0
+        insideRows.some(row => row.settingKey === "code.server.observability")
         insideRows.every(row => row.internal && row.value == null)
         plain.redacted == false
         plain.instance.preparedBy != null

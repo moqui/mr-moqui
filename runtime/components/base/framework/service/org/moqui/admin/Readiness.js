@@ -1052,8 +1052,9 @@ const addressPattern = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
 const internalSetting = key =>
     /^protocol\.[a-z]+\.(host|listenHost|mediaHost|allowedAddresses)$/.test(String(key || "")) ||
     /File$/.test(String(key || "")) ||
-    // Agent Code's server settings: its directories and device hosts, and the project scripts, whose text can name paths
-    /^code\.server\.(\w*(Director(y|ies)|Hosts)|defaultProjectScripts|projectScriptOverrides)$/i.test(String(key || ""))
+    // Agent Code's server settings: its directories and device hosts, where its telemetry goes, and what is set for the
+    // projects (scripts, overrides), whose text can name them and their paths
+    /^code\.server\.(\w*(Director(y|ies)|Hosts)|observability|\w*project\w*)$/i.test(String(key || ""))
 function supportSummary(p) {
     requireOverview()
     const redacted = p.redacted === true || p.redacted === "true" || p.redacted === "Y"
