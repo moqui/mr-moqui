@@ -1,4 +1,4 @@
-// The framework's security proofs (moqui test-client framework --proofs), filed by OWASP ASVS 5.0.0 requirement:
+// The framework's security proofs (moqui test-client framework --proofs --serve), filed by OWASP ASVS 5.0.0 requirement:
 // docs/security/proofs/README.md. With --serve they run against the server test/client runs against, the framework
 // alone under the load test conf (the production conf with the tarpits off) with the users of test/ClientFixtures.spec.js
 // and the MCP server with its OAuth on (as test/client's suite has it, so the two share one server), and a stand-in for a
