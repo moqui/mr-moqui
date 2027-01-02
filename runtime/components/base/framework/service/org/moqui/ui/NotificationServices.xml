@@ -363,8 +363,10 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="send" noun="NotificationDigests" authenticate="anonymous-all" transaction-timeout="1800">
         <description>The daily digest (a ServiceJob): for each user who has the digest on for a topic
             (NotificationTopicUser.digest=Y, or NotificationTopic.digestDefault=Y and no user row that says N), one email
-            of their unviewed notifications on those topics sent in the last hours, that no email carried yet (neither the
-            immediate email of a topic the user gets by email, nor an earlier digest); each goes in one digest at most
+            of their unviewed notifications on those topics sent in the last hours, that no email carried yet, neither an earlier
+            digest nor an email of its own: one that went or may have gone is left out, and one that failed is taken
+            (NotificationMessageUser.emailOutcome). One whose email is still being sent waits for the next digest, which looks
+            back seven hours more for it; after six hours it counts as not sent. Each goes in one digest at most
             (NotificationMessageUser.digestDate). The job is hourly; a user is sent only in the hour of their
             NOTIFICATION_DIGEST_HOUR preference (0–23, missing means 6) in their time zone. A user who cannot be signed
             in (disabled, terminated) or has no email address is passed over; a failing user is logged and the others
@@ -391,24 +393,34 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of userRows) candidates.add(row.topic)
             if (!candidates.size) return
 
-            // each user's choices for the candidate topics, for the digest and the immediate email
+            // each user's choices for the candidate topics
             const choices = new Map()
             for (const row of Array.from(ec.entity.find('moqui.security.user.NotificationTopicUser')
                     .condition('topic', 'in', Array.from(candidates)).disableAuthz().list())) choices.set(row.topic + '\u0000' + row.userId, row)
-            const since = new Date(Date.now() - (hours || 24) * 3600000)
+            const cf = ec.entity.conditionFactory
+            const HOUR = 3600000, sinceMs = Date.now() - (hours || 24) * HOUR
             const rows = Array.from(ec.entity.find('moqui.security.user.NotificationMessageByUser')
                     .condition('topic', 'in', Array.from(candidates)).condition('viewedDate', null).condition('digestDate', null)
-                    .condition('emailMessageId', null).condition('sentDate', '>=', since)
-                    .selectField('notificationMessageId,userId,topic').orderBy('userId,sentDate').disableAuthz().list())
+                    .condition('sentDate', '>=', new Date(sinceMs - 7 * HOUR))
+                    .condition(cf.makeCondition([cf.makeCondition('emailOutcome', 'equals', null),
+                        cf.makeCondition('emailOutcome', 'in', ['failed', 'sending'])], 'or'))
+                    .selectField('notificationMessageId,userId,topic,sentDate,emailOutcome,emailMessageId').orderBy('userId,sentDate').disableAuthz().list())
+            // a stored email that failed may have been sent again since, from the mail queue
+            const failedIds = rows.filter((row) => row.emailOutcome && row.emailMessageId).map((row) => row.emailMessageId)
+            const sentSince = new Set(!failedIds.length ? [] : Array.from(ec.entity.find('moqui.basic.email.EmailMessage')
+                    .condition('emailMessageId', 'in', failedIds).condition(cf.makeCondition([cf.makeCondition('statusId', 'equals', 'ES_SENT'),
+                        cf.makeCondition('sendOutcome', 'equals', 'uncertain')], 'or'))
+                    .selectField('emailMessageId').disableAuthz().list()).map((message) => message.emailMessageId))
             const byUser = new Map()
             for (const row of rows) {
+                const at = Number(row.sentDate)
+                if (!row.emailOutcome && (row.emailMessageId || at < sinceMs)) continue
+                if (row.emailOutcome === 'sending' && at > Date.now() - 6 * HOUR) continue
+                if (row.emailMessageId && sentSince.has(row.emailMessageId)) continue
                 const topic = topics.get(row.topic)
                 const choice = choices.get(row.topic + '\u0000' + row.userId)
                 const digest = choice?.digest ? choice.digest === 'Y' : topic?.digestDefault === 'Y'
                 if (!digest) continue
-                // a topic the user gets by email at once was emailed already
-                const immediate = choice?.emailNotifications ? choice.emailNotifications === 'Y' : topic?.emailNotifications === 'Y'
-                if (immediate && topic?.emailTemplateId) continue
                 if (!byUser.has(row.userId)) byUser.set(row.userId, [])
                 byUser.get(row.userId).push(row.notificationMessageId)
             }
@@ -493,6 +505,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const rows = Array.from(ec.entity.find('moqui.security.user.NotificationMessageByUser').condition('userId', userId)
                         .condition('notificationMessageId', 'in', Array.from(notificationMessageIdList)).condition('viewedDate', null)
                         .condition('digestDate', null).orderBy('sentDate').list())
+                        .filter((row) => !['sent', 'uncertain'].includes(row.emailOutcome))
                 if (!rows.length) return
                 const topics = new Map()
                 const notificationList = rows.map((row) => {

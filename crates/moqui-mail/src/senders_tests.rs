@@ -605,6 +605,190 @@ fn the_daily_digest_sends_each_user_one_email_of_their_digest_topics() {
     assert_eq!(sink.sent().len(), 2);
 }
 
+/// The digest goes by what became of each notice's own email, whosever template it went by and whether it is stored: one that
+/// failed is in it, one that went or may have gone is not, and one still being sent waits for the next digest.
+#[test]
+fn the_daily_digest_takes_a_notice_whose_email_failed_and_none_that_went() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (ctx, facade) = open(ServicePools::idle());
+    let _entered = ctx.enter();
+    moqui_core::service::load_definitions().unwrap();
+    let sink = crate::SinkGuard::install();
+    {
+        let _authz = ctx.disable_authz();
+        row(
+            &facade,
+            "moqui.basic.email.EmailServer",
+            &[("emailServerId", "DIGEST_SMTP"), ("smtpHost", "smtp.example.com")],
+        );
+        let body = "component://framework/screen/NotificationDigestEmail.xml";
+        for (id, from) in [("GOES", "notify@example.com"), ("FAILS", "")] {
+            row(
+                &facade,
+                "moqui.basic.email.EmailTemplate",
+                &[
+                    ("emailTemplateId", id),
+                    ("emailServerId", "DIGEST_SMTP"),
+                    ("bodyScreenLocation", body),
+                    ("webappName", "webroot"),
+                    ("fromAddress", from),
+                    ("subject", "Notice"),
+                ],
+            );
+        }
+        account(&facade, "carol", "carol@example.com");
+        let by_email = [("digestDefault", "Y"), ("emailNotifications", "Y")];
+        topic_row(
+            &facade,
+            "OwnGoes",
+            &[by_email.as_slice(), &[("emailTemplateId", "GOES")]].concat(),
+        );
+        topic_row(
+            &facade,
+            "OwnFails",
+            &[by_email.as_slice(), &[("emailTemplateId", "FAILS")]].concat(),
+        );
+        topic_row(&facade, "Callers", &by_email);
+        topic_row(
+            &facade,
+            "DigestOnly",
+            &[("digestDefault", "Y"), ("emailTemplateId", "GOES")],
+        );
+    }
+    notify("OwnFails", "carol", "Own failed", |_| {});
+    notify("OwnGoes", "carol", "Own went", |_| {});
+    notify("Callers", "carol", "Callers failed", |note| {
+        note.email_template_id("FAILS");
+    });
+    notify("Callers", "carol", "Callers went", |note| {
+        note.email_template_id("GOES");
+    });
+    let resent = notify("Callers", "carol", "Stored and sent again", |note| {
+        note.email_template_id("FAILS").email_message_save(true);
+    });
+    notify("DigestOnly", "carol", "Digest only", |_| {});
+    let uncertain = notify("DigestOnly", "carol", "May have gone", |_| {});
+    let under_way = notify("DigestOnly", "carol", "Under way", |_| {});
+    assert_eq!(sink.sent().len(), 2, "the two that went");
+    let set = |id: &str, fields: &[(&str, Value)]| {
+        let _authz = ctx.disable_authz();
+        let of_user = facade
+            .find(MESSAGE_USER)
+            .unwrap()
+            .eq("notificationMessageId", Value::string(id));
+        let fields = fields.iter().map(|(name, value)| ((*name).to_string(), value.clone()));
+        assert_eq!(of_user.update_all(fields).unwrap(), 1);
+    };
+    {
+        let _authz = ctx.disable_authz();
+        row(
+            &facade,
+            "moqui.basic.email.EmailMessage",
+            &[("emailMessageId", "RESENT"), ("statusId", "ES_SENT")],
+        );
+    }
+    set(&resent, &[("emailMessageId", Value::string("RESENT"))]);
+    set(&uncertain, &[("emailOutcome", Value::string("uncertain"))]);
+    set(&under_way, &[("emailOutcome", Value::string("sending"))]);
+    let digest = || {
+        let before = sink.sent().len();
+        call(
+            "send#NotificationDigests",
+            &[
+                ("emailTemplateId", Value::string("GOES")),
+                ("ignoreHour", Value::Bool(true)),
+            ],
+        );
+        assert_eq!(errors(), "");
+        let sent = sink.sent();
+        let titles = [
+            "Own failed",
+            "Own went",
+            "Callers failed",
+            "Callers went",
+            "Stored and sent again",
+            "Digest only",
+            "May have gone",
+            "Under way",
+        ];
+        let digests = sent[before..].iter().map(|mail| {
+            let held = titles.iter().filter(|title| mail.body_text.contains(**title));
+            held.copied().collect::<Vec<_>>()
+        });
+        digests.collect::<Vec<_>>()
+    };
+    assert_eq!(digest(), [["Own failed", "Callers failed", "Digest only"]]);
+    // a day later its send has ended, or stopped with its server; it is past the day, and not lost
+    {
+        let _authz = ctx.disable_authz();
+        let day_ago = Value::Timestamp(jiff::Timestamp::now() - jiff::SignedDuration::from_mins(24 * 60 + 30));
+        let message = facade.find("moqui.security.user.NotificationMessage").unwrap();
+        let changed = message
+            .eq("notificationMessageId", Value::string(&under_way))
+            .update_all([("sentDate".to_string(), day_ago)]);
+        assert_eq!(changed.unwrap(), 1);
+    }
+    assert_eq!(digest(), [["Under way"]]);
+    assert!(digest().is_empty());
+}
+
+/// A notice's email whose session is lost once the mail was handed over may have gone: its row says so.
+#[test]
+fn a_notice_whose_email_may_have_gone_says_so_on_its_users_row() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (ctx, facade) = open(ServicePools::idle());
+    let _entered = ctx.enter();
+    moqui_core::service::load_definitions().unwrap();
+    let _authz = ctx.disable_authz();
+    let (mut server, topic) = mail_topic(&facade);
+    let user = unique("frank");
+    account(&facade, &user, "frank@example.com");
+    server.set("smtpHost", Value::string("127.0.0.1"));
+    server.set("smtpStartTls", Value::string("N"));
+    server.set("smtpSsl", Value::string("N"));
+    server.set("smtpPort", Value::string(lost_after_data().to_string()));
+    server.update(&facade).unwrap();
+    let outcome = || {
+        let id = notify(&topic, &user, "Your code is 481516", |note| {
+            note.email_message_save(false);
+        });
+        let row = facade
+            .find(MESSAGE_USER)
+            .unwrap()
+            .eq("notificationMessageId", Value::string(id))
+            .one();
+        let row = row.unwrap().unwrap();
+        (text(&row, "emailOutcome"), text(&row, "emailMessageId"))
+    };
+    assert_eq!(outcome(), ("uncertain".to_string(), String::new()));
+    let _sink = crate::SinkGuard::install();
+    assert_eq!(outcome(), ("sent".to_string(), String::new()));
+}
+
+/// The port of a mail server that takes one mail and closes the connection in place of its answer to it.
+fn lost_after_data() -> u16 {
+    use std::io::{BufRead as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
+        stream.write_all(b"220 test\r\n").unwrap();
+        while let Some(Ok(line)) = lines.next() {
+            let answer: &[u8] = match line.get(..4).unwrap_or_default() {
+                "DATA" => {
+                    stream.write_all(b"354 go on\r\n").unwrap();
+                    while lines.next().is_some_and(|line| line.is_ok_and(|line| line != ".")) {}
+                    return;
+                }
+                _ => b"250 ok\r\n",
+            };
+            stream.write_all(answer).unwrap();
+        }
+    });
+    port
+}
+
 /// A digest the setup cannot send (its template has no From address) is no error of the job, so it waits for the next run:
 /// no message is stored for it and its notifications stay unmarked. The run after the address is set sends it.
 #[test]

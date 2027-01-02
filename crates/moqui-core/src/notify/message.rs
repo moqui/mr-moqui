@@ -14,7 +14,7 @@
 
 //! Notification message builder. Recipient rows are one find per source, not one find per user.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use indexmap::IndexMap;
@@ -411,6 +411,16 @@ impl NotificationMessage {
         self.notify_user_ids = resolved.users;
         let addressed = links::for_recipients(&facade, links, &self.notify_user_ids);
         let caller_tx = open_transaction(&facade);
+        // whose row says from the start that a mail is under way, so a digest made meanwhile leaves it
+        let mailed: HashSet<String> = match template_of(self.email_template_id.as_deref(), topic.as_ref()) {
+            Some(_) => self
+                .notify_user_ids
+                .iter()
+                .filter(|user_id| mailed_at(user_id, &resolved.emails, &resolved.topic_users, topic.as_ref()).is_some())
+                .cloned()
+                .collect(),
+            None => HashSet::new(),
+        };
         let (stored, sent) = if persist {
             let sent = now_value();
             let row = message_row(
@@ -433,7 +443,14 @@ impl NotificationMessage {
             // that fails is this call's error, and a later find in the transaction sees them. Else they go out with
             // the rest, below.
             let stored = if caller_tx.is_some() {
-                persist_rows(&facade, &row, &id, &addressed, TransactionAttribute::UseOrBegin)?;
+                persist_rows(
+                    &facade,
+                    &row,
+                    &id,
+                    &addressed,
+                    &mailed,
+                    TransactionAttribute::UseOrBegin,
+                )?;
                 None
             } else {
                 Some(row)
@@ -480,6 +497,7 @@ impl NotificationMessage {
             topic_users: resolved.topic_users,
             emails: resolved.emails,
             addressed,
+            mailed,
             email_template_id: self.email_template_id.clone(),
             email_message_save: self.email_message_save,
             push_users,
@@ -746,6 +764,7 @@ fn persist_rows(
     row: &EntityValue,
     id: &str,
     addressed: &[Addressed],
+    mailed: &HashSet<String>,
     attribute: TransactionAttribute,
 ) -> Result<(), Error> {
     let tx = facade.transactions_for(MESSAGE)?;
@@ -759,6 +778,9 @@ fn persist_rows(
                 user.set("userId", Value::string(user_id));
                 if group.link != message_link {
                     user.set("linkText", Value::string(&group.link));
+                }
+                if mailed.contains(user_id) {
+                    user.set(EMAIL_OUTCOME, Value::string("sending"));
                 }
                 user.create(facade)?;
             }
@@ -791,6 +813,8 @@ struct Delivery {
     emails: HashMap<String, String>,
     /// The recipients by the link they get: one group but for a topic with more links.
     addressed: Vec<Addressed>,
+    /// The recipients a mail goes to.
+    mailed: HashSet<String>,
     email_template_id: Option<String>,
     email_message_save: Option<bool>,
     push_users: Vec<String>,
@@ -804,7 +828,14 @@ impl Delivery {
     fn deliver(self, facade: &EntityFacade) -> Result<Delivered, Error> {
         let notification_message_id = self.notification_message_id;
         if let (Some(row), Some(id)) = (&self.stored, &notification_message_id) {
-            persist_rows(facade, row, id, &self.addressed, TransactionAttribute::ForceCache)?;
+            persist_rows(
+                facade,
+                row,
+                id,
+                &self.addressed,
+                &self.mailed,
+                TransactionAttribute::ForceCache,
+            )?;
         }
         let mut delivered = Delivered {
             email_message_ids: HashMap::new(),
@@ -1018,11 +1049,35 @@ impl RecordFields {
     }
 }
 
+/// The field of a user's row that says what became of the mail of the notification, which the daily digest goes by
+/// (`send#NotificationDigests`): `sending`, `sent`, `uncertain` or `failed`.
+const EMAIL_OUTCOME: &str = "emailOutcome";
+
+/// The template a notification is mailed by: the caller's, else the topic's. None mails nobody.
+fn template_of(caller_template: Option<&str>, topic: Option<&EntityValue>) -> Option<String> {
+    caller_template
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+        .or_else(|| topic.and_then(|row| field_str(row, "emailTemplateId")))
+}
+
+/// The address a user is mailed at; none for one who has none or does not want the topic by email.
+fn mailed_at<'a>(
+    user_id: &str,
+    emails: &'a HashMap<String, String>,
+    topic_users: &[EntityValue],
+    topic: Option<&EntityValue>,
+) -> Option<&'a String> {
+    emails
+        .get(user_id)
+        .filter(|address| !address.is_empty() && wants_email(user_id, topic_users, topic))
+}
+
 /// Java's `NotificationMessageImpl.send` email loop: `send#EmailTemplate` for each recipient who wants
 /// email and has an address, with the wrapped message as `bodyParameters`. A saved `EmailMessage` id is
 /// returned by user and, when the notification was persisted, stored on its `NotificationMessageUser`
-/// row with the sent date. A failed email is logged; the messages and errors of the caller are restored,
-/// so it never fails the in-app send.
+/// row with the sent date; that row has what became of the mail in any case ([`EMAIL_OUTCOME`]). A failed email is
+/// logged; the messages and errors of the caller are restored, so it never fails the in-app send.
 #[allow(clippy::too_many_arguments)]
 fn send_emails(
     facade: &EntityFacade,
@@ -1036,11 +1091,7 @@ fn send_emails(
     notification_message_id: Option<&str>,
 ) -> HashMap<String, String> {
     let mut sent_ids = HashMap::new();
-    let Some(template_id) = caller_template
-        .filter(|text| !text.is_empty())
-        .map(str::to_string)
-        .or_else(|| topic.and_then(|row| field_str(row, "emailTemplateId")))
-    else {
+    let Some(template_id) = template_of(caller_template, topic) else {
         return sent_ids;
     };
     let save = caller_save
@@ -1048,10 +1099,7 @@ fn send_emails(
         .unwrap_or(false);
     let saved = save_messages();
     for user_id in users {
-        if !wants_email(user_id, topic_users, topic) {
-            continue;
-        }
-        let Some(address) = emails.get(user_id).filter(|address| !address.is_empty()) else {
+        let Some(address) = mailed_at(user_id, emails, topic_users, topic) else {
             continue;
         };
         let mut params = std::collections::BTreeMap::new();
@@ -1073,21 +1121,31 @@ fn send_emails(
             Ok(out) => out,
             Err(err) => {
                 tracing::warn!(user_id = %user_id, error = %err, "notification email was not sent");
-                continue;
+                // only the refusal for want of permission is known to be from before it was handed over
+                let outcome = if Error::denied_of(&err).is_some() {
+                    "not-sent"
+                } else {
+                    "uncertain"
+                };
+                std::collections::BTreeMap::from([("deliveryOutcome".to_string(), Value::string(outcome))])
             }
         };
-        let email_message_id = out.get("emailMessageId").map(to_plain_string).unwrap_or_default();
-        let delivered = out.get("messageId").is_some_and(|id| !to_plain_string(id).is_empty());
-        // one kept only as it failed is the mail queue's: the user's row without it may still go in a digest
-        if !save || email_message_id.is_empty() {
-            continue;
-        }
+        let said = |name: &str| out.get(name).map(to_plain_string).filter(|text| !text.is_empty());
+        let outcome = match said("deliveryOutcome").as_deref() {
+            _ if said("messageId").is_some() => "sent",
+            Some("not-sent" | "retryable" | "permanent") => "failed",
+            _ => "uncertain",
+        };
+        // one kept only as it failed is the mail queue's
+        let email_message_id = said("emailMessageId").filter(|_| save);
         if let Some(id) = notification_message_id.filter(|id| !id.is_empty()) {
-            if let Err(err) = store_email_message_id(facade, id, user_id, &email_message_id, delivered) {
-                tracing::warn!(user_id = %user_id, error = %err, "notification email id was not stored");
+            if let Err(err) = store_email_result(facade, id, user_id, email_message_id.as_deref(), outcome) {
+                tracing::warn!(user_id = %user_id, error = %err, "what became of a notification email was not stored");
             }
         }
-        sent_ids.insert(user_id.clone(), email_message_id);
+        if let Some(email_message_id) = email_message_id {
+            sent_ids.insert(user_id.clone(), email_message_id);
+        }
     }
     log_new_email_errors(user_errors(&saved));
     ExecutionContext::with_current(|ctx| {
@@ -1104,14 +1162,14 @@ fn send_emails(
     sent_ids
 }
 
-/// `store#NotificationMessageUser` with the email id and the sent date: an update of the row the
-/// persist created, or a new row.
-fn store_email_message_id(
+/// `store#NotificationMessageUser` with what became of the email, and the id and sent date of a stored one: an update of
+/// the row the persist created, or a new row.
+fn store_email_result(
     facade: &EntityFacade,
     notification_message_id: &str,
     user_id: &str,
-    email_message_id: &str,
-    delivered: bool,
+    email_message_id: Option<&str>,
+    outcome: &str,
 ) -> Result<(), Error> {
     let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
     let existing = facade
@@ -1122,9 +1180,12 @@ fn store_email_message_id(
     let mut row = facade.make_value(MESSAGE_USER)?;
     row.set("notificationMessageId", Value::string(notification_message_id));
     row.set("userId", Value::string(user_id));
-    row.set("emailMessageId", Value::string(email_message_id));
-    if delivered {
-        row.set("sentDate", now_value());
+    row.set(EMAIL_OUTCOME, Value::string(outcome));
+    if let Some(email_message_id) = email_message_id {
+        row.set("emailMessageId", Value::string(email_message_id));
+        if outcome == "sent" {
+            row.set("sentDate", now_value());
+        }
     }
     if existing.is_some() {
         row.update(facade)?;
