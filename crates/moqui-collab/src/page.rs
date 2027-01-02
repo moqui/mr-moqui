@@ -31,8 +31,8 @@ use super::*;
 
 /// How long after its last such change a document with no one in it waits for another before it is saved and closed.
 pub(crate) const HOLD: Duration = Duration::from_secs(60);
-/// How long a service that writes a page waits for its open document, which another thread may hold while that waits for
-/// the page.
+/// How long a service that writes a page waits for its open document. Nobody holds that while they wait for the page
+/// ([`write_room`]), so it comes free as soon as what is done in it is.
 const LIVE_WITHIN: Duration = Duration::from_millis(1500);
 /// The most changes of one call.
 const MOST: usize = 100;
@@ -717,44 +717,51 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
             break room;
         }
     };
-    let mut guard = lock(&shared);
-    if guard.closed {
-        return Err(Refusal::new(409, "the page just closed: try again"));
-    }
     let editor = editor_of(user_id);
-    let mut unsaved = guard.unsaved.clone();
-    unsaved.insert(editor.clone());
     // what the call comes to, made on the document as it is once what others stored is in it
     let mut made: Result<(PageEdit, Vec<u8>), Refusal> = Err(Refusal::new(500, "the page was not read"));
     // what the document took of a change that it stopped part way into
     let mut part = Vec::new();
-    let room = &mut *guard;
-    let written = {
+    let (held, written) = write_room(key, &shared, |room, merged| {
+        if room.closed {
+            made = Err(Refusal::new(409, "the page just closed: try again"));
+            return Ok(None);
+        }
+        let mut unsaved = room.unsaved.clone();
+        unsaved.insert(editor.clone());
         let codec = room.target.codec;
         let mut edit = |doc: &Doc, nesting: &mut nesting::Nesting| {
             let check = |text: &str| working.map_or(Ok(()), |working| working.check(text));
             made = change_text(codec, (doc, nesting), &mut *work, check, &mut part);
             matches!(&made, Ok((_, update)) if !update.is_empty())
         };
-        write_row(
-            key,
-            (codec, &room.doc, &mut room.nesting),
-            (Stored::Merge, room.stamp),
-            None,
-            (&unsaved, &room.meeting_names),
-            Some(&editor),
-            Some(&mut edit),
-        )
+        let writes = Writes {
+            stored: Stored::Merge,
+            known: room.stamp,
+            base: None,
+            unsaved: &unsaved,
+            meeting_names: &room.meeting_names,
+            last_editor: Some(&editor),
+            edit: Some(&mut edit),
+        };
+        write_held(key, (codec, &room.doc, &mut room.nesting), writes, merged).map(Some)
+    });
+    // the page was not come to, so nothing is changed
+    let Some(mut guard) = held else {
+        written?;
+        return Err(Refusal::new(500, "the page was not read"));
     };
+    let room = &mut *guard;
     let update = match &made {
         Ok((_, update)) if !update.is_empty() => Some(update.clone()),
         _ => None,
     };
     let stored = match written {
-        Ok(written) => {
-            wrote(key, room, written);
+        Ok((Some(written), merged)) => {
+            wrote(key, room, (written, merged));
             true
         }
+        Ok((None, _)) => false,
         // the document has it all the same, or a part of it, and is stored by the next tick
         Err(err) if update.is_some() || !part.is_empty() => {
             tracing::error!("co-edited {key}: an edit is not stored yet: {}", err.message());
@@ -772,7 +779,7 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
             room.state_bytes = room.state_bytes.saturating_add(more);
         }
         tell_taken(key, part);
-        room.unsaved = unsaved;
+        room.unsaved.insert(editor.clone());
         room.last_editor = Some(editor);
         room.held_until = Some(Instant::now() + HOLD);
     }

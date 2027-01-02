@@ -705,6 +705,53 @@ fn a_document_that_is_closed_while_it_is_busy_holds_no_other() {
     assert!(crate::room_of(&key).is_none());
 }
 
+/// A service writes a page, with what is typed in it, while its open document waits to be stored, which it is after that; and who
+/// types meanwhile waits for neither.
+#[test]
+fn a_page_is_written_while_its_document_waits_to_be_stored() {
+    let _serial = serial();
+    let (context, facade) = shared_setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let (key, page_id) = team_page("WAITS", TEXT);
+    let bob = client(&crate::join(&key, "bob", &[]).unwrap());
+    crate::apply(&key, "bob", &type_paragraph(&bob, "From bob.")).unwrap();
+    let room = crate::room_of(&key).unwrap();
+    let factory = std::sync::Arc::clone(context.factory());
+    let tx = facade.transactions_for(crate::COLLAB_DOCUMENT).unwrap();
+    let mine = TEXT.replace("- one", "- mine");
+    std::thread::scope(|scope| {
+        let storing = tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+            let page = facade.find("moqui.resource.wiki.WikiPage")?;
+            page.eq("wikiPageId", Value::string(&page_id)).for_update(true).one()?;
+            let storing = scope.spawn(|| {
+                let context = factory.new_context();
+                let _entered = context.enter();
+                crate::flush(&key, &room)
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            crate::apply(&key, "bob", &type_paragraph(&bob, "And more.")).unwrap();
+            update("WAITS", &page_id, &mine, &[("baseText", TEXT)]);
+            Ok::<_, moqui_lib::error::Error>(storing)
+        });
+        storing.unwrap().join().unwrap().unwrap();
+    });
+    let written = page_text("WAITS", "Plan");
+    for text in ["- mine", "From bob.", "And more."] {
+        assert!(written.contains(text), "{text} is in {written}");
+    }
+    crate::tick();
+    assert!(crate::lock(&room).dirty.is_none(), "it is stored");
+    let shown = crate::snapshot(&key).unwrap();
+    assert!(shown.contains("- mine") && shown.contains("And more."), "{shown}");
+    crate::leave_as(&key, Some("bob"));
+    crate::tick();
+    let _ = crate::take_events();
+}
+
 /// A caller asks its user about what others wrote, and tries again after anything else.
 #[test]
 fn a_save_is_a_conflict_only_for_what_others_wrote() {

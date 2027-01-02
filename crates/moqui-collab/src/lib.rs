@@ -862,15 +862,19 @@ fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<M
         return Err(Refusal::new(409, "the page is changing just now: try again"));
     }
     if seeded {
-        let written = write_row(
-            key,
-            (target.codec, &doc, &mut nesting),
-            (if stored { Stored::Replace } else { Stored::Insert }, None),
-            Some((&text, version.as_deref())),
-            (&unsaved, &meeting_names),
-            None,
-            None,
-        )?;
+        let writes = Writes {
+            stored: if stored { Stored::Replace } else { Stored::Insert },
+            known: None,
+            base: Some((&text, version.as_deref())),
+            unsaved: &unsaved,
+            meeting_names: &meeting_names,
+            last_editor: None,
+            edit: None,
+        };
+        // nobody has this document yet, so it takes nothing of the row that anyone is to be told
+        let written = holding_page(key, || {
+            write_held(key, (target.codec, &doc, &mut nesting), writes, &mut Vec::new())
+        })?;
         if written.adopt_existing {
             // Another node seeded the document while this join read its wiki page.
             // Its Yjs item ids are already authoritative for other editors.
@@ -916,7 +920,8 @@ fn load_once(key: &str, page_id: &str, on_database: bool) -> Result<Option<Arc<M
     }
     if board {
         // a write of the board that saw no room here may not be committed yet; the next one finds this room, and is refused
-        // (page::before_board_write)
+        // (page::before_board_write). The room is held while the page is waited for, against the order of [`write_room`]: nobody
+        // comes there with a room before they had it once, which they have only after this
         let same = board_is(page_id, on_database, &text);
         if !matches!(same, Ok(true)) {
             loaded.closed = true;
@@ -956,12 +961,10 @@ enum Stored {
     Replace,
 }
 
-/// What [`write_row`] did: the stamp it wrote, and the update of what another server had stored that the document
-/// lacked (merged into it, for its clients; empty when it had it all).
+/// What [`write_held`] did: the stamp it wrote.
 struct Written {
     adopt_existing: bool,
     stamp: Option<i64>,
-    merged: Vec<u8>,
     /// The size of the state written.
     state_bytes: usize,
 }
@@ -970,21 +973,81 @@ struct Written {
 /// nothing is written.
 type Edit<'a> = &'a mut dyn FnMut(&Doc, &mut nesting::Nesting) -> bool;
 
-/// Write the document's state and snapshot, and with `base`, the page's text that it is the same as and its version, that.
-/// `known` is the stamp of the row this server last read or wrote. What was merged stays in the document when the write fails:
-/// its clients are told that here, and else by [`wrote`].
-#[allow(clippy::too_many_arguments)] // each caller gives other ones
-fn write_row(
-    key: &str,
-    (codec, doc, nesting): (Codec, &Doc, &mut nesting::Nesting),
-    (stored, known): (Stored, Option<i64>),
-    base: Option<(&str, Option<&str>)>,
-    (unsaved, meeting_names): (&BTreeSet<String>, &BTreeSet<String>),
-    last_editor: Option<&str>,
-    mut edit: Option<Edit<'_>>,
-) -> Result<Written, Error> {
+/// What [`write_held`] writes of a document.
+struct Writes<'a> {
+    stored: Stored,
+    /// The stamp of the row this server last read or wrote.
+    known: Option<i64>,
+    /// The page's text that the document is the same as, and its version.
+    base: Option<(&'a str, Option<&'a str>)>,
+    unsaved: &'a BTreeSet<String>,
+    meeting_names: &'a BTreeSet<String>,
+    last_editor: Option<&'a str>,
+    edit: Option<Edit<'a>>,
+}
+
+/// Run `write` in a transaction of its own that holds the page of `key`.
+fn holding_page<T>(key: &str, write: impl FnOnce() -> Result<T, moqui_lib::error::Error>) -> Result<T, Error> {
     let facade = entity()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let tx = facade.transactions_for(COLLAB_DOCUMENT)?;
+    tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
+        let page_id = key.strip_prefix("WikiPage:").unwrap_or_default();
+        let page = facade
+            .find("moqui.resource.wiki.WikiPage")?
+            .eq("wikiPageId", Value::string(page_id));
+        if page.for_update(true).one()?.is_none() {
+            return Err(moqui_lib::error::Error::new("the co-edited page was removed"));
+        }
+        write()
+    })
+    .map_err(Error::from)
+}
+
+/// The room that [`write_room`] came to, still held.
+type Held<'r> = Option<moqui_lib::sync::MutexGuard<'r, Room>>;
+
+/// Write the open document of `key` with `write` ([`write_held`]), which is given the room once the page is held. The page
+/// first and the room after it, as a service that writes the page has them ([`page::before_write`]): one who waits for the page
+/// holds no room, so neither waits for the other, and who types waits for no write of the page. Out: what was written, and the
+/// room, still held, for the caller to note that in once it is committed; no room when it was not come to. What was merged stays
+/// in the document when the write fails: its clients are told that here, and else by [`wrote`].
+fn write_room<'r, T>(
+    key: &str,
+    room: &'r Mutex<Room>,
+    write: impl FnOnce(&mut Room, &mut Vec<u8>) -> Result<T, moqui_lib::error::Error>,
+) -> (Held<'r>, Result<(T, Vec<u8>), Error>) {
+    let mut held: Held<'r> = None;
+    let mut merged = Vec::new();
+    let written = holding_page(key, || write(held.insert(lock(room)), &mut merged));
+    let written = match written {
+        Ok(written) => Ok((written, merged)),
+        Err(err) => {
+            tell_taken(key, merged);
+            Err(err)
+        }
+    };
+    (held, written)
+}
+
+/// Write the document's state and snapshot, and what else `writes` says, while its page is held ([`holding_page`]). In `merged`
+/// what the document took of the row.
+fn write_held(
+    key: &str,
+    (codec, doc, nesting): (Codec, &Doc, &mut nesting::Nesting),
+    writes: Writes<'_>,
+    merged: &mut Vec<u8>,
+) -> Result<Written, moqui_lib::error::Error> {
+    let Writes {
+        stored,
+        known,
+        base,
+        unsaved,
+        meeting_names,
+        last_editor,
+        mut edit,
+    } = writes;
+    let facade = entity()?;
     let snapshot_of = |doc: &Doc| match codec.search_text(doc) {
         Ok(text) => Value::string(text),
         // the state is kept, so nothing written is lost, and a save says the same to who asks for it
@@ -993,122 +1056,98 @@ fn write_row(
             Value::Null
         }
     };
-    // written out before the page's row is held, so nobody waits on the row for it; with an edit to make, after that
+    // with an edit to make, after that
     let mut snapshot = edit.as_ref().map_or_else(|| snapshot_of(doc), |_| Value::Null);
-    let tx = facade.transactions_for(COLLAB_DOCUMENT)?;
-    let mut merged = Vec::new();
-    let written = tx.run(moqui_core::transaction::TransactionAttribute::ForceNew, None, || {
-        let page_id = key.strip_prefix("WikiPage:").unwrap_or_default();
-        if facade
-            .find("moqui.resource.wiki.WikiPage")?
-            .eq("wikiPageId", Value::string(page_id))
-            .for_update(true)
-            .one()?
-            .is_none()
-        {
-            return Err(moqui_lib::error::Error::new("the co-edited page was removed"));
+    let existing = facade
+        .find(COLLAB_DOCUMENT)?
+        .eq("documentKey", Value::string(key))
+        .for_update(true)
+        .one()?;
+    if stored == Stored::Insert && existing.is_some() {
+        return Ok(Written {
+            adopt_existing: true,
+            stamp: None,
+            state_bytes: 0,
+        });
+    }
+    let merge = matches!(stored, Stored::Merge | Stored::Save);
+    if merge && existing.is_none() {
+        return Err(moqui_lib::error::Error::new("the co-edited document was removed"));
+    }
+    if let Some(row) = existing.as_ref().filter(|_| merge) {
+        // another server's edits: into this document too, so nothing either wrote is lost
+        let state = bytes_of(row, "stateData");
+        let _ = merge_taken(key, codec, (doc, &mut *nesting), &state, merged);
+        if edit.is_none() && (known.is_none() || stamp_of(row) != known) {
+            snapshot = snapshot_of(doc);
         }
-        let existing = facade
-            .find(COLLAB_DOCUMENT)?
-            .eq("documentKey", Value::string(key))
-            .for_update(true)
-            .one()?;
-        if stored == Stored::Insert && existing.is_some() {
-            return Ok(Written {
-                adopt_existing: true,
-                stamp: None,
-                merged: Vec::new(),
-                state_bytes: 0,
-            });
-        }
-        let merge = matches!(stored, Stored::Merge | Stored::Save);
-        if merge && existing.is_none() {
-            return Err(moqui_lib::error::Error::new("the co-edited document was removed"));
-        }
-        if let Some(row) = existing.as_ref().filter(|_| merge) {
-            // another server's edits: into this document too, so nothing either wrote is lost
-            let state = bytes_of(row, "stateData");
-            let _ = merge_taken(key, codec, (doc, &mut *nesting), &state, &mut merged);
-            if edit.is_none() && (known.is_none() || stamp_of(row) != known) {
-                snapshot = snapshot_of(doc);
+        if let Some(edit) = &mut edit {
+            if !edit(doc, &mut *nesting) {
+                return Ok(Written {
+                    adopt_existing: false,
+                    stamp: stamp_of(row),
+                    state_bytes: doc.transact().encode_state_as_update_v1(&StateVector::default()).len(),
+                });
             }
-            if let Some(edit) = &mut edit {
-                if !edit(doc, &mut *nesting) {
-                    return Ok(Written {
-                        adopt_existing: false,
-                        stamp: stamp_of(row),
-                        merged: Vec::new(),
-                        state_bytes: doc.transact().encode_state_as_update_v1(&StateVector::default()).len(),
-                    });
-                }
-                snapshot = snapshot_of(doc);
-            }
-        }
-        // the stamp the write gets: when this transaction began, as the entity facade sets it
-        let stamp = facade
-            .transactions_for(COLLAB_DOCUMENT)?
-            .start_time_millis()
-            .filter(|millis| *millis > 0);
-        let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
-        let state_bytes = state.len();
-        // a compacted row has no state but is there (compact_row)
-        let creating = existing.is_none();
-        let mut row = match existing {
-            Some(row) => row,
-            None => {
-                let mut row = facade.make_value(COLLAB_DOCUMENT)?;
-                row.set("documentKey", Value::string(key));
-                row.set("createdDate", now_value());
-                row
-            }
-        };
-        row.set("stateData", Value::Bytes(state));
-        row.set("snapshotText", std::mem::replace(&mut snapshot, Value::Null));
-        if stored == Stored::Save {
-            row.set("lastSaveDate", now_value());
-        }
-        if let Some((text, version)) = base {
-            set_base(&mut row, codec, text, version);
-        }
-        row.set(
-            "meetingEditorNames",
-            if meeting_names.is_empty() {
-                Value::Null
-            } else {
-                Value::string(serde_json::json!(meeting_names).to_string())
-            },
-        );
-        if let Some(editor) = last_editor {
-            row.set("lastChangeUserId", Value::string(user_of(editor)));
-            row.set("lastChangeDate", now_value());
-        }
-        if creating {
-            row.create(&facade)?;
-        } else {
-            row.update(&facade)?;
-        }
-        write_editors(&facade, key, unsaved, stored == Stored::Merge)?;
-        Ok(Written {
-            adopt_existing: false,
-            stamp,
-            merged: Vec::new(),
-            state_bytes,
-        })
-    });
-    match written {
-        Ok(written) => Ok(Written { merged, ..written }),
-        Err(err) => {
-            tell_taken(key, merged);
-            Err(err.into())
+            snapshot = snapshot_of(doc);
         }
     }
+    // the stamp the write gets: when this transaction began, as the entity facade sets it
+    let stamp = facade
+        .transactions_for(COLLAB_DOCUMENT)?
+        .start_time_millis()
+        .filter(|millis| *millis > 0);
+    let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let state_bytes = state.len();
+    // a compacted row has no state but is there (compact_row)
+    let creating = existing.is_none();
+    let mut row = match existing {
+        Some(row) => row,
+        None => {
+            let mut row = facade.make_value(COLLAB_DOCUMENT)?;
+            row.set("documentKey", Value::string(key));
+            row.set("createdDate", now_value());
+            row
+        }
+    };
+    row.set("stateData", Value::Bytes(state));
+    row.set("snapshotText", std::mem::replace(&mut snapshot, Value::Null));
+    if stored == Stored::Save {
+        row.set("lastSaveDate", now_value());
+    }
+    if let Some((text, version)) = base {
+        set_base(&mut row, codec, text, version);
+    }
+    row.set(
+        "meetingEditorNames",
+        if meeting_names.is_empty() {
+            Value::Null
+        } else {
+            Value::string(serde_json::json!(meeting_names).to_string())
+        },
+    );
+    if let Some(editor) = last_editor {
+        row.set("lastChangeUserId", Value::string(user_of(editor)));
+        row.set("lastChangeDate", now_value());
+    }
+    if creating {
+        row.create(&facade)?;
+    } else {
+        row.update(&facade)?;
+    }
+    write_editors(&facade, key, unsaved, stored == Stored::Merge)?;
+    Ok(Written {
+        adopt_existing: false,
+        stamp,
+        state_bytes,
+    })
 }
 
-/// Note what [`write_row`] did in the room: its stamp, and the merged update for the room's clients.
-fn wrote(key: &str, room: &mut Room, written: Written) {
+/// Note what [`write_room`] did in the room: its stamp, and the merged update for the room's clients.
+fn wrote(key: &str, room: &mut Room, (written, merged): (Written, Vec<u8>)) {
     room.stamp = written.stamp;
     room.state_bytes = written.state_bytes;
-    tell_taken(key, written.merged);
+    tell_taken(key, merged);
 }
 
 /// An error unless the current user may view the document.
@@ -1827,27 +1866,31 @@ fn compact_row(key: &str, stamp: Option<i64>) -> Result<(), Error> {
 
 /// Write the room's state now.
 fn flush(key: &str, room: &Mutex<Room>) -> Result<(), Error> {
-    let mut guard = lock(room);
-    let room = &mut *guard;
-    // one that closed has nothing of its own, and the page may be another since
-    if room.closed {
+    // one that closed has nothing of its own, and the page may be another since, or none
+    if lock(room).closed {
         return Ok(());
     }
-    let unsaved = room.unsaved.clone();
-    let editor = room.last_editor.clone();
-    // the write may bring in what others stored
-    room.board_candidate = None;
-    let written = write_row(
-        key,
-        (room.target.codec, &room.doc, &mut room.nesting),
-        (Stored::Merge, room.stamp),
-        None,
-        (&unsaved, &room.meeting_names),
-        editor.as_deref(),
-        None,
-    )?;
-    wrote(key, room, written);
-    room.dirty = None;
+    let (held, written) = write_room(key, room, |room, merged| {
+        if room.closed {
+            return Ok(None);
+        }
+        // the write may bring in what others stored
+        room.board_candidate = None;
+        let writes = Writes {
+            stored: Stored::Merge,
+            known: room.stamp,
+            base: None,
+            unsaved: &room.unsaved,
+            meeting_names: &room.meeting_names,
+            last_editor: room.last_editor.as_deref(),
+            edit: None,
+        };
+        write_held(key, (room.target.codec, &room.doc, &mut room.nesting), writes, merged).map(Some)
+    });
+    if let (Some(mut room), (Some(written), merged)) = (held, written?) {
+        wrote(key, &mut room, (written, merged));
+        room.dirty = None;
+    }
     Ok(())
 }
 
@@ -1983,11 +2026,9 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
     }
     let out = result?;
     let version_name = Some(text(&out, "versionName")).filter(|name| !name.is_empty());
-    {
-        let mut guard = lock(room);
-        let room = &mut *guard;
-        // The page service ran without the room lock. A stroke made meanwhile belongs
-        // to the following version, even when it came from the same editor.
+    // The page service ran without the room lock. A stroke made meanwhile belongs
+    // to the following version, even when it came from the same editor.
+    let not_in_it = |room: &Room| {
         let unsaved = if room.changed_at == saved_at {
             BTreeSet::new()
         } else {
@@ -1998,35 +2039,46 @@ fn save_room(key: &str, room: &Mutex<Room>, user_id: &str, note: Option<&str>) -
         } else {
             room.meeting_names.clone()
         };
-        if own.stored {
-            // what the page has now, with what others wrote until it was held
-            if let Some(row) = stored(key)? {
-                merge_stored(key, room, &row);
-            }
-            room.state_bytes = room
-                .doc
-                .transact()
-                .encode_state_as_update_v1(&StateVector::default())
-                .len();
-            if room.changed_at == saved_at {
-                room.dirty = None;
-            }
-        } else {
-            room.board_candidate = None;
-            let written = write_row(
-                key,
-                (room.target.codec, &room.doc, &mut room.nesting),
-                (Stored::Save, room.stamp),
-                Some((&page_text, version_name.as_deref())),
-                (&unsaved, &names),
-                None,
-                None,
-            )?;
-            room.dirty = None;
-            wrote(key, room, written);
+        (unsaved, names)
+    };
+    if own.stored {
+        // what the page has now, with what others wrote until it was held
+        let row = stored(key)?;
+        let mut guard = lock(room);
+        let room = &mut *guard;
+        (room.unsaved, room.meeting_names) = not_in_it(room);
+        if let Some(row) = row {
+            merge_stored(key, room, &row);
         }
-        room.meeting_names = names;
-        room.unsaved = unsaved;
+        room.state_bytes = room
+            .doc
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default())
+            .len();
+        if room.changed_at == saved_at {
+            room.dirty = None;
+        }
+    } else {
+        let (held, written) = write_room(key, room, |room, merged| {
+            room.board_candidate = None;
+            let (unsaved, names) = not_in_it(room);
+            let writes = Writes {
+                stored: Stored::Save,
+                known: room.stamp,
+                base: Some((&page_text, version_name.as_deref())),
+                unsaved: &unsaved,
+                meeting_names: &names,
+                last_editor: None,
+                edit: None,
+            };
+            write_held(key, (room.target.codec, &room.doc, &mut room.nesting), writes, merged)
+        });
+        let written = written?;
+        if let Some(mut room) = held {
+            (room.unsaved, room.meeting_names) = not_in_it(&room);
+            room.dirty = None;
+            wrote(key, &mut room, written);
+        }
     }
     lock(events()).push(Event::Saved {
         document_key: key.to_string(),
