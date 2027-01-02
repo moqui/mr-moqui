@@ -574,7 +574,7 @@ pub(crate) fn call_state(
     // the call's name for a car or a watch (with joined): the room, or the other people
     let name = call_name(name.as_deref());
     let account = host.signed_in();
-    moqui_lib::sync::lock(&host.legs).said(id, state, leg.as_deref(), account);
+    host.legs(|legs| legs.said(id, state, leg.as_deref(), account));
     #[cfg(target_os = "android")]
     crate::android::page_call_state(id, state, &name)?;
     #[cfg(not(target_os = "android"))]

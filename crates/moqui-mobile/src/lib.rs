@@ -308,6 +308,12 @@ fn start(app: &AppHandle, files: Box<dyn tauri::Assets<tauri::DynRuntime>>) -> R
         }
     }
     native::set_host(&host);
+    // the calls of a process Android ended, which nothing could leave then: left now, so the others hear it, before the
+    // new page may go back to one
+    if network && host.legs(|legs| legs.any_lost()) {
+        let left_dir = dir.clone();
+        std::thread::spawn(move || log::info!("Calls of the last process: {}", native::leave_lost(&left_dir)));
+    }
     // the accounts that call from the phone's dialer: only those still signed in (a key revoked elsewhere)
     host.prune_dial_accounts(&native::signed_in_ids(&core));
     // a call link that came before the host was made (a cold start's Answer), and a number from the phone's dialer

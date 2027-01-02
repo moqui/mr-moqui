@@ -19,7 +19,7 @@
 //! the one the other node asks for.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -40,6 +40,9 @@ use crate::voices::ice_name;
 
 /// A keyframe is asked of a publisher's layer at most this often.
 const KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
+/// Within that interval, the first request of a track a subscriber has just opened is passed on all the same (issue #256),
+/// for a track this many at once and as many a second after: a subscriber that opens tracks over and over gets no more.
+const OPENING_KEYFRAMES_PER_SECOND: u32 = 4;
 /// The layers are chosen again this often, as new layers are seen.
 const LAYER_INTERVAL: Duration = Duration::from_secs(1);
 /// The gap put between the last frame of one layer and the first of the next, at 90 kHz (a frame at 30 fps).
@@ -65,6 +68,8 @@ pub(super) struct TrackIn {
     pub mid: Mid,
     kind: MediaKind,
     source: AtomicU8,
+    /// A frame of it came.
+    heard: AtomicBool,
     pub injected: bool,
     /// Sent in simulcast layers (rids `l`, `m`, `h`).
     pub simulcast: bool,
@@ -80,6 +85,7 @@ impl TrackIn {
             mid,
             kind,
             source: AtomicU8::new(source_code(source)),
+            heard: AtomicBool::new(false),
             injected: false,
             simulcast,
             screen_of: None,
@@ -94,6 +100,7 @@ impl TrackIn {
             mid: Mid::from("inj"),
             kind: MediaKind::Audio,
             source: AtomicU8::new(source_code(Source::Phone)),
+            heard: AtomicBool::new(false),
             injected: true,
             simulcast: false,
             screen_of: None,
@@ -162,6 +169,8 @@ pub(super) enum Propagated {
         mid: Mid,
         rid: Option<Rid>,
         kind: KeyframeRequestKind,
+        /// The first for the subscriber's track since it opened ([`TrackOut::opening`]).
+        opening: bool,
     },
 }
 
@@ -177,6 +186,8 @@ impl Propagated {
 struct TrackInEntry {
     track: Arc<TrackIn>,
     last_keyframe_request: HashMap<Option<Rid>, Instant>,
+    /// What is left of [`OPENING_KEYFRAMES_PER_SECOND`].
+    openings: Allowance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +212,9 @@ struct TrackOut {
     waiting_keyframe: bool,
     need_keyframe: bool,
     last_keyframe_request: Option<Instant>,
+    /// No keyframe was asked for since the track opened: the keyframe of an earlier request may have passed before, so
+    /// its first request is not held back by [`KEYFRAME_INTERVAL`].
+    opening: bool,
     /// Added to the publisher's RTP time so a layer switch does not jump the subscriber's timeline.
     offset: u64,
     last_out: Option<u64>,
@@ -391,6 +405,7 @@ impl Peer {
         self.tracks_in.push(TrackInEntry {
             track,
             last_keyframe_request: HashMap::new(),
+            openings: Allowance::default(),
         });
     }
 
@@ -533,8 +548,9 @@ impl Peer {
                     return;
                 };
                 let track = entry.track.clone();
+                track.heard.store(true, Ordering::Relaxed);
                 if !data.contiguous && track.kind == MediaKind::Video {
-                    self.request_keyframe(data.mid, data.rid, KeyframeRequestKind::Fir, now);
+                    self.request_keyframe(data.mid, data.rid, KeyframeRequestKind::Fir, false, now);
                 }
                 if track.kind == MediaKind::Audio && track.source() == Source::Microphone {
                     if let Some(level) = data.ext_vals.audio_level {
@@ -593,7 +609,7 @@ impl Peer {
         let keyframes = self
             .tracks_out
             .iter()
-            .filter(|o| o.need_keyframe)
+            .filter(|o| o.need_keyframe && o.open_mid().is_some())
             .filter_map(|o| o.last_keyframe_request.map(|at| at + KEYFRAME_INTERVAL));
         keyframes.fold(self.last_layers + LAYER_INTERVAL, Instant::min)
     }
@@ -723,8 +739,14 @@ impl Peer {
                 desired += config.layer_kbps[w.index()];
             }
             if target != o.target {
+                // a track without layers goes on as it is when another size is wanted, and waits only after a pause
+                let waits = if o.simulcast() {
+                    target != o.current
+                } else {
+                    o.target.is_none()
+                };
                 o.target = target;
-                if target.is_some() && (!o.simulcast() || target != o.current) {
+                if target.is_some() && waits {
                     o.need_keyframe = true;
                     if !o.simulcast() {
                         o.waiting_keyframe = true;
@@ -767,6 +789,7 @@ impl Peer {
             waiting_keyframe: true,
             need_keyframe: false,
             last_keyframe_request: None,
+            opening: true,
             offset: 0,
             last_out: None,
         });
@@ -946,8 +969,16 @@ impl Peer {
         }
     }
 
-    /// Asks this peer (a publisher) for a keyframe of its track at `mid`, at most every [`KEYFRAME_INTERVAL`] a layer.
-    pub fn request_keyframe(&mut self, mid: Mid, rid: Option<Rid>, kind: KeyframeRequestKind, now: Instant) {
+    /// Asks this peer (a publisher) for a keyframe of its track at `mid`, at most every [`KEYFRAME_INTERVAL`] a layer;
+    /// for a track just opened (`opening`) sooner, within [`OPENING_KEYFRAMES_PER_SECOND`].
+    pub fn request_keyframe(
+        &mut self,
+        mid: Mid,
+        rid: Option<Rid>,
+        kind: KeyframeRequestKind,
+        opening: bool,
+        now: Instant,
+    ) {
         let Some(entry) = self.tracks_in.iter_mut().find(|t| t.track.mid == mid) else {
             return;
         };
@@ -955,6 +986,7 @@ impl Peer {
             .last_keyframe_request
             .get(&rid)
             .is_some_and(|t| now.saturating_duration_since(*t) < KEYFRAME_INTERVAL)
+            && !(opening && entry.openings.take(OPENING_KEYFRAMES_PER_SECOND, now))
         {
             return;
         }
@@ -977,14 +1009,14 @@ impl Peer {
             // a layer the browser does not send is no stream: str0m refuses that request, and nothing goes out
             let layers = Layer::ALL.iter().map(|l| Some(Rid::from(l.rid())));
             for rid in std::iter::once(None).chain(layers) {
-                self.request_keyframe(mid, rid, KeyframeRequestKind::Pli, now);
+                self.request_keyframe(mid, rid, KeyframeRequestKind::Pli, false, now);
             }
         }
     }
 
     /// A subscriber's PLI or FIR goes to the publisher, for the layer the subscriber gets.
     fn keyframe_request_from_remote(&mut self, req: KeyframeRequest, propagated: &mut Vec<Propagated>) {
-        let Some(o) = self.tracks_out.iter().find(|o| o.mid() == Some(req.mid)) else {
+        let Some(o) = self.tracks_out.iter_mut().find(|o| o.mid() == Some(req.mid)) else {
             return;
         };
         let Some(t) = o.track_in.upgrade() else { return };
@@ -1006,6 +1038,9 @@ impl Peer {
             mid: t.mid,
             rid,
             kind: req.kind,
+            // one that came over a link may be for a track just opened there, which the other node held to its own limit
+            // and which this one cannot tell from others: within the same few a second (OPENING_KEYFRAMES_PER_SECOND)
+            opening: self.relay.is_some() || std::mem::take(&mut o.opening),
         });
     }
 
@@ -1014,7 +1049,8 @@ impl Peer {
         // a relay's tracks are asked for by the other node's subscribers, each for its own layer
         let relay = self.relay.is_some();
         for o in &mut self.tracks_out {
-            if !o.need_keyframe {
+            // a keyframe that comes before the track is open does not reach the subscriber: asked for as it opens
+            if !o.need_keyframe || o.open_mid().is_none() {
                 continue;
             }
             if relay {
@@ -1032,14 +1068,24 @@ impl Peer {
                 continue;
             }
             o.need_keyframe = false;
-            o.last_keyframe_request = Some(now);
+            if o.target.is_none() {
+                // no video is sent: asked for when a layer is chosen again
+                continue;
+            }
             let rid = o.target.filter(|_| o.simulcast()).map(|l| Rid::from(l.rid()));
+            // Before the publisher sent anything, and before a simulcast track's layers are known by its first frame here, a
+            // request may reach no stream: the one that counts is made when a frame comes that cannot be shown.
+            let counts = t.heard.load(Ordering::Relaxed) && (rid.is_some() || !t.simulcast);
+            if counts {
+                o.last_keyframe_request = Some(now);
+            }
             propagated.push(Propagated::KeyframeRequest {
                 from: self.id,
                 to: t.origin,
                 mid: t.mid,
                 rid,
                 kind: KeyframeRequestKind::Pli,
+                opening: counts && std::mem::take(&mut o.opening),
             });
         }
     }

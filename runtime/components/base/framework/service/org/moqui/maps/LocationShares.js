@@ -103,6 +103,16 @@ function deviceNameOf(userLoginKeyId) {
     return row ? text(row.deviceName) || null : null
 }
 
+/**
+ * Whether the share is sent from this request's device, or from a page (no device) and so is the request. A renewed
+ * device key's predecessor counts while it still signs in (its few minutes' grace): a report on its way as the key was
+ * renewed is the same device's.
+ */
+function sentFromHere(share) {
+    const device = deviceKeyId()
+    return (share.userLoginKeyId || null) === device || (device != null && share.renewedFromKeyId === device)
+}
+
 /** A report from a device (or a page) the share is not sent from. */
 const refuseOther = () =>
     refuse("OTHER_DEVICE", "Another device sends this share's location: choose Send from this device to send it from here", 409)
@@ -902,12 +912,13 @@ function endShare(share, now) {
     pushXmpp(share, contacts, {event: "ended"})
 }
 
-/** stop#Share: the caller's own share ended now. */
+/** stop#Share: the caller's own share ended now; with onlySentHere, only while this request's device sends it. */
 function stop(p) {
     const now = nowMillis()
     const share = ownShare(p.shareId, true)
     if (!share) return notFound()
     if (share.endedDate != null) return {}
+    if (yes(p.onlySentHere) && !sentFromHere(share)) return refuseOther()
     if (share.revokedDate == null && millis(share.thruDate) > now) share.revokedDate = new Date(now)
     endShare(share, now)
     return {}
@@ -1214,12 +1225,7 @@ function reporting(p) {
     // a share sent from a device takes that device's reports only, and one sent from a browser page (no device) no
     // device's: the owner on another device, or in a browser, is told another device sends it, and stops; update#Share's
     // sendFromHere moves it (plans/archive/Location-Sharing.md §3.4)
-    // a renewed device key's predecessor is taken while it still signs in (its few minutes' grace): a report on its way as
-    // the key was renewed is the same device's
-    const device = deviceKeyId()
-    const renewed = device != null && share.renewedFromKeyId != null && share.renewedFromKeyId === device
-    if ((share.userLoginKeyId || null) !== device && !renewed)
-        return refuseOther()
+    if (!sentFromHere(share)) return refuseOther()
     // a share sent from a device is sent to the audience its person confirmed there (the app's own dialog): a report
     // with another version, or none, is refused before anything is written or pushed, and the phone pauses the share
     // until the person confirms whom it reaches now; a browser page's share (no device) is not checked

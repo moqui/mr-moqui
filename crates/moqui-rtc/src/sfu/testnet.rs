@@ -39,7 +39,9 @@ use sha1::Sha1;
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::format::Codec;
 use str0m::ice::{StunMessage, TransId};
-use str0m::media::{Direction, Frequency, MediaData, MediaKind, MediaTime, Mid, Simulcast, SimulcastLayer};
+use str0m::media::{
+    Direction, Frequency, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid, Simulcast, SimulcastLayer,
+};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, Rtc};
 
@@ -822,6 +824,30 @@ impl Net {
             }
         }
         moved
+    }
+
+    /// The client at `at` asks for a keyframe of the video it gets from `from` (a PLI), as a decoder that lacks one does.
+    pub fn ask_keyframe(&mut self, at: &str, from: &str) {
+        let c = self.client_mut(at);
+        let mids = c.streams.iter().filter(|(_, leg)| *leg == from);
+        let mid = mids
+            .map(|(mid, _)| Mid::from(mid.as_str()))
+            .find(|mid| c.rtc.media(*mid).is_some_and(|m| m.kind() == MediaKind::Video))
+            .expect("a video track");
+        let mut writer = c.rtc.writer(mid).expect("a writer");
+        writer
+            .request_keyframe(None, KeyframeRequestKind::Pli)
+            .expect("a request");
+    }
+
+    /// The client at `leg` answers the offers held for it ([`Self::hold_offers`]), which opens their tracks.
+    pub fn answer_held(&mut self, leg: &str) {
+        let node = self.client(leg).node;
+        self.hold_offers = None;
+        for offer in std::mem::take(&mut self.held) {
+            self.sfu_event(node, offer);
+        }
+        self.pump();
     }
 
     fn sfu_event(&mut self, node: usize, e: SfuEvent) {

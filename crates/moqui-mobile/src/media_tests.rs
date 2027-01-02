@@ -23,22 +23,22 @@ fn actions_are_start_update_stop_only() {
     assert!(action("").is_err());
 }
 
+/// The phone fetches no picture for a page from another host: no page names an address for it to reach.
 #[test]
-fn artwork_is_https_with_a_host_only() {
-    assert_eq!(
-        artwork(Some("https://img.example.com/a.jpg")).as_deref(),
-        Some("https://img.example.com/a.jpg")
-    );
-    assert_eq!(artwork(Some("http://img.example.com/a.jpg")), None);
-    assert_eq!(artwork(Some("https://user:pw@img.example.com/a.jpg")), None);
-    assert_eq!(artwork(Some("file:///data/a.jpg")), None);
-    assert_eq!(artwork(Some("javascript:alert(1)")), None);
-    assert_eq!(artwork(Some("")), None);
+fn artwork_is_of_the_account_s_server_only() {
+    for other in [
+        "https://img.example.com/a.jpg",
+        "http://img.example.com/a.jpg",
+        "https://192.168.1.1/a.jpg",
+        "https://user:pw@img.example.com/a.jpg",
+        "file:///data/a.jpg",
+        "javascript:alert(1)",
+        "",
+    ] {
+        assert_eq!(artwork(Some(other)), None, "{other}");
+    }
     assert_eq!(artwork(None), None);
-    assert_eq!(
-        artwork(Some(&format!("https://example.com/{}", "a".repeat(3000)))),
-        None
-    );
+    assert_eq!(artwork(Some(&format!("/{}", "a".repeat(3000)))), None);
 }
 
 /// A picture of the account's server is named by its path, whether the page wrote that or the whole address.

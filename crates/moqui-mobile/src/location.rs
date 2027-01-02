@@ -302,7 +302,7 @@ fn report_batch(
 pub(crate) enum StopState {
     /// The server stopped it (or nothing was to be told).
     Stopped,
-    /// The server has no such share of the account's: nothing to stop.
+    /// The server has no such share of the account's, or another device sends it now: nothing to stop from here.
     Gone,
     /// The account's key no longer signs in here (or the account is not here): nothing can be told.
     SignedOut,
@@ -324,11 +324,13 @@ impl StopState {
 
 /// The notification's Stop, or the page's (`stop_on_server` false: the page stopped it itself): the share is no longer
 /// sent from here, and with `stop_on_server` it is stopped on the account's server (`stop#Share`), so its audience is
-/// told at once. A [`StopState::Retry`] is the native code's to try again until the server answers.
+/// told at once; with `only_sent_here` (the app's own stop: the permission gone) only while this device sends it, so one
+/// another device took over goes on. A [`StopState::Retry`] is the native code's to try again until the server answers.
 pub(crate) fn stop_share(
     account: &str,
     share_id: &str,
     stop_on_server: bool,
+    only_sent_here: bool,
     signed_in: Option<(&Account, &str)>,
     poster: &dyn Poster,
 ) -> StopState {
@@ -339,7 +341,9 @@ pub(crate) fn stop_share(
     let Some((server, key)) = signed_in else {
         return StopState::SignedOut;
     };
-    match poster.post(server, key, STOP_PATH, &[("shareId", share_id)]) {
+    let form = [("shareId", share_id), ("onlySentHere", "true")];
+    let form = if only_sent_here { &form[..] } else { &form[..1] };
+    match poster.post(server, key, STOP_PATH, form) {
         Ok((status, json)) if status < 400 && json.get("stopped").and_then(Value::as_bool) == Some(true) => {
             StopState::Stopped
         }
@@ -347,7 +351,11 @@ pub(crate) fn stop_share(
         // takes it
         Ok((status, Value::Null)) if status < 400 => StopState::SignedOut,
         Ok((status, json))
-            if status < 400 && json.get("reasonCode").and_then(Value::as_str) == Some("SHARE_NOT_FOUND") =>
+            if status < 400
+                && matches!(
+                    json.get("reasonCode").and_then(Value::as_str),
+                    Some("SHARE_NOT_FOUND" | "OTHER_DEVICE")
+                ) =>
         {
             StopState::Gone
         }
@@ -364,25 +372,25 @@ pub(crate) fn stop_share(
 }
 
 /// `account` signs out, its key still held (`MobileHost::account_signing_out`): each share it sends from here, and each
-/// whose stop still waits (`waiting`: `LocationStops`), is stopped on its server first, so none stays on with no device
-/// sending it. Each share with what its stop came to. One the server does not hear of now is stopped by the server when
-/// it takes the key's revoke (`stop#DeviceShares`).
+/// whose stop still waits (`waiting`: `LocationStops`, each with whether it is only while sent from here), is stopped on
+/// its server first, so none stays on with no device sending it. Each share with what its stop came to. One the server
+/// does not hear of now is stopped by the server when it takes the key's revoke (`stop#DeviceShares`).
 pub(crate) fn stop_account_on_server(
     account: &str,
-    waiting: &[String],
+    waiting: &HashMap<String, bool>,
     signed_in: (&Account, &str),
     poster: &dyn Poster,
 ) -> Vec<(String, StopState)> {
-    let mut shares = sending(account);
-    for share in waiting {
-        if !shares.contains(share) {
-            shares.push(share.clone());
+    let mut shares: Vec<(String, bool)> = sending(account).into_iter().map(|share| (share, false)).collect();
+    for (share, only_sent_here) in waiting {
+        if !shares.iter().any(|(sent, _)| sent == share) {
+            shares.push((share.clone(), *only_sent_here));
         }
     }
     shares
         .into_iter()
-        .map(|share| {
-            let state = stop_share(account, &share, true, Some(signed_in), poster);
+        .map(|(share, only_sent_here)| {
+            let state = stop_share(account, &share, true, only_sent_here, Some(signed_in), poster);
             (share, state)
         })
         .collect()

@@ -26,6 +26,7 @@
 //! plans/archive/Chat-Mesh.md §4.7, CM10; `src/radio.rs`), and multicast held open for the LAN path's DNS-SD browse
 //! (`LanMulticast`, [`lan_multicast_hold`], §4.8). What the pages download goes to `Downloads` ([`PhoneDownloads`]).
 
+use std::collections::HashMap;
 use std::os::fd::FromRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -259,6 +260,16 @@ pub(crate) fn secure_screen(reason: &str, on: bool) -> Result<bool, String> {
             )?
             .z()?;
         Ok(held)
+    })
+}
+
+/// The page went (`ScreenSecurity.pageGone`): the screenshots it blocked for what it showed are blocked until the next
+/// page is drawn.
+pub(crate) fn screen_security_page_gone() -> Result<(), String> {
+    with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.ScreenSecurity"))?;
+        env.call_static_method(&class, jni_str!("pageGone"), jni_sig!("()V"), &[])?;
+        Ok(())
     })
 }
 
@@ -620,8 +631,9 @@ pub(crate) fn location_stop(account: &str, share_id: &str) -> Result<(), String>
     })
 }
 
-/// The shares of `account` whose stop on the server still waits (`LocationStops.pendingFor`): posted at its sign-out.
-pub(crate) fn location_pending_stops(account: &str) -> Result<Vec<String>, String> {
+/// The shares of `account` whose stop on the server still waits (`LocationStops.pendingFor`), each with whether it is only
+/// while sent from here: posted at its sign-out.
+pub(crate) fn location_pending_stops(account: &str) -> Result<HashMap<String, bool>, String> {
     let list = with_context(|env, app| {
         let class = app_class(env, app, jni_str!("org.moqui.mobile.LocationStops"))?;
         let account = env.new_string(account)?;

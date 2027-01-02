@@ -371,7 +371,7 @@ fn tell(asked: &Asked, name: &str, form: &[(&str, &str)], poster: &dyn Poster) -
 }
 
 /// A leg of the shell's page in a call: the call's id, the leg's, and the account it is on.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Leg {
     pub(crate) call: String,
     pub(crate) leg: String,
@@ -384,15 +384,70 @@ pub(crate) struct Leg {
 #[derive(Debug, Default)]
 pub(crate) struct Legs {
     here: Vec<Leg>,
-    /// Those of a page whose renderer went, until they are left ([`Self::take_lost`]).
+    /// Those of a page whose renderer went, or of a process that ended, until they are left ([`Self::take_lost`]).
     lost: Vec<Leg>,
-    /// The calls whose leave is on its way.
-    leaving: Vec<String>,
+    /// Those whose leave is on its way.
+    leaving: Vec<Leg>,
     /// The number of the page's connection to each leg, the last one.
     bound: BTreeMap<String, u64>,
+    /// What the file of [`Self::keep`] holds.
+    kept: Vec<Leg>,
 }
 
 impl Legs {
+    fn file(dir: &Path) -> PathBuf {
+        dir.join("call-legs.json")
+    }
+
+    /// The legs the process before this one had in its calls and could not leave, as Android ended it ([`Self::keep`]):
+    /// they are lost, as those of a renderer that went are.
+    pub(crate) fn of_last_process(dir: &Path) -> Self {
+        let lost: Vec<Leg> = std::fs::read(Self::file(dir))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            kept: lost.clone(),
+            lost,
+            ..Self::default()
+        }
+    }
+
+    /// Keep the legs not left yet in the app's own directory `dir`, owner-only, for the next process
+    /// ([`Self::of_last_process`]); no file when there is none. The ids alone: a leg is left with its account's key,
+    /// which is not in it.
+    pub(crate) fn keep(&mut self, dir: &Path) -> std::io::Result<()> {
+        let here = self.here.iter().map(|leg| self.numbered(leg.clone()));
+        let legs: Vec<Leg> = here.chain(self.lost.iter().chain(&self.leaving).cloned()).collect();
+        if legs == self.kept {
+            return Ok(());
+        }
+        let path = Self::file(dir);
+        if legs.is_empty() {
+            match std::fs::remove_file(&path) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+                _ => {}
+            }
+        } else {
+            let temp = path.with_extension("json.part");
+            let mut file = moqui_lib::private_fs::file_options()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&temp)?;
+            std::io::Write::write_all(&mut file, &serde_json::to_vec(&legs)?)?;
+            std::fs::rename(&temp, &path)?;
+        }
+        self.kept = legs;
+        Ok(())
+    }
+
+    /// `leg` with the number of the page's connection to it.
+    fn numbered(&self, mut leg: Leg) -> Leg {
+        leg.generation = self.bound.get(&leg.leg).copied();
+        leg
+    }
+
     /// The page's call `call` is in `state`: `joined` with its `leg` is in it from now on (a new leg of the same call, a
     /// rejoin, takes the earlier one's place), `left` is not. Any other state changes nothing.
     pub(crate) fn said(&mut self, call: &str, state: &str, leg: Option<&str>, account: Option<String>) {
@@ -423,17 +478,23 @@ impl Legs {
 
     /// The page's renderer is gone, so it can leave nothing: whether it had a leg, for [`Self::take_lost`].
     pub(crate) fn renderer_gone(&mut self) -> bool {
-        for mut leg in std::mem::take(&mut self.here) {
-            leg.generation = self.bound.get(&leg.leg).copied();
+        for leg in std::mem::take(&mut self.here) {
+            let leg = self.numbered(leg);
             self.lost.push(leg);
         }
+        self.any_lost()
+    }
+
+    /// Whether there are legs for [`Self::take_lost`].
+    pub(crate) fn any_lost(&self) -> bool {
         !self.lost.is_empty()
     }
 
     /// The legs a renderer that went had, each once: their leaves are on their way until [`Self::all_left`].
     pub(crate) fn take_lost(&mut self) -> Vec<Leg> {
-        self.leaving.extend(self.lost.iter().map(|leg| leg.call.clone()));
-        std::mem::take(&mut self.lost)
+        let lost = std::mem::take(&mut self.lost);
+        self.leaving.extend(lost.iter().cloned());
+        lost
     }
 
     /// The leaves of [`Self::take_lost`] are answered, or given up.
@@ -445,7 +506,9 @@ impl Legs {
     /// its way, for which the join waits.
     pub(crate) fn comes_back(&mut self, call: &str) -> bool {
         self.lost.retain(|leg| leg.call != call);
-        self.leaving.iter().any(|leaving| call.is_empty() || leaving == call)
+        self.leaving
+            .iter()
+            .any(|leaving| call.is_empty() || leaving.call == call)
     }
 }
 

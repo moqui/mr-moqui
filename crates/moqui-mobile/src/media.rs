@@ -32,13 +32,13 @@
 //! `moquiDesktop.media.on(fn)` events. While the service runs, the activity does not pause the webview.
 //!
 //! The checks here: the action is one of [`ACTIONS`]; the texts are clipped to [`TEXT_MAX`] characters with no
-//! control characters; the artwork is a path of the account's server ([`own_path`]), or an https URL with a host and no user or
-//! password, else none; the numbers are finite and not negative. Only a server page (`moqui-app`) in the main webview may ask (`commands::media_session`).
+//! control characters; the artwork is a path of the account's server ([`own_path`]), else none; the numbers are finite and not
+//! negative. Only a server page (`moqui-app`) in the main webview may ask (`commands::media_session`).
 //!
 //! **The artwork of private media.** A picture at a path of the account's server (`/apps/...`, as the page's own images) is asked for
 //! here, with the account's key as a page's image is ([`fetch_artwork`]), and handed to `MediaPlayback.artwork` as bytes. So it needs no
-//! public address, and it is in the app's memory and in the system's media controls, as a bitmap, and in no file. An https URL is
-//! fetched by `MediaPlayback.kt` with no sign-in, for media of the web.
+//! public address, and it is in the app's memory and in the system's media controls, as a bitmap, and in no file. A picture of
+//! another host is not fetched: a page names no address for the phone to reach. Media of the web has its picture through the server.
 //!
 //! **The media relay** ([`RELAY_PATH`], `moquiDesktop.mediaRelay(url)`): some media hosts send an open-ended
 //! range (`Range: bytes=N-`, what `<video>` and `<audio>` ask) at about the media's own bit rate, too slow for a
@@ -153,24 +153,13 @@ fn own_path(given: &str) -> Option<String> {
     Some(format!("{}{query}", url.path()))
 }
 
-/// The artwork's path on the account's server ([`own_path`]), or its URL if that is https with a host and no user or password.
+/// The artwork's path on the account's server ([`own_path`]); none for a picture anywhere else.
 pub(crate) fn artwork(given: Option<&str>) -> Option<String> {
     let given = given?.trim();
     if given.is_empty() || given.len() > URL_MAX {
         return None;
     }
-    if let Some(path) = own_path(given) {
-        return Some(path);
-    }
-    let url = Url::parse(given).ok()?;
-    if url.scheme() != "https"
-        || url.host_str().is_none_or(str::is_empty)
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
-    }
-    Some(url.to_string())
+    own_path(given)
 }
 
 /// A number of seconds or a rate: finite and not negative, else none.
@@ -211,7 +200,7 @@ pub(crate) fn artwork_to_ask(last: &mut Option<String>, action: &str, state: &Me
     if action != "update" {
         *last = None;
     }
-    let path = state.artwork_url.as_ref().filter(|url| url.starts_with('/'))?;
+    let path = state.artwork_url.as_ref()?;
     if action == "stop" || last.as_ref() == Some(path) {
         return None;
     }
