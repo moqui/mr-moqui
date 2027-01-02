@@ -509,10 +509,11 @@ module.exports = {
         },
         cycleNotify(id) { this.store().cycleNotify(id).catch((err) => this.notify(err)); },
         // the terminal's own keys (§9.5): Ctrl+Shift chords, which xterm.js passes over, rebindable as moqui.keymap actions;
-        // none of them is a key a browser keeps for itself (Ctrl+Shift+N, T, W and Tab are). Ctrl+PgUp and PgDn, and with Shift, are a browser's
-        // for its own tabs, so they are this screen's tabs' in the desktop app alone, which leaves a page the keys it takes.
+        // none of them is a key a browser keeps for itself (Ctrl+Shift+N, T, W and Tab are). Ctrl+PgUp and PgDn, and with Shift, and Ctrl+Shift+T are a
+        // browser's for its own tabs, so they are this screen's tabs' in the desktop app alone, which leaves a page the keys it takes.
         keyBindings() {
             const tabKeys = window.moquiDesktop && !this.solo ? [
+                { keys: "Ctrl+Shift+T", action: "terminalNewTab", label: localize("New terminal tab"), run: () => this.openFirst() },
                 { keys: "Ctrl+PageDown", action: "terminalNextTab", label: localize("Next terminal tab"), run: () => this.goToTab(true) },
                 { keys: "Ctrl+PageUp", action: "terminalPreviousTab", label: localize("Previous terminal tab"), run: () => this.goToTab(false) },
                 { keys: "Ctrl+Shift+PageDown", action: "terminalMoveTabRight", label: localize("Move the terminal tab right"), run: () => this.shiftTab(true) },

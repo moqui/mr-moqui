@@ -59,7 +59,8 @@ the `KEYMAP` preference rebinds them; none is one a browser keeps):
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+Shift+Enter | New session |
+| Ctrl+Shift+Enter | New session, in a tab of its own |
+| Ctrl+Shift+T | The same, in the desktop app only (a browser opens the tab closed last) |
 | Ctrl+Shift+D, Ctrl+Shift+E | Split right, split down |
 | Ctrl+Shift+X | Close the pane |
 | Ctrl+Shift+Z | Zoom the pane |
