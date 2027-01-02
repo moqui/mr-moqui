@@ -108,7 +108,8 @@ about in the app's own dialog (`DownloadQuestion`), with the server's name and t
 of the server's type with it: one question at a time, the page's others waiting for its answer. A no, or no answer in a
 minute, refuses the page's downloads that follow no tap until another page loads. A page of the same server that loads with
 no tap since the no, as one that loads itself again does, is not asked about either: its downloads are refused until the
-person taps. The question goes with its page and with its activity, as a no (`AppQuestion`, the vault's and the location
+person taps. A no lapses after five minutes, so that a person whose taps do not reach the activity is asked again. A no to a
+link of another app (`openExternal`) is for links alone, by the same rules, and one to a download for downloads alone. The question goes with its page and with its activity, as a no (`AppQuestion`, the vault's and the location
 share's too). With the app not in front the file is refused, without a question. A tap by an accessibility service
 (TalkBack) does not reach the activity, so there the question is asked. The shell's own page needs none for the files it
 makes and links.
@@ -1156,7 +1157,7 @@ A server page has six more members on `moquiDesktop` (`src/bridge.js`), checked 
 - `openExternal(url)` also opens another app's own scheme (letters, digits, `+` and `-`, as `notes-app:`), never the
   phone's files, scripts or intents: after a tap of the person's in the page (within ten seconds, one link a tap, a tap
   that allowed a download not again), else, as with a screen reader, when they say yes in the app's own dialog, which
-  shows the server and the link and goes by the rules of a [download's](#downloads). Its promise rejects when the link is
+  shows the server and the link and goes by the rules of a [download's](#downloads), with a no of its own. Its promise rejects when the link is
   not opened, and when no app on the phone opens it, so the page can offer another way.
 - `share({title, text, url})` opens Android's share sheet with the text and the URL (the URL once, when the text does
   not have it already), without the app itself in the list; its promise rejects when all three are empty.

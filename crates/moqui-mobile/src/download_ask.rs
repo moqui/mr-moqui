@@ -15,10 +15,10 @@
 //! Whether a page's download is the person's (docs/ui/Mobile-Client.md, Downloads). One that follows their tap is saved
 //! with no question; one tap allows one download. Any other is asked about first, by the app's own dialog, one question
 //! at a time: a second waits for the first's answer, and after a no the page's others are refused, and those of the pages
-//! of its server that load after it with no tap of the person's.
+//! of its server that load after it with no tap of the person's, for five minutes ([`NO_HOLDS`]).
 //!
-//! Another app's own link (`commands::open_external`) goes by the same rule and has its own question, one with the
-//! downloads'. A location share extended in the page takes a tap too, with no question here.
+//! Another app's own link (`commands::open_external`) goes by the same rule and has its own question and its own no; one
+//! question of either is open at a time. A location share extended in the page takes a tap too, with no question here.
 //!
 //! The tap is the native code's word (`MainActivity.dispatchTouchEvent`), never the page's: a page's script can call the
 //! commands itself with any argument.
@@ -36,6 +36,18 @@ const TAP: Duration = Duration::from_secs(10);
 /// The taps that allowed a download which are remembered: more than the downloads under way at once.
 const USED: usize = 64;
 
+/// How long a no holds with no tap: a page cannot ask again and again, and a person whose taps the phone does not tell (a
+/// screen reader) is asked anew.
+const NO_HOLDS: Duration = Duration::from_secs(5 * 60);
+
+/// What a page does that is asked about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    Download,
+    /// Opens another app's own link.
+    Link,
+}
+
 /// The person's answer to the question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
@@ -52,9 +64,11 @@ pub(crate) struct Began {
     tap: Option<u64>,
 }
 
-/// A no to a page's download.
+/// A no to what a page did.
 #[derive(Debug)]
 struct Refusal {
+    act: Act,
+    at: Instant,
     server: String,
     page: u64,
     /// The last tap before it.
@@ -70,8 +84,8 @@ struct State {
     used: VecDeque<u64>,
     /// The page shown, counted.
     page: u64,
-    /// The person said no on this page, or on one of its server before it, with no tap since.
-    refused: Option<Refusal>,
+    /// The person said no on this page, or on one before it, with no tap since: one for an act and a server.
+    refused: Vec<Refusal>,
     /// The question is open.
     asking: bool,
 }
@@ -90,9 +104,8 @@ impl Gate {
         state.tap += 1;
         state.tapped = Some(now);
         // the person uses the page that came after the no
-        if state.refused.as_ref().is_some_and(|no| no.page != state.page) {
-            state.refused = None;
-        }
+        let page = state.page;
+        state.refused.retain(|no| no.page == page);
     }
 
     /// A download begins: its request came.
@@ -119,7 +132,19 @@ impl Gate {
 
     /// Whether the download of a page of `server` may be saved, or its link to another app opened: by its tap, else by the answer to `ask`, which is given
     /// the page's number. Waits while another's question is open, so never on the main thread.
-    pub(crate) fn allows(&self, began: Began, server: &str, ask: impl FnOnce(u64) -> Answer) -> bool {
+    pub(crate) fn allows(&self, act: Act, began: Began, server: &str, ask: impl FnOnce(u64) -> Answer) -> bool {
+        self.allows_at(Instant::now, act, began, server, ask)
+    }
+
+    /// [`Gate::allows`], with the time by `clock`.
+    fn allows_at(
+        &self,
+        clock: impl Fn() -> Instant,
+        act: Act,
+        began: Began,
+        server: &str,
+        ask: impl FnOnce(u64) -> Answer,
+    ) -> bool {
         let mut state = moqui_lib::sync::lock(&self.state);
         if take(&mut state, began) {
             return true;
@@ -127,7 +152,11 @@ impl Gate {
         while state.asking && state.page == began.page {
             state = moqui_lib::sync::wait(&self.changed, state);
         }
-        if state.page != began.page || state.refused.as_ref().is_some_and(|no| no.server == server) {
+        let now = clock();
+        state
+            .refused
+            .retain(|no| now.saturating_duration_since(no.at) < NO_HOLDS);
+        if state.page != began.page || state.refused.iter().any(|no| no.act == act && no.server == server) {
             return false;
         }
         state.asking = true;
@@ -140,7 +169,10 @@ impl Gate {
         state.asking = false;
         if answer == Answer::No {
             // also when the page went with the question open, as one that loads itself again does
-            state.refused = Some(Refusal {
+            state.refused.push(Refusal {
+                act,
+                // from the answer, as the question may be open for long
+                at: clock(),
                 server: server.to_string(),
                 page: began.page,
                 tap,
@@ -155,9 +187,8 @@ impl Gate {
     pub(crate) fn page_gone(&self) -> u64 {
         let mut state = moqui_lib::sync::lock(&self.state);
         state.page += 1;
-        if state.refused.as_ref().is_some_and(|no| no.tap != state.tap) {
-            state.refused = None;
-        }
+        let tap = state.tap;
+        state.refused.retain(|no| no.tap == tap);
         self.changed.notify_all();
         state.page
     }

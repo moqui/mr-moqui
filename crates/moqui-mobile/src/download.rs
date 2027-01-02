@@ -46,7 +46,7 @@ use moqui_client_tauri::SHELL_ORIGIN;
 use tauri::http::{Response, StatusCode};
 use tauri::{AppHandle, Webview};
 
-use crate::download_ask::{frame_script, gate, Answer, Began};
+use crate::download_ask::{frame_script, gate, Act, Answer, Began};
 
 /// Downloads under way at once, past which one more is refused: a page cannot start them without end.
 const AT_ONCE: usize = 16;
@@ -397,7 +397,9 @@ impl Asked {
             let server = crate::native::host()
                 .and_then(|host| host.page.app_server())
                 .unwrap_or_default();
-            let allowed = gate().allows(self.began, &server, |page| ask(name, kind, &server, page));
+            let allowed = gate().allows(Act::Download, self.began, &server, |page| {
+                ask(name, kind, &server, page)
+            });
             if !allowed {
                 log::info!("Downloads: a file that followed no tap is not saved");
             }

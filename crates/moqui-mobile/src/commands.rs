@@ -951,7 +951,7 @@ pub(crate) fn may_open(
     server: &str,
     ask: impl FnOnce(u64) -> crate::download_ask::Answer,
 ) -> bool {
-    !app_scheme(url.scheme()) || gate.allows(gate.began(now), server, ask)
+    !app_scheme(url.scheme()) || gate.allows(crate::download_ask::Act::Link, gate.began(now), server, ask)
 }
 
 /// Ask the person whether `link`, of a page of `server`, opens in another app, in the app's own dialog.
