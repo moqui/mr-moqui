@@ -2783,4 +2783,27 @@ test("saved layouts survive reopening Arrange offline, show failures and follow 
         delete answers["/apps/windowLayouts"];
     }
 });
+
+test("a room's Block screenshots here stays on when a read of the room began before it was turned on, and the room is read again for the app's kept copy", async () => {
+    const vm = await openRoom();
+    const path = "/apps/BasicComms/Chat/";
+    let saved = null;
+    const answer = () => ({ room: clone(room), member: { lastReadEventSeq: 6, screenSecure: saved }, access: { isMember: true, canPost: true }, memberList: [] });
+    answers[path + "room"] = answer;
+    answers[path + "roomScreenSecure"] = (params) => { saved = params.on === "true" ? "Y" : null; return { screenSecure: saved === "Y" }; };
+    try {
+        // the read under way: what the server answered, and the settings as the read began
+        const early = answer(), settings = vm.settingVersions, reads = asked(path + "room").length;
+        vm.toggleRoomScreen();
+        await until(() => vm.member && vm.member.screenSecure === "Y", "the switch on");
+        vm.applyMeta(early, settings);
+        assert.equal(vm.member.screenSecure, "Y", "the earlier read does not turn it off");
+        await until(() => asked(path + "room").length === reads + 1, "the room read again");
+        await settle();
+        assert.equal(vm.member.screenSecure, "Y");
+    } finally {
+        delete answers[path + "room"];
+        delete answers[path + "roomScreenSecure"];
+    }
+});
 })();

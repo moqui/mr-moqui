@@ -11,7 +11,7 @@
 // finds of the screens opened in app windows, another person's request to verify in one dialog only (the shell's or
 // Chat's), and a number the phone's dialer handed the mobile app is filled in on the Dialer, the user pressing Call (and
 // picking the account when several can); a compose from the phone (sms: and smsto:) opens the thread of its number, and two
-// in a row to new numbers each put their own text in the composer.
+// in a row to new numbers each put their own text in the composer; a room's Block screenshots here outlives an earlier read.
 spec({ server: false, timeout: 60 })
 
 browser.runInPage({
