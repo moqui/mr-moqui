@@ -734,6 +734,7 @@ A notification itself is sent with `ec.makeNotificationMessage()` ([JS-Core-API]
 | `public.AccountServices.send#SessionCode` | `input` (`factorId`, one of the `sendableFactors` that `start#Session` answered) → `result.message`: a code for the sign-in that waits in this session, with the same answer when none waits |
 | `public.AccountServices.begin#Registration`, `verify#Registration`, `request#Recovery`, `manage#Account`, `manage#FactorRecovery` | `input` → `result` |
 | `ext.GoogleServices.verify#ReCaptcha` | `reCaptchaToken`, `reCaptchaSecret`: an error when the token does not verify, or when the `reCAPTCHA.site.key` preference is set without `reCAPTCHA.secret.key`; with neither key nothing is verified |
+| `ext.GoogleServices.get#ReCaptchaStatus` | → `keysSet`: whether both keys are set, never the keys |
 
 ## Administration: `org.moqui.admin`
 
