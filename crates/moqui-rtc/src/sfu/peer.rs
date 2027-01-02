@@ -265,6 +265,8 @@ pub(super) struct Peer {
     estimate_kbps: Option<u64>,
     reported_kbps: Option<u64>,
     last_layers: Instant,
+    /// Who is sent the room's screen changed since the layers were chosen ([`Peer::set_layers_due`]).
+    layers_due: bool,
     events: Vec<SfuEvent>,
     /// The smoothed loudness of each leg's microphone this peer publishes (127 plus the audio level, which is in negative
     /// dBov: higher is louder), and when it was last heard: the leg's own, or for a relay each relayed leg's.
@@ -300,6 +302,7 @@ impl Peer {
             estimate_kbps: None,
             reported_kbps: None,
             last_layers: now,
+            layers_due: false,
             events: Vec::new(),
             loudness: HashMap::new(),
             relay: None,
@@ -611,13 +614,31 @@ impl Peer {
             .iter()
             .filter(|o| o.need_keyframe && o.open_mid().is_some())
             .filter_map(|o| o.last_keyframe_request.map(|at| at + KEYFRAME_INTERVAL));
-        keyframes.fold(self.last_layers + LAYER_INTERVAL, Instant::min)
+        let layers = if self.layers_due {
+            self.last_layers
+        } else {
+            self.last_layers + LAYER_INTERVAL
+        };
+        keyframes.fold(layers, Instant::min)
     }
 
-    /// Re-chooses the layers now and then, as layers are first seen.
+    /// Has the next [`Peer::tick`] choose the layers, which is due at once. A viewer's page often says the size it shows a
+    /// screen at before the stage that presents the screen comes here: nothing was chosen then, and the screen waited up to
+    /// a second for the next look at the layers (issue #256).
+    pub fn set_layers_due(&mut self) {
+        self.layers_due = true;
+    }
+
+    /// Re-chooses the layers now and then, as layers are first seen, and as they are due.
     pub fn tick(&mut self, config: &SfuConfig, now: Instant) -> bool {
-        if now.saturating_duration_since(self.last_layers) >= LAYER_INTERVAL {
+        let regular = now.saturating_duration_since(self.last_layers) >= LAYER_INTERVAL;
+        if regular || self.layers_due {
+            let last = self.last_layers;
             self.choose_layers(config, now);
+            // one in between leaves the regular look at its time: the peers' looks stay spread out, not all after a stage
+            if !regular {
+                self.last_layers = last;
+            }
             return true;
         }
         false
@@ -683,6 +704,7 @@ impl Peer {
     /// Picks each video track's layer: the highest the subscriber wants that fits its share of the estimate.
     pub fn choose_layers(&mut self, config: &SfuConfig, now: Instant) {
         self.last_layers = now;
+        self.layers_due = false;
         if self.relay.is_some() {
             self.choose_relay_caps();
             return;
@@ -982,10 +1004,12 @@ impl Peer {
         let Some(entry) = self.tracks_in.iter_mut().find(|t| t.track.mid == mid) else {
             return;
         };
-        if entry
-            .last_keyframe_request
-            .get(&rid)
-            .is_some_and(|t| now.saturating_duration_since(*t) < KEYFRAME_INTERVAL)
+        let last = entry.last_keyframe_request.get(&rid).copied();
+        // viewers chosen together ask together: one request is for all of them, and takes one of the openings' allowance
+        if last == Some(now) {
+            return;
+        }
+        if last.is_some_and(|t| now.saturating_duration_since(t) < KEYFRAME_INTERVAL)
             && !(opening && entry.openings.take(OPENING_KEYFRAMES_PER_SECOND, now))
         {
             return;

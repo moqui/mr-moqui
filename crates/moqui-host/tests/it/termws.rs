@@ -1061,6 +1061,12 @@ fn a_shell_reaches_a_server_with_no_port_by_the_terminals_socket() {
         .as_str()
         .unwrap_or_else(|| panic!("{opened}"))
         .to_string();
+    // the prompt first: what is typed before it comes out behind it, on its line
+    let prompted = page.call(
+        "wait",
+        Some(serde_json::json!({"sessionId": id, "pattern": "\\$\\s*$", "timeoutSeconds": 10})),
+    );
+    assert_eq!(prompted["matched"], "pattern", "{prompted}");
     page.call(
         "send",
         Some(serde_json::json!({

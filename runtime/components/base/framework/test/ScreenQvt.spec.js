@@ -411,7 +411,7 @@ feature('a field that its rule hides counts as empty for the rules that name it'
         html = '';
         context.$mqQvt.fieldBox(whens[name], '', false);
         const style = html.match(/:style="([^"]*)"/)[1].replaceAll('&amp;', '&').replaceAll('&gt;', '>').replaceAll('&#39;', "'");
-        return runInContext('(' + style + ')', { formProps: { fields } }).display === '';
+        return runInContext('(' + style + ')', { formProps: { fields } }).display !== 'none';
     };
     const told = fields => ['repeat', 'weekdays', 'other', 'none'].filter(name => shows(name, fields)).join();
     assert.equal(told({ kind: 'days', repeat: 'week' }), 'repeat,weekdays');

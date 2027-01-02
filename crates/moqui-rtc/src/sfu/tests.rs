@@ -1227,6 +1227,107 @@ fn first_screen_keyframe_reaches_an_audio_only_call_promptly() {
     );
 }
 
+/// Issue #256: the page says the size it shows a screen at before the stage that presents the screen comes, and the
+/// viewer is sent the screen as the stage comes, not at the next look at the layers a second later.
+#[test]
+fn a_screen_asked_for_before_its_stage_is_sent_as_the_stage_comes() {
+    // at several times in the second between two looks: the subscription has the viewer's layers chosen
+    for after in [200, 400, 600, 800] {
+        let mut net = Net::new();
+        for leg in ["A", "B"] {
+            net.join(leg, false);
+            net.client_mut(leg).video_mid = None;
+        }
+        net.run(secs(10));
+        net.screen_of_join = Some("A");
+        net.join("S", false);
+        net.screen_of_join = None;
+        net.run(Duration::from_millis(150));
+        net.sfu
+            .subscribe(net.now, &LegKey::new(ROOM, "B"), 1, "S", Some(Layer::Mid))
+            .unwrap();
+        net.run(Duration::from_millis(after));
+        assert_eq!(net.received("B", "S", MediaKind::Video), 0, "not presented yet");
+        let presented = net.now;
+        net.sfu.set_screen_stage(ROOM, Some("S"));
+        assert!(due_at_once(&mut net), "the driver waits for no timer of the peers");
+        net.run(secs(2));
+        let first = net
+            .client("B")
+            .video_after("S", presented, |_| true)
+            .expect("the screen");
+        let waited = first - presented;
+        assert!(
+            waited <= Duration::from_millis(120),
+            "{after} ms after it asked, B waited {waited:?} for the screen"
+        );
+    }
+}
+
+/// Whether the SFU has its next timeout at once, as its driver reads it after a command.
+fn due_at_once(net: &mut Net) -> bool {
+    loop {
+        if let SfuOutput::Timeout(at) = net.sfu.poll_output() {
+            return at <= net.now;
+        }
+    }
+}
+
+/// Each change of who may watch a screen has the layers chosen at once, and one that changes nothing does not.
+#[test]
+fn who_may_watch_a_screen_is_chosen_for_at_once_and_only_on_a_change() {
+    let mut net = Net::new();
+    net.join("A", false);
+    net.join("G", false);
+    net.run(secs(1));
+    let guest = LegKey::new(ROOM, "G");
+    let settle = |net: &mut Net, set: &dyn Fn(&mut Net)| {
+        set(net);
+        let due = due_at_once(net);
+        net.run(Duration::from_millis(20));
+        due
+    };
+    assert!(settle(&mut net, &|n| n.sfu.set_presentation(ROOM, Some("A"), false)));
+    assert!(settle(&mut net, &|n| n.sfu.set_members_screen_only(ROOM, true)));
+    assert!(settle(&mut net, &|n| n.sfu.set_guest_video_recipient(&guest, true)));
+    assert!(!settle(&mut net, &|n| {
+        n.sfu.set_presentation(ROOM, Some("A"), false);
+        n.sfu.set_members_screen_only(ROOM, true);
+        n.sfu.set_guest_video_recipient(&guest, true);
+    }));
+}
+
+/// Viewers chosen together as a stage comes ask for one keyframe, which leaves one whose track opens just after its own.
+#[test]
+fn a_viewer_whose_track_opens_after_many_others_were_chosen_gets_a_keyframe_at_once() {
+    let mut net = Net::new();
+    let viewers = ["A", "B", "C", "D", "E", "F", "H"];
+    for leg in viewers {
+        net.join(leg, false);
+        net.client_mut(leg).video_mid = None;
+    }
+    net.run(secs(1));
+    net.hold_offers = Some("H".into());
+    net.screen_of_join = Some("A");
+    net.join("S", false);
+    net.screen_of_join = None;
+    net.run(Duration::from_millis(150));
+    for leg in &viewers[1..] {
+        net.sfu
+            .subscribe(net.now, &LegKey::new(ROOM, leg), 1, "S", Some(Layer::Mid))
+            .unwrap();
+    }
+    net.run(Duration::from_millis(40));
+    net.sfu.set_screen_stage(ROOM, Some("S"));
+    net.run(Duration::from_millis(50));
+    let opened = net.now;
+    net.answer_held("H");
+    net.run(secs(1));
+    let first = net.client("H").video_after("S", opened, |_| true).expect("the screen");
+    let waited = first - opened;
+    assert!(waited <= Duration::from_millis(120), "H waited {waited:?}");
+}
+
 /// Issue #256: a viewer whose track opens just after a keyframe was asked for (for another viewer, or for itself before
 /// its track was open) is sent one of its own at once, not at the next request the limit lets through.
 #[test]
