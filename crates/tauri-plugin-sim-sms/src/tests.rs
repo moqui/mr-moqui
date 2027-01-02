@@ -1216,6 +1216,8 @@ fn a_fetched_mms_is_handed_to_the_kotlin_as_its_parts() {
     assert_eq!(answer["parts"][0]["text"], "hey");
     let file = answer["parts"][1]["file"].as_str().unwrap();
     assert_eq!(std::fs::read(file).unwrap(), b"GI");
+    let same_moment = entry::downloaded_into(&bytes, Some(&dir), 5);
+    assert_ne!(same_moment["parts"][1]["file"], answer["parts"][1]["file"]);
     let failed = [0x8C, 0x84, 0x98, b'T', 0, 0x8D, 0x92, 0x99, 0xC1];
     assert_eq!(entry::downloaded_into(&failed, Some(&dir), 6)["ok"], false);
     assert_eq!(entry::downloaded_into(&[1, 2, 3], Some(&dir), 7)["ok"], false);

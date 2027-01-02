@@ -19,6 +19,7 @@
 //! Each works on a [`Ctx`]: the host, the crate's Kotlin and the state file. Without them (before the host is
 //! installed, or off Android) a command answers `{unavailable: true}`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -978,6 +979,9 @@ pub fn on_mms_downloaded(pdu_bytes: &[u8]) -> Value {
     downloaded_into(pdu_bytes, dir.as_deref(), now_ms())
 }
 
+/// Numbers the fetched messages of this process: two read in one millisecond keep their parts in files of their own.
+static FETCHED: AtomicU64 = AtomicU64::new(0);
+
 pub(crate) fn downloaded_into(pdu_bytes: &[u8], dir: Option<&std::path::Path>, stamp: i64) -> Value {
     let message = match pdu::decode(pdu_bytes) {
         Ok(pdu::Pdu::RetrieveConf(message)) => message,
@@ -997,6 +1001,7 @@ pub(crate) fn downloaded_into(pdu_bytes: &[u8], dir: Option<&std::path::Path>, s
         return json!({ "ok": false, "status": message.headers.retrieve_status,
             "reason": message.headers.retrieve_text });
     }
+    let fetched = FETCHED.fetch_add(1, Ordering::Relaxed);
     let mut parts = Vec::new();
     for (at, part) in message.parts.iter().enumerate() {
         let media = part.content_type.media.as_str();
@@ -1012,7 +1017,7 @@ pub(crate) fn downloaded_into(pdu_bytes: &[u8], dir: Option<&std::path::Path>, s
             let Some(dir) = dir else {
                 continue;
             };
-            let file = dir.join(format!("{stamp}-{at}"));
+            let file = dir.join(format!("{stamp}-{fetched}-{at}"));
             let written = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&file, &part.data));
             if let Err(err) = written {
                 log::error!("SIM texts: a part of a fetched MMS was not kept: {err}");
