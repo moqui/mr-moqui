@@ -27,8 +27,9 @@
     const prelude = `
 let $comma = false;
 const $stack = [];
-// Within a dialog: its focus-field is for when it opens (focusField of the form node), and not where the page starts. Kept
-// on the stack, as a variable more in every unit is more than the engine compiles of one as large as Commons Home.
+// Within a dialog: its focus-field is for when it opens (focusField of the form node), and not where the page starts.
+// No variable of its own: quickjs-oxide fails at exactly 247 parameters and locals (no register is left for temporaries; with
+// one fewer, or with more, which spill, it compiles), and with one variable more here Commons Home has that many.
 $stack.inDialog = false;
 // While $captured runs, the writes go to its array rather than the output: a node a list cell holds as a value.
 let $sink = null;
