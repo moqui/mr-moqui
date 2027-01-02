@@ -175,13 +175,18 @@ pub fn header_list<'a>(lines: impl IntoIterator<Item = &'a [u8]>) -> Option<Stri
     list
 }
 
-/// Log a client address header that names no address where the client's should be, at most once a minute.
-fn note_unnamed(peer: IpAddr, header: &str, value: &str) {
-    static NOTED_MINUTE: AtomicU64 = AtomicU64::new(0);
+/// Whether this is the first call of the minute for `noted`, for a log line that may be asked for at every request.
+fn first_this_minute(noted: &AtomicU64) -> bool {
     let minute = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() / 60);
-    if NOTED_MINUTE.swap(minute, Ordering::Relaxed) == minute {
+    noted.swap(minute, Ordering::Relaxed) != minute
+}
+
+/// Log a client address header that names no address where the client's should be, at most once a minute.
+fn note_unnamed(peer: IpAddr, header: &str, value: &str) {
+    static NOTED_MINUTE: AtomicU64 = AtomicU64::new(0);
+    if !first_this_minute(&NOTED_MINUTE) {
         return;
     }
     let shown: String = value.chars().take(200).collect();
@@ -216,27 +221,32 @@ impl ClientAddressing {
     }
 
     /// `header` and `trusted` as set, except that on a node that takes links (an edge or all-in-one node) a header with
-    /// no trusted proxies is ignored, with an error: an edge node faces the internet, a header believed from any peer
-    /// would let each client name its own address, and the edge node passes that address on to its local nodes
-    /// (plans/archive/Edge-Node.md §5.3, §10).
+    /// no trusted proxies is ignored, with an error (at most one a minute): an edge node faces the internet, a header
+    /// believed from any peer would let each client name its own address, and the edge node passes that address on to its
+    /// local nodes (plans/archive/Edge-Node.md §5.3, §10).
     fn for_node(header: &str, trusted: Vec<Cidr>, takes_links: bool) -> Self {
         if takes_links && !header.trim().is_empty() && trusted.is_empty() {
-            tracing::error!(
-                "client-ip-header {} is set with no trusted-proxies on an edge node: it is ignored; name the proxies in \
-                 front in the webroot webapp's trusted-proxies to use it",
-                header.trim()
-            );
+            static NOTED_MINUTE: AtomicU64 = AtomicU64::new(0);
+            if first_this_minute(&NOTED_MINUTE) {
+                tracing::error!(
+                    "client-ip-header {} is set with no trusted-proxies on an edge node: it is ignored; name the \
+                     proxies in front in the webroot webapp's trusted-proxies to use it",
+                    header.trim()
+                );
+            }
             return Self::new("", trusted);
         }
         Self::new(header, trusted)
     }
 
-    /// From the running conf ([`crate::context::conf_env::webroot_setting`]), for a request with no factory.
+    /// [`Self::of_factory`] from the running conf ([`crate::context::conf_env::webroot_setting`]), for a request with no
+    /// factory.
     pub fn of_properties() -> Self {
         use crate::context::conf_env::webroot_setting;
-        Self::new(
+        Self::for_node(
             &webroot_setting("client-ip-header"),
             parse_cidrs(&webroot_setting("trusted-proxies"), "trusted-proxies"),
+            crate::edge::takes_links(),
         )
     }
 
