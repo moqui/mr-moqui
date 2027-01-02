@@ -182,8 +182,9 @@
         generated into runtime/.env (moqui_conf__push__web__vapid_key) and shared by the cluster's members (a new key makes
         every browser subscribe again); the public key is derived from it and given to the browser. subject is the contact
         the push services see: a mailto: or https: URL, which a production instance should set to its operator's address.
-        max-subscriptions is the most browser subscriptions one user keeps active (0: no cap); a new one past it disables
-        the longest unregistered, since each is a post to a host the browser names on every message. allow-loopback true
+        max-subscriptions is the most subscriptions one user keeps active, of browsers and of apps by UnifiedPush together
+        (0: no cap); a new one past it deletes the longest unregistered, since each is a post to a host the browser or
+        app names on every message. allow-loopback true
         lets a push go to a push service on this host itself (localhost, 127.0.0.1, [::1]; a local ntfy server for a test
         or development run), which is refused by default with every internal address; a production instance refuses it (and
         says so in the log).

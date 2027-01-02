@@ -161,7 +161,7 @@ A text written on the desktop or the web in a synced room is a delivery to the b
 
 The push is `send#WebPush` with `kind` `simSend` and the bridge's device key in `loginKeyList`. By FCM it is a data
 message `{kind: simSend, pushId, chatBridgeId}`, sealed to the device's keys as a notification is, high priority, 10
-minutes to live, one collapse key a bridge (`simSend:<chatBridgeId>`); by UnifiedPush the same, encrypted. No browser
+minutes to live, one collapse key a bridge (a digest, made for the device); by UnifiedPush the same, encrypted. No browser
 gets it. Without a push service the phone takes at its start, when it comes to the front, and every 15 minutes.
 
 `simSent`:

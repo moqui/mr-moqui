@@ -1150,8 +1150,8 @@ fn a_web_endpoint_that_answers_late_is_disabled_as_failing() {
 }
 
 /// SEC-COM-81: a user keeps at most `push/web@max-subscriptions` (10) browser subscriptions active, each an endpoint
-/// of any https host; a new one past it disables the longest unregistered. And a test push is one a user in ten
-/// seconds, whichever of the user's endpoints asks.
+/// of any https host; a new one past it deletes the longest unregistered, an app's by UnifiedPush too. And a test push is
+/// one a user in ten seconds, whichever of the user's endpoints asks.
 #[test]
 fn a_user_keeps_ten_browser_subscriptions_and_one_test_push_at_a_time() {
     let bed = bed();
@@ -1177,8 +1177,32 @@ fn a_user_keeps_ten_browser_subscriptions_and_one_test_push_at_a_time() {
         .filter(|row| millis_of(row, "disabledDate").is_none())
         .map(|row| field(row, "endpoint"))
         .collect();
-    assert_eq!((web.len(), active.len()), (12, 10), "{active:?}");
+    assert_eq!((web.len(), active.len()), (10, 10), "{active:?}");
     assert!(active.contains(&endpoint(11)), "{active:?}");
+    // an app's registration by UnifiedPush is one of the ten, and one by FCM is not
+    let hash = super::super::web_push::endpoint_hash(&endpoint(3));
+    for (provider, kept) in [("PushFcm", 10), ("PushUnified", 9)] {
+        update(
+            &bed.facade,
+            DEVICE,
+            &[("endpointHash", hash.as_str())],
+            &[("pushProviderEnumId", text(provider))],
+        );
+        ok(
+            "org.moqui.ui.NotificationServices.store#WebPushSubscription",
+            &[
+                ("endpoint", text(&endpoint(if kept == 10 { 12 } else { 11 }))),
+                ("p256dhKey", text(UA_PUBLIC)),
+                ("authSecret", text(AUTH)),
+            ],
+        );
+        let web = rows(
+            &bed.facade,
+            DEVICE,
+            &[("userId", "carol"), ("pushProviderEnumId", "PushWeb")],
+        );
+        assert_eq!(web.len(), kept, "beside one of {provider}");
+    }
     let test = |n: usize| {
         let out = ok(
             "org.moqui.ui.NotificationServices.send#TestPush",
@@ -2449,7 +2473,7 @@ fn a_sim_send_is_an_urgent_sealed_message_of_its_bridge() {
     );
     assert_eq!(
         body["message"]["android"],
-        serde_json::json!({"priority": "HIGH", "ttl": "600s", "collapse_key": "simSend:SIM1"})
+        serde_json::json!({"priority": "HIGH", "ttl": "600s", "collapse_key": notice_collapse_key("D1", "simSend", "SIM1")})
     );
     let unified = super::super::fcm::device_data("D1", &notice, 1_800_000_000);
     assert_eq!(unified["chatBridgeId"], "SIM1");

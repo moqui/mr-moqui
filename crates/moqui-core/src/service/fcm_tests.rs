@@ -211,7 +211,7 @@ fn a_ring_is_a_high_priority_data_message_with_the_call_and_its_ring_time() {
                 "topic": "IncomingCall", "tag": "call-CS1", "callSessionId": "CS1", "chatRoomId": "ROOM1",
                 "caller": "Ann", "video": "true", "expiresAt": "1800000045000",
             },
-            "android": {"priority": "HIGH", "ttl": "45s", "collapse_key": "call-CS1"},
+            "android": {"priority": "HIGH", "ttl": "45s"},
         }})
     );
     // FCM takes strings only in data, and 4 KB in all
@@ -343,8 +343,16 @@ fn a_ring_end_says_which_call_and_why_and_replaces_its_ring() {
         serde_json::json!({"kind": "ringEnded", "topic": "IncomingCall", "tag": "call-CS1", "callSessionId": "CS1",
             "reason": "answered"})
     );
-    assert_eq!(body["message"]["android"]["collapse_key"], "call-CS1");
     assert_eq!(body["message"]["android"]["priority"], "HIGH");
+    // one key for a device's pushes of a call, and another for each device's
+    let key = |device: &str, notice: &Notice| {
+        let body = device_message("t", device, None, notice, 1_700_000_000);
+        body["message"]["android"]["collapse_key"].clone()
+    };
+    let ring = &every_kind()[1];
+    assert!(key("100050", ring).is_string());
+    assert_eq!(key("100050", ring), key("100050", ended));
+    assert_ne!(key("100050", ring), key("100051", ring));
 }
 
 #[test]

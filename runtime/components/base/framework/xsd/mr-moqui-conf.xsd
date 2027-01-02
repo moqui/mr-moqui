@@ -3608,7 +3608,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="vapid-key" type="xs:string"><xs:annotation><xs:documentation>A secret, generated into runtime/.env.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="subject" type="xs:string" default="mailto:admin@localhost"/>
                     <xs:attribute name="max-subscriptions" type="xs:integer" default="10"><xs:annotation><xs:documentation>
-                        The most browser subscriptions one user keeps active (0: no cap); past it the longest unregistered is disabled.</xs:documentation></xs:annotation></xs:attribute>
+                        The most subscriptions one user keeps active, of browsers and of apps by UnifiedPush together (0: no cap); past it the longest unregistered is deleted.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="allow-loopback" type="boolean" default="false"><xs:annotation><xs:documentation>
                         A push to a push service on this host itself (localhost, 127.0.0.1, [::1]): for a test or development run with a local ntfy server only; refused by default, as every internal address is, and always on a production instance.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>

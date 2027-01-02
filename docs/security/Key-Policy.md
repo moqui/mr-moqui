@@ -27,7 +27,7 @@ named in [the last section](#what-the-deployer-decides).
   its own (HKDF or HMAC). These keys have more than one use today:
   - `server-grant`: a script's grants, the queued service calls (`service/queued_authz.rs`) and the cursors of the
     document tools (`document/page.rs`), each under its own label;
-  - `push/web@vapid-key`: signs Web Push tokens, and its bytes key the collapse keys of chat pushes (`service/chat_push.rs`);
+  - `push/web@vapid-key`: signs Web Push tokens, and its bytes key the collapse keys of chat pushes and of pushes by FCM (`service/chat_push.rs`);
   - `edge@link-key`: the edge link's certificate, and the certificate the apps pin on the local network (`crates/moqui-host/src/lan`);
   - `cluster-member@tls-key`: the cluster's TLS, and by SHA-256 with a label the login and proof keys of the SSH
     transport (`crates/moqui-host/src/ssh/cluster.rs`);
