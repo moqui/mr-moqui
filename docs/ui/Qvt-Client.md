@@ -987,7 +987,8 @@ and `track(vm, isOpen, close)` (in `mounted`; the returned function in `beforeUn
 the page root's own history (the desktop and mobile shell's), and answers whether it closed something. What is in front
 goes first (`front()`: the floating window with the focus, else the open tray): while it is there only its layers close,
 and with none `pop` answers false, so Esc then closes the tray. `within` keeps it to the layers inside an element (Chat's
-Esc). `closing` is true while a layer closes, so a link it follows is a step back in the shell's history. Esc asks
+Esc). `closing` is true while a layer closes, so a link it follows is a step back in the shell's history, and `agreed` while a dialog closes
+whose typed text the user agreed to lose, so that one which asks that itself does not ask again. Esc asks
 `pop({popups: false, base: false})`; the shell's Back and Android's back gesture ask `pop()`. Layers are not in the browser's
 history, so the browser's Back does not close them.
 

@@ -409,12 +409,15 @@
         moqui.confirmAction(localized("Close this without saving what you typed?")).then((isAgreed) => {
             if (!isAgreed || !popup.isConnected) return;
             typedInto.forEach((el) => { if (popup.contains(el)) typedInto.delete(el); });
-            escapePopup();
+            // a dialog that asks the same itself (Files' text editor) does not ask again
+            moqui.back.agreed = true;
+            try { escapePopup(); } finally { moqui.back.agreed = false; }
         });
     };
     moqui.back = {
         base: null,
         closing: false,
+        agreed: false,
         // the element in front of the page: the floating window with the focus, else the open tray (m-qapps-root's)
         front() {
             const doc = root.document;
