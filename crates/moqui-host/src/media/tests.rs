@@ -756,6 +756,41 @@ fn more_jobs_of_one_user_than_their_share_are_all_done() {
     pool.close();
 }
 
+/// A request that waits for a helper lends its worker's place: the pool's only worker, and the next request runs.
+#[test]
+fn a_requests_wait_for_a_helper_lends_its_workers_place() {
+    let scratch = Scratch::new("lent");
+    let fake = fake(|config| config.job = FakeJob::Hang);
+    let pool = Arc::new(start(&fake, config()));
+    ready(&pool);
+    let first = ask_as(&pool, &scratch, "ann", 10_000);
+    wait_for("the first job runs", || pool.status().running == 1);
+    let requests = moqui_core::service::RequestPool::idle();
+    requests.start(1, 4).unwrap();
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context();
+    let waits = {
+        let (pool, base) = (Arc::clone(&pool), base(&scratch));
+        let source = scratch.source("waits.webm");
+        requests
+            .try_submit(Arc::clone(ctx.factory()), move || {
+                let jobs = Jobs {
+                    who: Some("ann".to_string()),
+                    queue_wait: Duration::from_secs(10),
+                    ..jobs(&pool, &base)
+                };
+                Ok(jobs.probe(input_of(&source)).is_ok())
+            })
+            .unwrap()
+    };
+    wait_for("the request waits", || pool.status().queued == 1);
+    let next = requests.try_submit(Arc::clone(ctx.factory()), || Ok(5)).unwrap();
+    assert_eq!(next.recv_timeout(WAIT).unwrap().unwrap(), 5);
+    assert_eq!(pool.status().queued, 1);
+    pool.close();
+    assert!(!waits.recv_timeout(WAIT).unwrap().unwrap());
+    assert!(first.join().unwrap().is_err());
+}
+
 /// A probe for `who` on a thread of its own, which waits `wait_ms` for its turn.
 fn ask_as(
     pool: &Arc<Pool>,

@@ -858,8 +858,9 @@ impl Pool {
     }
 
     /// A ready, idle helper, marked busy; the caller waits its turn in the queue for one, at most `wait`, and leaves
-    /// the queue once `cancel` is set. One for a user whose callers have half of the queue already waits outside it, within
-    /// the same `wait`, until one of them leaves.
+    /// the queue once `cancel` is set. A request that waits lends its worker's place meanwhile
+    /// ([`moqui_core::service::outside`]), and is refused busy when as many as may do so do. One for a user whose callers
+    /// have half of the queue already waits outside it, within the same `wait`, until one of them leaves.
     fn take_worker(
         &self,
         wait: Duration,
@@ -910,52 +911,71 @@ impl Pool {
             Some(who) => queue.outside.push_back((ticket, who)),
             None => queue.waiting.push_back((ticket, who)),
         }
-        let leave = |queue: &mut Queue| queue.leave(ticket);
-        loop {
-            queue.admit(most);
-            if queue.closed || stops() {
-                leave(&mut queue);
-                drop(queue);
-                self.shared.notify();
-                return Err(JobError::NotAvailable("media processing is stopping".to_string()));
-            }
-            if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
-                leave(&mut queue);
-                drop(queue);
-                self.shared.notify();
-                return Err(JobError::Helper {
-                    code: "cancelled".to_string(),
-                    message: "the job was cancelled while it waited for a helper".to_string(),
-                });
-            }
-            if let Availability::Unavailable(why) = self.availability() {
-                leave(&mut queue);
-                drop(queue);
-                self.shared.notify();
-                return Err(JobError::NotAvailable(why));
-            }
-            if queue.waiting.front().is_some_and(|(first, _)| *first == ticket) {
-                if let Some(worker) = self.claim_free() {
-                    queue.waiting.pop_front();
-                    drop(queue);
-                    self.shared.notify();
-                    return Ok(worker);
-                }
-            }
-            let now = Instant::now();
-            if now >= until {
-                leave(&mut queue);
-                drop(queue);
-                self.shared.notify();
-                return Err(JobError::Busy);
-            }
-            queue = self
-                .shared
-                .changed
-                .wait_timeout(queue, (until - now).min(WAIT_TICK))
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+        let look = |queue: &mut Queue| self.look(queue, ticket, cancel, &stops);
+        let found = look(&mut queue);
+        drop(queue);
+        if let Some(found) = found {
+            self.shared.notify();
+            return found;
         }
+        // a request's wait lends its worker's place, so waits for a helper do not take the places of other requests
+        let waited = moqui_core::service::outside(|| {
+            let mut queue = lock(&self.shared.queue);
+            loop {
+                let now = Instant::now();
+                let found = look(&mut queue).or_else(|| {
+                    (now >= until).then(|| {
+                        queue.leave(ticket);
+                        Err(JobError::Busy)
+                    })
+                });
+                if let Some(found) = found {
+                    return found;
+                }
+                queue = self
+                    .shared
+                    .changed
+                    .wait_timeout(queue, (until - now).min(WAIT_TICK))
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+        });
+        let found = waited.unwrap_or_else(|| {
+            lock(&self.shared.queue).leave(ticket);
+            self.shared.record("busy", &JobError::Busy.message());
+            Err(JobError::Busy)
+        });
+        self.shared.notify();
+        found
+    }
+
+    /// What the caller with `ticket` in `queue` has now: a helper, or why it gets none, and it has left the queue; or
+    /// nothing yet.
+    fn look(
+        &self,
+        queue: &mut Queue,
+        ticket: u64,
+        cancel: Option<&AtomicBool>,
+        stops: &dyn Fn() -> bool,
+    ) -> Option<Result<Arc<Worker>, JobError>> {
+        queue.admit(self.config.queue);
+        let why = if queue.closed || stops() {
+            JobError::NotAvailable("media processing is stopping".to_string())
+        } else if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
+            JobError::Helper {
+                code: "cancelled".to_string(),
+                message: "the job was cancelled while it waited for a helper".to_string(),
+            }
+        } else if let Availability::Unavailable(why) = self.availability() {
+            JobError::NotAvailable(why)
+        } else {
+            let is_first = queue.waiting.front().is_some_and(|(first, _)| *first == ticket);
+            let worker = is_first.then(|| self.claim_free()).flatten()?;
+            queue.waiting.pop_front();
+            return Some(Ok(worker));
+        };
+        queue.leave(ticket);
+        Some(Err(why))
     }
 
     /// A ready helper with no job, marked busy. The caller holds the queue's lock.

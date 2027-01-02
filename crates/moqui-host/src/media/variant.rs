@@ -205,7 +205,7 @@ impl Variants {
 
     /// The variant at `base` with one of `extensions`: there already, or made by `make` (which stores it at `base`
     /// with the extension it made and answers that extension), or made by a request already making it, which this one
-    /// waits for. What happened, and the variant's location.
+    /// waits for, or answers busy when as many requests as may wait so do. What happened, and the variant's location.
     pub(crate) fn get_or_make(
         &self,
         base: &str,
@@ -228,14 +228,19 @@ impl Variants {
             }
         };
         if !mine {
-            let mut outcome = lock(&flight.outcome);
-            while outcome.is_none() {
-                outcome = flight.done.wait(outcome).unwrap_or_else(PoisonError::into_inner);
-            }
-            let outcome = outcome
-                .clone()
-                .unwrap_or_else(|| Err(JobError::Failed("the variant's job stopped".to_string())));
-            return outcome.map(|location| (Got::Shared, location));
+            // as a wait for a helper, it lends a request worker's place
+            let outcome = moqui_core::service::outside(|| {
+                let mut outcome = lock(&flight.outcome);
+                loop {
+                    if let Some(outcome) = outcome.as_ref() {
+                        return outcome.clone();
+                    }
+                    outcome = flight.done.wait(outcome).unwrap_or_else(PoisonError::into_inner);
+                }
+            });
+            return outcome
+                .unwrap_or(Err(JobError::Busy))
+                .map(|location| (Got::Shared, location));
         }
         let mut landing = Landing {
             variants: self,
