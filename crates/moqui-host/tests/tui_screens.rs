@@ -779,10 +779,16 @@ fn list_order_holds_in_any_collation(view: &AppView<HostLink>) {
 }
 
 /// What changes with the data and not with the screens, as marks of their width: the Landing's count of all enumerations
-/// (each new one of any component moved its golden), and the List's stamps.
+/// (each new one of any component moved its golden), and when the seed template was loaded, which may be a day before
+/// today: the List's Changed column as `<stamp>`, and the Landing's and the Detail's as a time of today is written.
 fn as_data_grows(name: &str, text: String) -> String {
+    let text = match name {
+        "List" => load_stamps(&text, "<stamp>"),
+        "Landing" | "Detail" => load_stamps(&text, "<today> hh:mm"),
+        _ => text,
+    };
     if name != "Landing" {
-        return list_stamps(name, text);
+        return text;
     }
     let card = text.find("─ All enumerations ─").expect("the count's card");
     let start = card + text[card..].find(|ch: char| ch.is_ascii_digit()).expect("the count");
@@ -790,14 +796,10 @@ fn as_data_grows(name: &str, text: String) -> String {
     format!("{}{}{}", &text[..start], "#".repeat(digits), &text[start + digits..])
 }
 
-/// The List's Changed column (`yyyy-MM-dd HH:mm`, when the seed template was loaded) as `<stamp>`; other screens as
-/// they are.
-fn list_stamps(name: &str, text: String) -> String {
-    if name != "List" {
-        return text;
-    }
+/// Each stamp of a row (`yyyy-MM-dd HH:mm`) as the mask.
+fn load_stamps(text: &str, mask: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
+    let mut rest = text;
     let shape = |at: &[u8]| {
         at.len() >= 16
             && at[..16].iter().enumerate().all(|(i, b)| match i {
@@ -809,7 +811,7 @@ fn list_stamps(name: &str, text: String) -> String {
     };
     while let Some(at) = rest.as_bytes().windows(16).position(shape) {
         out.push_str(&rest[..at]);
-        out.push_str("<stamp>");
+        out.push_str(mask);
         rest = &rest[at + 16..];
     }
     out.push_str(rest);
