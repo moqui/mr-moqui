@@ -67,6 +67,7 @@ Guides [Mail-Inbound](../docs/interfaces/Mail-Inbound.md), [Mail-OAuth](../docs/
 | OAuth | Not yet run against real Google and Microsoft clients (the Testing 7-day limit and Google verification) | M5e, docs/interfaces/Mail-OAuth.md |
 | Invitations | An invitation to a household mailed by a real mail server and read in a mail client: the text, and its link opened on a phone. Only the test capture has had it so far | mr-home `plan/impl-core-apps.md`, P11 |
 | HOME on real devices | HOME's Comms, Commons and Home Lab in the Android and desktop apps and on an iPhone: a device set up by its QR code, a call and a push to who has HOME alone, a child's link to another site (also the long press), and `scripts/android-comms.py` against it | mr-home `plan/impl-core-apps.md`, P21 to P27 |
+| HOME's repairs on a phone | In the Android app and in an iPhone's browser: **Report a problem** in the + menu with a photo from the camera and a scanned label, then **Done** on Today, which opens the repair's page with its dialog, with a photo of the bill | mr-home `plan/impl-home-auto.md`, AP20 |
 
 ### Monitoring
 

@@ -187,6 +187,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::browser::chrome::browser_state,
             crate::browser::chrome::browser_new_tab,
             crate::browser::chrome::browser_move,
+            crate::browser::chrome::browser_place,
             crate::browser::chrome::browser_open,
             crate::browser::chrome::browser_close,
             crate::browser::chrome::browser_select,

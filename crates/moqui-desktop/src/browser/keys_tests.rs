@@ -40,8 +40,8 @@ fn the_keys_of_the_tabs_are_a_browser_s() {
         (9, true, Some(Action::Previous)),
         (34, false, Some(Action::Next)),
         (33, false, Some(Action::Previous)),
-        (34, true, None),
-        (33, true, None),
+        (34, true, Some(Action::MoveRight)),
+        (33, true, Some(Action::MoveLeft)),
         (49, false, Some(Action::At(0))),
         (56, false, Some(Action::At(7))),
         (57, false, Some(Action::Last)),
@@ -69,6 +69,11 @@ fn the_keys_of_the_tabs_are_a_browser_s() {
         assert_eq!(page_first(&shifted), wanted.is_some(), "Ctrl+Shift, {code}");
         assert!(!page_first(&key(code, false, false, true)), "{code}");
     }
+    assert!(page_first(&key(34, true, false, true)) && page_first(&key(33, true, false, true)));
+    assert!(
+        !page_first(&key(34, false, false, true)),
+        "the next tab, before a website"
+    );
     let typed = WebKey {
         control: false,
         command: false,

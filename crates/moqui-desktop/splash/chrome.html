@@ -22,11 +22,13 @@
         cursor: pointer; }
     button:hover { background: rgba(127, 127, 127, .18); }
     button:disabled { opacity: .4; cursor: default; background: transparent; }
-    .strip { display: flex; align-items: flex-end; gap: 2px; height: 36px; padding: 0 6px; }
+    .strip { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 36px; padding: 0 6px; }
     .tabs { display: flex; gap: 2px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
     .tab { display: flex; align-items: center; gap: 4px; max-width: 220px; min-width: 60px; height: 30px; padding: 0 6px 0 10px;
         border-radius: 8px 8px 0 0; cursor: default; flex: 0 1 auto; }
     .tab.front { background: var(--tab); }
+    .tab.dragged { opacity: .5; }
+    .drop { position: absolute; display: none; top: 5px; bottom: 1px; width: 2px; background: var(--accent); pointer-events: none; }
     .tab .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tab .x { padding: 0 5px; line-height: 18px; }
     .tab .out { display: none; }
@@ -69,7 +71,7 @@
 </head>
 <body>
 <div class="strip">
-    <div class="tabs" id="tabs"></div>
+    <div class="tabs" id="tabs"></div><div class="drop" id="drop"></div>
     <button id="new" type="button" title="New tab">＋</button>
     <button id="newSite" type="button" title="New website tab" style="display:none">🌐</button>
     <div class="right"><div class="right" id="right"></div><button id="more" type="button" title="Menu">⋯</button></div>
@@ -235,6 +237,44 @@
         return (s >= 3600 ? Math.floor(s / 3600) + ":" + two(Math.floor(s % 3600 / 60)) : String(Math.floor(s / 60))) + ":" + two(s % 60);
     }
 
+    // A tab dragged along the strip: a line shows where it lands. Escape, or letting go away from the strip, leaves it where it
+    // was. The strip, which stays while its tabs are drawn again, takes the pointer, so the end of a drag clicks no tab.
+    let drag = null;
+    const strip = $("tabs");
+    function startDrag(id, event) {
+        if (event.button !== 0 || state.tabs.length < 2 || event.target.closest("button")) return;
+        drag = { id, from: event.clientX, pointer: event.pointerId, moving: false, to: null };
+    }
+    function endDrag() {
+        if (drag && drag.moving && strip.hasPointerCapture(drag.pointer)) strip.releasePointerCapture(drag.pointer);
+        const moved = drag && drag.moving;
+        drag = null;
+        $("drop").style.display = "none";
+        if (moved) renderTabs();
+    }
+    window.addEventListener("pointermove", (event) => {
+        if (!drag || (!drag.moving && Math.abs(event.clientX - drag.from) < 5)) return;
+        if (!drag.moving) {
+            drag.moving = true;
+            strip.setPointerCapture(drag.pointer);
+            renderTabs();
+        }
+        const boxes = Array.from(strip.querySelectorAll(".tab:not(.app)"), (node) => node.getBoundingClientRect());
+        const near = event.clientY > -40 && event.clientY < 76;
+        const to = boxes.filter((box) => event.clientX > box.left + box.width / 2).length;
+        drag.to = near && boxes.length ? to : null;
+        const line = $("drop");
+        line.style.display = drag.to === null ? "none" : "block";
+        if (drag.to !== null) line.style.left = (to < boxes.length ? boxes[to].left - 2 : boxes[to - 1].right) + "px";
+    });
+    window.addEventListener("pointerup", () => {
+        const dropped = drag;
+        endDrag();
+        if (dropped && dropped.moving && dropped.to !== null) quiet("browser_place", { id: dropped.id, to: dropped.to });
+    });
+    window.addEventListener("pointercancel", endDrag);
+    window.addEventListener("keydown", (event) => { if (event.key === "Escape" && drag) endDrag(); });
+
     function renderTabs() {
         const box = $("tabs");
         box.replaceChildren();
@@ -246,7 +286,9 @@
             box.appendChild(app);
         }
         for (const tab of state.tabs) {
-            const node = el("div", null, "tab" + (tab.id === state.front ? " front" : "") + (tab.private ? " private" : ""));
+            const node = el("div", null, "tab" + (tab.id === state.front ? " front" : "") + (tab.private ? " private" : "") +
+                (drag && drag.moving && drag.id === tab.id ? " dragged" : ""));
+            node.addEventListener("pointerdown", (event) => startDrag(tab.id, event));
             const failed = tab.kind === "page" && tab.failed;
             const name = el("span", (failed ? "⚠ " : tab.loading ? "… " : "") + (tab.title || tab.url), "name");
             node.title = failed || (tab.kind === "page" ? tab.title : tab.url);
