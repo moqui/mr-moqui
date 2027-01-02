@@ -724,7 +724,7 @@ feature("an account sends no words of its own to others: two addresses hear of a
         signedInNow()
         mailed()
         const change = fields => out.errors.push(call(USERS + "update#UserAccount", {userId: ANN, ...fields}).errors)
-        change({username: "winner\n\nYou won a prize. Claim it at prize.example.org/claim before Friday, or call +1 555 0100.\n\n"})
+        change({username: "winner You won a prize. Claim it at prize.example.org/claim before Friday, or call +1 555 0100."})
         out.own = mailed()
         for (let n = 0; n <= 12; n++) change({emailAddress: "stranger" + n + "@example.net"})
         out.first = mailed().map(mail => mail.to)
