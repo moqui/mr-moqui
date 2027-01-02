@@ -66,7 +66,7 @@ fn told(roots: &[Json]) -> Json {
         "repositories": roots,
         "sides": "site: this server's own component, where changes go by default. developed: worked on here, changed in \
             place. upstream: others' work, changed only when the user asks for that",
-        "normalCommands": ["./moq test <component> --spec <Name>", "./moq test-client <component>", "./moq test-framework",
+        "normalCommands": ["./moq test <component> --spec <Name>", "./moq test-client <component> --serve", "./moq test-framework",
             "./moq build", "moqui test <component>", "cargo check, cargo test, cargo lint, cargo fmt",
             "git status, git diff, git log, git add, git commit"],
     })
