@@ -74,18 +74,25 @@ type Out = Result<BTreeMap<String, Value>, LibError>;
 /// Load runs need `LOAD_RUNNER` and authorization for all actions on the Tools app (§10), as the screens check:
 /// asked here whatever calls the service. When not, an error is added.
 pub(crate) fn may_run_loads() -> bool {
-    if !moqui_core::user::has_permission(PERMISSION).unwrap_or(false) {
-        add_error("Load runs need the LOAD_RUNNER permission");
-        return false;
-    }
-    match moqui_core::user::authorize_own("AT_XML_SCREEN", TOOLS_SCREEN, "all") {
-        Ok(()) => true,
-        Err(err) => {
-            tracing::info!(error = %err, "Refused a load run service");
-            add_error("Load runs need authorization for all actions on the Tools app");
+    match refusal() {
+        Some(why) => {
+            add_error(why);
             false
         }
+        None => true,
     }
+}
+
+/// Why the current user may not run loads, or None when they may: asked by each service, and while a run goes on.
+fn refusal() -> Option<&'static str> {
+    if !moqui_core::user::has_permission(PERMISSION).unwrap_or(false) {
+        return Some("Load runs need the LOAD_RUNNER permission");
+    }
+    if let Err(err) = moqui_core::user::authorize_own("AT_XML_SCREEN", TOOLS_SCREEN, "all") {
+        tracing::info!(error = %err, "Refused a load run");
+        return Some("Load runs need authorization for all actions on the Tools app");
+    }
+    None
 }
 
 fn add_error(message: impl Into<String>) {

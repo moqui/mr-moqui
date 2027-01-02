@@ -97,8 +97,8 @@ in the server's process. An instance short of memory sets a lower `load-runner@m
 - **Stop** stops each user after its current iteration. **Stop now** stops each before its next request: an iteration
   under way ends as it is, and the script on the user's thread, a service's own included, is interrupted. A service
   in a transaction rolls back; one with `transaction="ignore"` can be left half done.
-- **Its starter.** Every 10 seconds the run checks that the user who started it can still log in and holds
-  `LOAD_RUNNER`. When not it stops now, and the result says why (`run.stoppedBecause`).
+- **Its starter.** Every 10 seconds the run checks that the user who started it can still log in, holds
+  `LOAD_RUNNER` and is authorized for all actions on the Tools app. When not it stops now, and the result says why (`run.stoppedBecause`).
 - **Shutdown** stops every running load now and writes its result as stopped. A process that dies leaves no result.
 
 **After it ends.**
