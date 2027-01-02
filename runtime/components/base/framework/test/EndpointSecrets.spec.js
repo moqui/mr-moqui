@@ -247,6 +247,51 @@ feature("a message remote, a scrape target, a mail server and an MCP server lose
     }
 })
 
+feature("a snapshot imported with entity ECA rules off restores an endpoint with its secret, and a new address keeps the one it brings", {
+    when() {
+        const file = ec.resource.getLocationReference("runtime://db/snapshot/SpecEndpointSecrets.xml")
+        const load = (sendUrl, password) => {
+            file.putText(`<entity-facade-xml type="seed"><${REMOTE} systemMessageRemoteId="${remoteId}"
+                sendUrl="${sendUrl}" username="remote" ${password}/></entity-facade-xml>`)
+            try {
+                // an import asks for a recent sign-in; its caller comes from the Tools app
+                login("john.doe")
+                ec.artifactExecution.enableAuthz()
+                ec.artifactExecution.runAsUser("component://tools/screen/Tools.xml", () => {
+                    ec.service.sync().name("org.moqui.impl.EntityServices.import#EntityDataSnapshot")
+                        .parameters({zipFilename: "SpecEndpointSecrets.xml"}).call()
+                })
+                return {error: ec.message.errorsString || ""}
+            } finally {
+                ec.message.clearAll()
+                ec.artifactExecution.disableAuthz()
+                file.delete()
+            }
+        }
+        const stored = () => row(REMOTE, {systemMessageRemoteId: remoteId})
+        const out = {}
+        find(REMOTE, {systemMessageRemoteId: remoteId}).deleteAll()
+        out.restored = load("https://remote.example.com/in", 'password="spec-remote-pass"')
+        out.restoredPassword = stored().password
+        // the same row again, then a new address with its password
+        out.same = load("https://remote.example.com/in", "")
+        out.samePassword = stored().password
+        out.moved = load("https://remote.example.org/in", 'password="spec-remote-two"')
+        out.movedPassword = stored().password
+        out.movedUrl = stored().sendUrl
+        return out
+    },
+    then(out) {
+        out.restored.error == ""
+        out.restoredPassword == "spec-remote-pass"
+        out.same.error == ""
+        out.samePassword == "spec-remote-pass"
+        out.moved.error == ""
+        out.movedPassword == "spec-remote-two"
+        out.movedUrl == "https://remote.example.org/in"
+    }
+})
+
 feature("a mirrored repository keeps its token on its own server and loses it to another or to another user; a map provider's key and the tokens agents are woken with stay with their address", {
     when() {
         const out = {}

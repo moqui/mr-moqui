@@ -562,7 +562,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The endpoint-change rule of ConfigurationConnections.js for every record that keeps a secret beside the address it
         is sent to, on every write path (plans/archive/Security-Review-Low.md SEC-TLS-116; admin/EndpointSecrets.js moved): a change
         of an address field clears the stored secrets unless new ones are written with it, and says so; a model endpoint's
-        and an entity sync's is a member of ADMIN's only. Only a seed or install load answers for itself. An AgentMcpServer's
+        and an entity sync's is a member of ADMIN's only. Only a seed or install load answers for itself, not a snapshot
+        somebody imports, which keeps these rules with its entity rules off. An AgentMcpServer's
         or AgentRemoteA2a's URL counts by its origin, as their store services decide, and so does a GitRepository's: one
         renamed or moved on its server keeps its token; an EmailServer pointed at the edge node, or back from it, keeps its
         secrets (edge/setup.rs). -->
