@@ -711,41 +711,48 @@ fn edit_with(key: &str, user_id: &str, working: Option<&agents::Working>, work: 
         }
         adopt(key, page_id, access.on_database)?;
     }
-    let shared = loop {
-        let room = load(key, page_id, access.on_database)?;
-        if !lock(&room).closed {
-            break room;
-        }
-    };
     let editor = editor_of(user_id);
     // what the call comes to, made on the document as it is once what others stored is in it
     let mut made: Result<(PageEdit, Vec<u8>), Refusal> = Err(Refusal::new(500, "the page was not read"));
     // what the document took of a change that it stopped part way into
     let mut part = Vec::new();
-    let (held, written) = write_room(key, &shared, |room, merged| {
-        if room.closed {
-            made = Err(Refusal::new(409, "the page just closed: try again"));
-            return Ok(None);
+    let mut shared: SharedRoom;
+    let mut rounds = 0..LOAD_ROUNDS;
+    let (held, written) = loop {
+        if rounds.next().is_none() {
+            return Err(Refusal::new(409, "the page is changing just now: try again"));
         }
-        let mut unsaved = room.unsaved.clone();
-        unsaved.insert(editor.clone());
-        let codec = room.target.codec;
-        let mut edit = |doc: &Doc, nesting: &mut nesting::Nesting| {
-            let check = |text: &str| working.map_or(Ok(()), |working| working.check(text));
-            made = change_text(codec, (doc, nesting), &mut *work, check, &mut part);
-            matches!(&made, Ok((_, update)) if !update.is_empty())
-        };
-        let writes = Writes {
-            stored: Stored::Merge,
-            known: room.stamp,
-            base: None,
-            unsaved: &unsaved,
-            meeting_names: &room.meeting_names,
-            last_editor: Some(&editor),
-            edit: Some(&mut edit),
-        };
-        write_held(key, (codec, &room.doc, &mut room.nesting), writes, merged).map(Some)
-    });
+        shared = load(key, page_id, access.on_database)?;
+        #[cfg(test)]
+        meanwhile("edit loaded");
+        let (held, written) = write_room(key, &shared, |room, merged| {
+            if room.closed {
+                return Ok(None);
+            }
+            let mut unsaved = room.unsaved.clone();
+            unsaved.insert(editor.clone());
+            let codec = room.target.codec;
+            let mut edit = |doc: &Doc, nesting: &mut nesting::Nesting| {
+                let check = |text: &str| working.map_or(Ok(()), |working| working.check(text));
+                made = change_text(codec, (doc, nesting), &mut *work, check, &mut part);
+                matches!(&made, Ok((_, update)) if !update.is_empty())
+            };
+            let writes = Writes {
+                stored: Stored::Merge,
+                known: room.stamp,
+                base: None,
+                unsaved: &unsaved,
+                meeting_names: &room.meeting_names,
+                last_editor: Some(&editor),
+                edit: Some(&mut edit),
+            };
+            write_held(key, (codec, &room.doc, &mut room.nesting), writes, merged).map(Some)
+        });
+        // one that closed while the page was waited for has nothing of the edit: the document is loaded again
+        if !held.as_ref().is_some_and(|room| room.closed) {
+            break (held, written);
+        }
+    };
     // the page was not come to, so nothing is changed
     let Some(mut guard) = held else {
         written?;

@@ -752,6 +752,22 @@ fn a_page_is_written_while_its_document_waits_to_be_stored() {
     let _ = crate::take_events();
 }
 
+/// An edit of a page that nobody has open is made, also when the tick comes while it waits for its turn.
+#[test]
+fn an_edit_of_a_page_that_nobody_has_open_is_made_over_a_tick() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    let (key, _) = team_page("UNOPENED", TEXT);
+    at_place("edit loaded", crate::tick);
+    let text = edited(&key, serde_json::json!([{"find": "- one", "replace": "- mine"}]));
+    assert!(text.contains("- mine"), "{text}");
+    end_hold(&key);
+    assert!(page_text("UNOPENED", "Plan").contains("- mine"));
+}
+
 /// A caller asks its user about what others wrote, and tries again after anything else.
 #[test]
 fn a_save_is_a_conflict_only_for_what_others_wrote() {
