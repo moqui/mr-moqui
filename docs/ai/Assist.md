@@ -544,7 +544,9 @@ from `PendingWrite.posted`, which `llm/screens.rs` fills) lists all of it, each 
   fields ("as the page had it"), 40 of them and how many more there are. With no changed field, as when a button is pressed, what is
   posted with it is not folded.
 
-A value whose name is a secret's is `(hidden)`, and any other is whole: a long one scrolls in the card, and the terminal shows its
+A value whose name is a secret's is `(hidden)`, and a changed one shows only that it is set or set to another value; the
+held write keeps the values, as it runs from them, and the audit screens show them redacted. What looks like a secret within
+another value is redacted. Any other is whole: a long one scrolls in the card, and the terminal shows its
 beginning with how much more there is, and all of it under Details. So on every card. Otherwise the terminal shows the same. A room's card folds nothing, so it counts the fields that
 stay as they were. An Edit in screen fills only the agent's changes.
 
@@ -677,7 +679,7 @@ Assist draws, in a sheet it writes cells. They work on the data on the server, a
   the id of a document whose title is not known. What the agent gave and the page's own values are under **Details**,
   closed; in the terminal the choice Details opens them. The server says which rows are folded (`folded`), never the tool.
   Where the words do not have a value whole, and the tool does not say that they tell it in their own way (`tells`), the
-  fold says so (`more`): "Details, more than is said above: updates". The source of a Mermaid diagram is always such a one. Of a tool with no preview, or whose preview says nothing, is too long for the card or has a secret taken
+  fold says so; a yes or no of the call counts as told only where the tool says it. It says so (`more`): "Details, more than is said above: updates". The source of a Mermaid diagram is always such a one. Of a tool with no preview, or whose preview says nothing, is too long for the card or has a secret taken
   out, nothing is folded.
 - **A chat room's card** says which tool and document, and how many values the call gives and how many people outside see the
   document. It shows nothing of what is in it, as the room's members may not read it. The person who asked opens it in

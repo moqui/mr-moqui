@@ -45,8 +45,8 @@ use crate::assist::FollowStamp;
 use crate::run::context::{AgentDef, ScreenHandle, TurnContext};
 use crate::run::screen_note;
 use crate::screen::{
-    self, ApprovalGrant, OpenSpec, PendingWrite, PostedOrigin, PostedValue, ScreenAnswer, ScreenCommand, ScreenError,
-    ScreenSessions, ScreenState, StateWriter,
+    self, ApprovalGrant, FieldChange, OpenSpec, PendingWrite, PostedOrigin, PostedValue, ScreenAnswer, ScreenCommand,
+    ScreenError, ScreenSessions, ScreenState, StateWriter,
 };
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 
@@ -594,6 +594,30 @@ fn posted_rows(write: &PendingWrite, redact_keys: &[String]) -> Vec<ChangeRow> {
     rows
 }
 
+/// A change as its card shows it: both values with the secrets in them taken out, and of a field that is a secret only
+/// whether there is a value and that another is set, as of a password.
+fn change_row(change: &FieldChange, redact_keys: &[String]) -> ChangeRow {
+    let (current, proposed) = if crate::assist::state::secret_field(&change.field, redact_keys) {
+        let proposed = match (change.original.is_empty(), change.proposed.is_empty()) {
+            (_, true) => "",
+            (true, false) => "set",
+            (false, false) => "set to another value",
+        };
+        let current = if change.original.is_empty() { "" } else { HIDDEN };
+        (current.to_string(), proposed.to_string())
+    } else {
+        let shown = |value: &str| super::title::without_secrets(value, redact_keys);
+        (shown(&change.original), shown(&change.proposed))
+    };
+    ChangeRow {
+        field: change.field.clone(),
+        label: change.label.clone(),
+        current,
+        proposed,
+        ..ChangeRow::default()
+    }
+}
+
 /// The approval a held write asks for: the held request as its arguments, the changed fields and what else it posts
 /// ([`posted_rows`]) as the snapshot, the screen and the form for an Edit in screen.
 fn approval_request(answer: &ScreenAnswer, write: &PendingWrite, redact_keys: &[String]) -> ApprovalRequest {
@@ -602,13 +626,7 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite, redact_keys: &[
     let changes: Vec<ChangeRow> = write
         .changes
         .iter()
-        .map(|change| ChangeRow {
-            field: change.field.clone(),
-            label: change.label.clone(),
-            current: change.original.clone(),
-            proposed: change.proposed.clone(),
-            ..ChangeRow::default()
-        })
+        .map(|change| change_row(change, redact_keys))
         .collect();
     let screen_title = answer.title.rsplit(" ▸ ").next().unwrap_or_default().trim().to_string();
     let summary = if screen_title.is_empty() {
@@ -672,7 +690,19 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
     let owner = ctx.user.user_id.clone();
     let session_id = session_of(ctx, sessions.as_ref());
     match sessions.recheck(&session_id, &owner, &write) {
-        Ok(conflicts) if !conflicts.is_empty() => {
+        Ok(mut conflicts) if !conflicts.is_empty() => {
+            // the values as the card showed them: a secret's are neither told nor kept
+            let redact_keys = crate::facade(factory).conf().content_log.redact_keys.clone();
+            for conflict in &mut conflicts {
+                let secret = crate::assist::state::secret_field(&conflict.field, &redact_keys);
+                for value in [&mut conflict.original, &mut conflict.current, &mut conflict.proposed] {
+                    if secret && !value.is_empty() {
+                        *value = HIDDEN.to_string();
+                    } else {
+                        *value = super::title::without_secrets(value, &redact_keys);
+                    }
+                }
+            }
             let changed: Vec<String> = conflicts
                 .iter()
                 .map(|conflict| {
@@ -1257,6 +1287,24 @@ mod tests {
                 row("comments", "As before", "asItWas", true, false),
             ]
         );
+        // of a changed secret the card says that it changes, and what runs has its value
+        let secret = PendingWrite {
+            changes: vec![crate::screen::FieldChange {
+                field: "apiToken".to_string(),
+                label: "API Token".to_string(),
+                original: "first-1".to_string(),
+                proposed: "second-2".to_string(),
+            }],
+            posted: Vec::new(),
+            ..write.clone()
+        };
+        let request = approval_request(&answer, &secret, &[]);
+        let (told, held) = (&request.changes[0], &request.args["changes"][0]);
+        assert_eq!(
+            (told.current.as_str(), told.proposed.as_str()),
+            (HIDDEN, "set to another value")
+        );
+        assert_eq!(held["proposed"], "second-2");
         // a button's own parameters are all its card can say, so they are not folded
         let pressed = PendingWrite {
             changes: Vec::new(),

@@ -578,14 +578,30 @@ impl ApprovalView {
         }
     }
 
-    /// The values of a hand-off: each as it goes into the form, and as its card shows it (`shown`) where something is hidden in it.
-    pub(crate) fn handoff_values(&self) -> Vec<Json> {
+    /// The changes of a screen write's card, not what the form posts beside them, each with the value that is proposed: the
+    /// held write's own, as the card's row keeps a secret's back.
+    pub(crate) fn proposed(&self) -> Vec<(ChangeRow, String)> {
+        let held = (self.target_kind == TargetKind::Screen)
+            .then(|| serde_json::from_value::<crate::screen::PendingWrite>(self.args.clone()).ok())
+            .flatten()
+            .map(|write| write.changes)
+            .unwrap_or_default();
         let given = self.changes().into_iter().filter(|change| change.origin.is_empty());
-        let each = given.map(|change| {
-            let mut value = json!({"field": change.field, "label": change.label, "value": change.proposed});
+        let each = given.map(|row| {
+            let own = held.iter().find(|change| change.field == row.field);
+            let value = own.map_or_else(|| row.proposed.clone(), |change| change.proposed.clone());
+            (row, value)
+        });
+        each.collect()
+    }
+
+    /// The values of a hand-off: each as it goes into the form, and as its card shows it (`shown`) where that is not the same.
+    pub(crate) fn handoff_values(&self) -> Vec<Json> {
+        let each = self.proposed().into_iter().map(|(change, proposed)| {
+            let mut value = json!({"field": change.field, "label": change.label, "value": proposed});
             let mut hidden = Hidden::default();
             let shown = visible::mark(&change.proposed, &mut hidden);
-            if hidden.count() > 0 {
+            if hidden.count() > 0 || change.proposed != proposed {
                 value["shown"] = json!(shown);
             }
             value

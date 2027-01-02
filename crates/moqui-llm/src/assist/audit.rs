@@ -22,9 +22,10 @@
 use std::collections::BTreeMap;
 
 use moqui_lib::error::Error;
-use moqui_lib::object::{is_empty, to_plain_string, Value};
+use moqui_lib::object::{is_empty, to_plain_string, Value, ValueMap};
 use serde_json::Value as Json;
 
+use crate::assist::state::secret_field;
 use crate::run::{self, quietly};
 use crate::text_of;
 use moqui_core::context::ExecutionContext;
@@ -84,19 +85,30 @@ fn answer_name(name: &str) -> &str {
 
 /// A row as a map, its JSON text fields pretty-printed and its long texts cut; its keys by [`answer_name`].
 fn row_map(row: &EntityValue) -> Value {
-    let mut out = indexmap::IndexMap::default();
+    Value::Map(fields_map(row, |_, text| text.into()))
+}
+
+/// [`row_map`]'s map, each text as `shown` gives it for its field's name.
+fn fields_map<'a>(
+    row: &'a EntityValue,
+    shown: impl Fn(&str, &'a str) -> std::borrow::Cow<'a, str>,
+) -> ValueMap {
+    let mut out = ValueMap::default();
     for (name, value) in row.fields() {
         let value = match value {
-            Value::String(text) if name.ends_with("Json") => Value::string(cut(&serde_json::from_str::<Json>(text)
-                .ok()
-                .and_then(|json| serde_json::to_string_pretty(&json).ok())
-                .unwrap_or_else(|| text.clone()))),
-            Value::String(text) => Value::string(cut(text)),
+            Value::String(text) => {
+                let text = shown(name, text);
+                let pretty = (name.ends_with("Json"))
+                    .then(|| serde_json::from_str::<Json>(&text).ok())
+                    .flatten()
+                    .and_then(|json| serde_json::to_string_pretty(&json).ok());
+                Value::string(cut(pretty.as_deref().unwrap_or(&text)))
+            }
             other => other.clone(),
         };
         out.insert(answer_name(name).to_string(), value);
     }
-    Value::Map(out)
+    out
 }
 
 fn list(facade: &EntityFacade, entity: &str, field: &str, id: &str, order: &[&str]) -> Result<Vec<EntityValue>, Error> {
@@ -283,7 +295,7 @@ fn message_line(facade: &EntityFacade, message: &EntityValue, extra: &[String]) 
             }
         }
     }
-    let mut out = indexmap::IndexMap::default();
+    let mut out = ValueMap::default();
     out.insert("messageId".to_string(), Value::string(&message_id));
     out.insert(
         "messageSeq".to_string(),
@@ -473,19 +485,7 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: Reason<'_>, extra: &[St
         );
         return Ok(out);
     }
-    let redacted = |row: &EntityValue| {
-        let mut map = match row_map(row) {
-            Value::Map(map) => map,
-            _ => indexmap::IndexMap::default(),
-        };
-        for field in ["argumentsJson", "resultSummary"] {
-            if let Some(Value::String(text)) = map.get(field) {
-                let redacted = crate::usage::redact(text, extra);
-                map.insert(field.to_string(), Value::string(redacted));
-            }
-        }
-        Value::Map(map)
-    };
+    let redacted = |row: &EntityValue| Value::Map(audited_row(row, &["argumentsJson", "resultSummary"], extra));
     out.insert(
         "toolCallList".to_string(),
         Value::List(calls.iter().map(redacted).collect()),
@@ -493,7 +493,11 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: Reason<'_>, extra: &[St
     let events = list(facade, "moqui.agent.AgentRunEvent", "agentRunId", run_id, &["eventSeq"])?;
     out.insert(
         "eventList".to_string(),
-        Value::List(events.iter().map(row_map).collect()),
+        Value::List(
+            (events.iter())
+                .map(|row| Value::Map(audited_row(row, &["payloadJson"], extra)))
+                .collect(),
+        ),
     );
     let approvals = list(
         facade,
@@ -504,12 +508,85 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: Reason<'_>, extra: &[St
     )?;
     out.insert(
         "approvalList".to_string(),
-        Value::List(approvals.iter().map(row_map).collect()),
+        Value::List(
+            (approvals.iter())
+                .map(|row| Value::Map(audited_row(row, &APPROVAL_TEXTS, extra)))
+                .collect(),
+        ),
     );
     Ok(out)
 }
 
-fn approval_view(facade: &EntityFacade, approval_id: &str, reason: Reason<'_>) -> Out {
+/// A stored text, JSON mostly, as an auditor reads it: the values of secret keys and the token-shaped words replaced
+/// ([`crate::usage::redact`]), and those of a screen write's secret fields, which its rows name in `field` and its request
+/// has in maps by their names.
+fn as_audited(text: &str, extra: &[String]) -> String {
+    let Ok(mut json) = serde_json::from_str::<Json>(text) else {
+        return crate::usage::redact(text, extra);
+    };
+    let kept = json.clone();
+    hide_fields(&mut json, extra);
+    if json == kept {
+        // its own text, as `redact` keeps what it does not change
+        return crate::usage::redact(text, extra);
+    }
+    crate::usage::redact(&json.to_string(), extra)
+}
+
+/// What a row of a screen write says of its field: of a change, a posted value, a conflict and a fill.
+const ROW_VALUES: [&str; 6] = ["original", "current", "proposed", "value", "shown", "was"];
+
+/// The maps of a screen write and of its save whose keys are names of fields.
+const FIELD_MAPS: [&str; 3] = ["fields", "parameters", "values"];
+
+fn hide_fields(json: &mut Json, extra: &[String]) {
+    let hide = |value: &mut Json| {
+        if !matches!(value, Json::Null) && value != "" {
+            *value = Json::String(crate::usage::REDACTED.to_string());
+        }
+    };
+    match json {
+        Json::Array(items) => items.iter_mut().for_each(|item| hide_fields(item, extra)),
+        Json::Object(map) => {
+            let secret = (map.get("field").and_then(Json::as_str)).is_some_and(|name| secret_field(name, extra));
+            for (key, value) in map.iter_mut() {
+                if secret && ROW_VALUES.contains(&key.as_str()) {
+                    hide(value);
+                } else if let (true, Json::Object(fields)) = (FIELD_MAPS.contains(&key.as_str()), &mut *value) {
+                    let named = fields.iter_mut().filter(|(name, _)| secret_field(name, extra));
+                    named.for_each(|(_, value)| hide(value));
+                } else if let ("url", Json::String(url)) = (key.as_str(), &mut *value) {
+                    *url = crate::tools::title::without_secrets(url, extra);
+                }
+                hide_fields(value, extra);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The JSON an approval keeps: the held request, what its card showed, and how it came out.
+const APPROVAL_TEXTS: [&str; 5] = [
+    "argumentsJson",
+    "snapshotJson",
+    "recordRefsJson",
+    "previewJson",
+    "resultJson",
+];
+
+/// The map of `row` with the texts in `fields` as an auditor reads them ([`as_audited`]).
+fn audited_row(row: &EntityValue, fields: &[&str], extra: &[String]) -> ValueMap {
+    fields_map(row, |name, text| {
+        // before it is cut, as JSON cut short has no keys to go by
+        if fields.contains(&name) {
+            as_audited(text, extra).into()
+        } else {
+            text.into()
+        }
+    })
+}
+
+fn approval_view(facade: &EntityFacade, approval_id: &str, reason: Reason<'_>, extra: &[String]) -> Out {
     let Some(row) = facade
         .find("moqui.agent.AgentApproval")?
         .eq("agentApprovalId", Value::string(approval_id))
@@ -544,16 +621,14 @@ fn approval_view(facade: &EntityFacade, approval_id: &str, reason: Reason<'_>) -
         );
         return Ok(out);
     }
-    let view = crate::approval::ApprovalView::of(&row);
+    let mut approval = audited_row(&row, &APPROVAL_TEXTS, extra);
+    let mut view = crate::approval::ApprovalView::of(&row);
+    view.snapshot = serde_json::from_str(&as_audited(&view.snapshot.to_string(), extra)).unwrap_or(Json::Null);
     let changes: Vec<String> = view
         .changes()
         .iter()
         .map(|change| format!("{}: {} → {}", change.label, change.current, change.proposed))
         .collect();
-    let mut approval = match row_map(&row) {
-        Value::Map(map) => map,
-        _ => indexmap::IndexMap::default(),
-    };
     approval.insert("summary".to_string(), Value::string(view.summary()));
     approval.insert("changesText".to_string(), Value::string(changes.join("\n")));
     let edited = view
@@ -585,7 +660,7 @@ fn get_audit_view(parameters: &Parameters, facade: &EntityFacade) -> Out {
         } else if let Some(run_id) = text(parameters, "runId") {
             run_view(facade, &run_id, reason, &extra)
         } else if let Some(approval_id) = text(parameters, "approvalId") {
-            approval_view(facade, &approval_id, reason)
+            approval_view(facade, &approval_id, reason, &extra)
         } else {
             add_error("conversationId, runId or approvalId is required");
             Ok(BTreeMap::new())
@@ -616,5 +691,31 @@ fn cancel_run_admin(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A held write as an auditor reads it has the names of its secret fields and not their values, wherever the write keeps
+    /// them, and all else as it is.
+    #[test]
+    fn a_held_write_is_audited_without_the_values_of_its_secrets() {
+        let write = json!({"url": "/apps/x?apiToken=v-1&page=2", "fields": {"apiToken": "v-2", "name": "Shop"},
+            "changes": [{"field": "apiToken", "label": "API Token", "original": "v-1", "proposed": "v-2"},
+                {"field": "name", "label": "Name", "original": "", "proposed": "Shop"}],
+            "posted": [{"field": "signingKey", "label": "", "value": "v-3", "origin": "hidden"}]});
+        let hidden = crate::usage::REDACTED;
+        let read: Json = serde_json::from_str(&as_audited(&write.to_string(), &[])).unwrap();
+        assert_eq!(
+            read,
+            json!({"url": format!("/apps/x?apiToken={hidden}&page=2"), "fields": {"apiToken": hidden, "name": "Shop"},
+                "changes": [{"field": "apiToken", "label": "API Token", "original": hidden, "proposed": hidden},
+                    {"field": "name", "label": "Name", "original": "", "proposed": "Shop"}],
+                "posted": [{"field": "signingKey", "label": "", "value": hidden, "origin": "hidden"}]})
+        );
     }
 }

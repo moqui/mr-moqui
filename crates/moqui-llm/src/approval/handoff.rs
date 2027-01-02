@@ -176,36 +176,30 @@ fn saved_text(outcome: &Json, approval: &ApprovalView) -> String {
     if let Some(review) = outcome.get("review").and_then(Json::as_str) {
         return format!("The user reviewed your change set in the editor and saved it: {review}.");
     }
-    // the changes the agent proposed, not what the form posts beside them
-    let mut changes = approval.changes();
-    changes.retain(|change| change.origin.is_empty());
+    let changes = approval.proposed();
     let mut values: Vec<String> = Vec::new();
     let mut edited = false;
     if let Some(saved) = outcome.get("values").and_then(Json::as_object) {
         for (field, value) in saved {
             let value = value.as_str().map_or_else(|| value.to_string(), str::to_string);
-            let change = changes.iter().find(|change| change.field == *field);
-            let label = change.map_or(field.as_str(), |change| {
-                if change.label.is_empty() {
-                    &change.field
-                } else {
-                    &change.label
-                }
-            });
+            // a field the agent did not change is named only when the user did
+            let Some((change, proposed)) = changes.iter().find(|(change, _)| change.field == *field) else {
+                continue;
+            };
+            let label = if change.label.is_empty() {
+                &change.field
+            } else {
+                &change.label
+            };
+            edited |= *proposed != value;
             // quoted as JSON strings: a value may hold a comma, which would read as the next field, or a quote
-            match change {
-                Some(change) if change.proposed != value => {
-                    edited = true;
-                    values.push(format!(
-                        "{label}: {} (you proposed {})",
-                        quoted(&value),
-                        quoted(&change.proposed)
-                    ));
-                }
-                Some(_) => values.push(format!("{label}: {}", quoted(&value))),
-                // a field the agent did not change is named only when the user did
-                None => {}
-            }
+            values.push(match (*proposed == value, change.proposed == *proposed) {
+                (true, true) => format!("{label}: {}", quoted(&value)),
+                (false, true) => format!("{label}: {} (you proposed {})", quoted(&value), quoted(proposed)),
+                // its card kept the value back, and so does this
+                (true, false) => format!("{label}: the value you proposed"),
+                (false, false) => format!("{label}: another value than you proposed"),
+            });
         }
     }
     let mut text = "The user saved this write themselves in the screen, so it is done".to_string();
@@ -305,7 +299,7 @@ pub(super) fn start(
     let ttl = i64::from(crate::facade(factory).conf().limits.approval_ttl_minutes.max(1)) * 60_000;
     let expires = now + ttl;
     let mut sink = EventSink::new(factory, facade, &view.run_id, &view.user_id);
-    let changes = view.changes();
+    let changes = view.proposed();
     // the page events go to the conversation's follow owner (the deciding tab claims it), for its page as it is now
     let stamp = crate::assist::follow_stamp(facade, &run.conversation_id);
     let stamped = |mut payload: Json| {
@@ -369,12 +363,12 @@ pub(super) fn start(
             ),
         );
         // a hand-off to the editor (a change set's Review) fills no form
-        for change in changes.iter().filter(|_| !target.form.is_empty()) {
+        for (change, proposed) in changes.iter().filter(|_| !target.form.is_empty()) {
             sink.emit(
                 "ui.fill",
                 stamped(
                     json!({"form": target.form, "domId": target.form, "occurrence": 0, "field": change.field,
-                    "value": change.proposed, "label": change.label, "handoffId": handoff_id}),
+                    "value": proposed, "label": change.label, "handoffId": handoff_id}),
                 ),
             );
         }
