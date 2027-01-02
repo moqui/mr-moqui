@@ -710,8 +710,8 @@ pub fn send_redirect_and_stop_render(url: &str) {
 /// another character outside the URI set — becomes `/` too, as Java's catch does. With an `http-host`
 /// the absolute target is sent, as Java sends it.
 ///
-/// A target that is not a path of this site and not an `http(s)` URL — a protocol-relative one, or another
-/// scheme — goes to the root. Java sends those as they are; the port does not, and the difference is
+/// A target that is not a path of this site and not an `http(s)` URL — a protocol-relative one, another scheme, or
+/// a path with a `\` or a tab in it — goes to the root. Java sends those as they are; the port does not, and the difference is
 /// recorded in `plans/Parity-Diffs.md`.
 pub(super) fn http_redirect_location(factory: &ExecutionContextFactory, location: &str) -> String {
     let reduce = factory.webapp_setting(WEBAPP, "http-host").is_empty();
@@ -740,7 +740,9 @@ fn redirect_location(location: &str, reduce_http: bool) -> String {
         }
         return clean.to_string();
     }
-    if clean.starts_with("//") || has_scheme(clean) {
+    // a browser reads a `\` in a path as a `/` and leaves a tab out
+    let path = clean.split(['?', '#']).next().unwrap_or(clean);
+    if clean.starts_with("//") || has_scheme(clean) || path.contains(['\\', '\t']) {
         return "/".to_string();
     }
     clean.to_string()

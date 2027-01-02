@@ -292,6 +292,7 @@ fn a_redirect_location_stays_on_this_site() {
     // A path of this site is as it is.
     assert_eq!(location("/Sub/Deep"), "/Sub/Deep");
     assert_eq!(location("Sub/Deep"), "Sub/Deep");
+    assert_eq!(location("/Sub?path=a\\b#part"), "/Sub?path=a\\b#part");
     // A reduced path that is not a single slash, or that holds a backslash, is the root. A URL
     // Java's URI.create rejects is the root too.
     assert_eq!(location("https://evil.example//phish"), "/");
