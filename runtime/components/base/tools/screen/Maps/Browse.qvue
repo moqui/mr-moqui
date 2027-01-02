@@ -1593,7 +1593,21 @@ module.exports = {
             return Promise.resolve(native.status()).then((list) => {
                 this.nativeSending = Array.isArray(list) ? list.map(String) : [];
                 this.noteSending();
+                this.followNative();
             }, () => {});
+        },
+        // a position is pushed to the share's audience, never to its owner, and one the app's service sends gives this page
+        // no answer: the shares are read again while it sends any, soon while one has no position yet, then each minute
+        followNative() {
+            clearTimeout(this.nativeTimer);
+            if (this.closed) return;
+            const sent = this.myShares.filter((share) => this.nativeSending.includes(share.shareId));
+            if (!sent.length) { this.nativeReads = 0; return; }
+            if (sent.every((share) => share.position)) this.nativeReads = 0;
+            else this.nativeReads = (this.nativeReads || 0) + 1;
+            const wait = this.nativeReads ? Math.min(60000, 2500 * 2 ** this.nativeReads) : 60000;
+            // in the background nothing is read: the next time the page shows
+            this.nativeTimer = setTimeout(() => { if (document.hidden) this.followNative(); else this.refreshShares(); }, wait);
         },
         sentHere(shareId) { return this.sending.includes(shareId) || this.nativeSending.includes(shareId); },
         // where an own share is sent from, for its banner
@@ -1951,6 +1965,7 @@ module.exports = {
         // and go stale
         this.closed = true;
         clearTimeout(this.sharesRetryTimer);
+        clearTimeout(this.nativeTimer);
         this.unwatchFixes();
         this.noteSending(true);
         clearInterval(this.nowTimer);

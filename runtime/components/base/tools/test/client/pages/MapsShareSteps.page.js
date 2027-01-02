@@ -38,6 +38,40 @@ test("a first report that beats the share list reaches only the owner's row", as
     assert.equal(vm.effective.locationShares[0].latest.latitude, 45.6)
 })
 
+test("the owner's page reads a share the phone's service sends again, soon until it has a position", async () => {
+    const {component} = await browseComponent()
+    const waits = [], clock = window.setTimeout
+    let latest = null, sending = ["S1"], reads = 0
+    const vm = {...component.methods, effective: {locationShares: []}, nativeSending: [], sending: [], noteSending() {},
+        live: null, liveGone: [], now: Date.now(), nativeLocation: () => ({start() {}, status: async () => sending}),
+        get locationShares() { return component.computed.locationShares.call(this) },
+        get myShares() { return component.computed.myShares.call(this) },
+        request: async () => { reads++; return {locationShares: [{role: "owner", shareId: "S1", latest}]} }}
+    // the page's own waits alone, each run by hand
+    window.setTimeout = (run, wait) => { waits.push({run, wait}); return 0 }
+    const settle = () => new Promise((resolve) => clock(resolve, 0))
+    const next = async () => { waits.pop().run(); await settle() }
+    try {
+        await vm.refreshShares()
+        await settle()
+        assert.equal(waits.length, 1)
+        assert.ok(waits[0].wait <= 5000, String(waits[0].wait))
+        await next()
+        // the phone's fix came: the page says so at its next read, and then reads each minute
+        latest = {latitude: 45.5, longitude: -122.6, ageSeconds: 1}
+        await next()
+        assert.ok(vm.ageWords(vm.myShares[0]) !== "No position yet")
+        assert.equal(reads, 3)
+        assert.equal(waits.length, 1)
+        assert.equal(waits[0].wait, 60000)
+        // the service sends nothing now: nothing is read again
+        sending = []
+        await next()
+        assert.equal(reads, 4)
+        assert.equal(waits.length, 0)
+    } finally { window.setTimeout = clock }
+})
+
 test("Extend tells the app that sends the share, once the server took the new end", async () => {
     const {component} = await browseComponent()
     const told = []

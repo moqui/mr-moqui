@@ -1192,6 +1192,9 @@ accepted invite:
   notification socket while it shows it: a position moves the marker, a new end is taken, and `ended` (or `revoked`, to
   a viewer) takes the share off and lets go of its topic. A position's age is kept from when it was first read or
   pushed (Browse stamps each read once), so a configuration drawn again never makes an old position fresh.
+  Positions are pushed to the audience, not to the owner: a page that sends a share shows the server's answer, and in
+  the Android app, whose service sends it, Browse reads the shares again each minute while it shows, and after seconds
+  while one has no position yet.
 - **The Live location panel.** *Shared with me*: each person's label, the age of the position, the end, Show on map,
   and Directions (in the Android app a `geo:` link its `openExternal` hands to the phone's maps app; elsewhere Open in
   OpenStreetMap, the place at openstreetmap.org in a new window, offered only while `maps@external-requests` is on,
