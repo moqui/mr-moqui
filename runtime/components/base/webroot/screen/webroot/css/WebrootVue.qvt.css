@@ -52,6 +52,11 @@ body.body--dark { --m-page-bg:var(--q-dark-page); --m-panel-bg:var(--q-dark); --
     --m-accent-text:color-mix(in srgb, var(--q-accent) 55%, white); --m-blue-text:#64b5f6;
     --m-border:rgba(255,255,255,.28); --m-divider:rgba(255,255,255,.12); }
 body { font-family:var(--m-font-body); line-height:var(--m-line-height); color:var(--m-text); background:var(--m-page-bg); }
+/* until Quasar sets its mode on the body, the page of a user who has dark mode starts dark (#m-start-mode of WebrootVue.qvt.html.fancy) */
+body:not(.body--dark, .body--light):has(#m-start-mode[data-dark="true"]) { color-scheme:dark; background:var(--q-dark-page); }
+@media (prefers-color-scheme: dark) {
+    body:not(.body--dark, .body--light):has(#m-start-mode[data-dark="auto"]) { color-scheme:dark; background:var(--q-dark-page); }
+}
 /* dark scrollbars in dark mode, on the background of what they scroll (Chrome draws light ones on a white track while the
    root's color-scheme is light); scrollbar-color inherits, and the page's own scrollbar takes the root element's */
 html:has(> body.body--dark), body.body--dark { color-scheme:dark; scrollbar-color:rgba(255,255,255,.28) transparent; }

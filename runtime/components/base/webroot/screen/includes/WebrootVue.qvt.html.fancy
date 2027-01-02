@@ -1,6 +1,8 @@
 <#-- The page shell of /qapps: the settings the Vue application reads and the element it mounts on. The JSON block is the one place the
      client takes its settings from (qvtConfig is made by the pre-actions of qapps.xml, including the theme's logo, title and footer and the
      labels of the shell). The shell itself is the m-qapps-root component of WebrootVue.qvt.js, precompiled with the other components. -->
+<#-- the user's dark mode (true, or auto: the system's) until Quasar sets it on the body, so the page does not start light (WebrootVue.qvt.css) -->
+<#if qvtConfig.darkMode><div id="m-start-mode" data-dark="${qvtConfig.darkMode}" hidden></div></#if>
 <#-- the style sheets of the user's color scheme and fonts (qvtConfig.appearance.links), after the theme's; moqui.applyAppearance replaces them -->
 <#list qvtConfig.appearance.links as link><link rel="stylesheet" id="${link.id}" href="${link.href}">
 </#list>

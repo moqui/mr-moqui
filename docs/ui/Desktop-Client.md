@@ -675,7 +675,7 @@ device and, in the client, the shell. It never closes; closing the main window h
 | To | Do |
 |---|---|
 | Open a window | Ctrl+N (⌘N), or New window in the tray |
-| Open a tab | ＋, Ctrl+T (⌘T), or New tab in the tray |
+| Open a tab | ＋, Ctrl+T (⌘T), or New tab in the tray. It is mid-grey until its page draws, so it does not flash white in dark mode; a website's tab starts white, as websites expect |
 | Open a link in a tab beside this one | Ctrl+click (⌘ click), a middle click, or a link that asks for a new window; one that asks for a size (the terminal's Pop out) gets a window |
 | Change tabs | Ctrl+Tab or Ctrl+PgDn for the next (to the right), Ctrl+Shift+Tab or Ctrl+PgUp for the one before, Ctrl+1 to Ctrl+8 (⌘1 to ⌘8) for a tab by its place, Home counted, Ctrl+9 (⌘9) for the last. Ctrl+Shift+1 to Ctrl+Shift+9 do the same, in a terminal too; a page that uses one keeps it (an editor's lists). On the Terminal UI screen Ctrl+PgUp and Ctrl+PgDn change [its own tabs](Terminal.md#keys) |
 | Move a tab to a window of its own | ⧉ on the tab; its page does not load again |
