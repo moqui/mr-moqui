@@ -2125,6 +2125,10 @@ or `runtime/classes`), the names of secrets `runtime/.env` still sets (never a v
 and the accounts in privileged groups. Compare it with what the node's role needs; a manager reads the same report
 over its link (`surface-report`).
 
+**Upgrading registered CI runners.** `moqui ci-run poll` holds its operating system account for itself and refuses to
+start beside another runner of that account: give each runner an account of its own, or start them with
+`--keep-processes` ([Pipelines](interfaces/Pipelines.md)).
+
 **Upgrading shipment printing.** Configure [desktop printers](../crates/moqui-desktop/README.md#direct-shipment-printing)
 on each workstation. Browser users can keep using network printers and document downloads. The old QZ Tray
 signing route has been removed. Upgrading leaves any `qz-private-key.pem` in place. Once no other deployment

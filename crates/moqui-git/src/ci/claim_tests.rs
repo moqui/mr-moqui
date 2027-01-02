@@ -216,6 +216,14 @@ fn a_claim_whose_later_writes_fail_is_queued_again_and_an_old_one_undoes_no_new_
     assert_eq!(status(), "queued");
 }
 
+/// A new registration token of the pool P1.
+fn pool_token(fixture: &Fixture) -> String {
+    let _entered = fixture.context.enter();
+    registered::new_pool_token(&fixture.entity, "P1", &registered::TokenOptions::default())
+        .unwrap()
+        .0
+}
+
 /// Registrations racing for the last places of a pool (two runners, a cap of four) on any member get those places and
 /// no more; a cap of 0 is none.
 #[test]
@@ -227,8 +235,9 @@ fn registrations_at_once_do_not_pass_the_pools_runner_cap() {
     );
     fill(&fixture);
     let entity = fixture.entity.clone();
+    let token = pool_token(&fixture);
     let registered = race(&fixture, 6, move |index| {
-        registered::register_in(&entity, "P1", &format!("runner {index}"), None).unwrap()
+        registered::register(&entity, &token, &format!("runner {index}"), None).unwrap()
     });
     assert_eq!(registered.iter().flatten().count(), 2, "{registered:?}");
 
@@ -238,10 +247,11 @@ fn registrations_at_once_do_not_pass_the_pools_runner_cap() {
         r#"<git-ci max-runners-per-pool="0"/>"#,
     );
     fill(&unlimited);
+    let token = pool_token(&unlimited);
     let _entered = unlimited.context.enter();
     for index in 0..60 {
         assert!(
-            registered::register_in(&unlimited.entity, "P1", &format!("runner {index}"), None)
+            registered::register(&unlimited.entity, &token, &format!("runner {index}"), None)
                 .unwrap()
                 .is_some(),
             "registration {index}"

@@ -34,11 +34,12 @@ pub struct TokenOptions {
 }
 
 /// Give a pool of registered runners a new registration token, replacing the one it had, good for the days of
-/// `options`. The token, shown once, and when it expires (epoch milliseconds).
+/// `options`. The token, shown once, and when it expires (epoch milliseconds). Made in the pool's turn, as a
+/// registration is, so a runner is registered with the old token before this, and revoked with the others, or not at all.
 ///
 /// # Errors
 ///
-/// When there is no such pool, or it is not of registered runners.
+/// When there is no such pool, it is not of registered runners, or its lease is held.
 pub fn new_pool_token(
     entity: &EntityFacade,
     runner_pool_id: &str,
@@ -52,6 +53,13 @@ pub fn new_pool_token(
             "runner pool {runner_pool_id} is not of registered runners"
         )));
     }
+    let turn = super::engine::pool_turn(entity, runner_pool_id)?.ok_or_else(|| {
+        Error::new(format!(
+            "runner pool {runner_pool_id} is busy; try again in a few seconds"
+        ))
+    })?;
+    // what a registration reads next is this token: the turn goes on until it is committed
+    let _turn = to_transaction_end(entity, turn)?;
     let (plain, hashed) = token::new_token(token::POOL_PREFIX)?;
     let days = options
         .valid_days
@@ -81,6 +89,17 @@ pub fn new_pool_token(
         }
     }
     Ok((plain, expires))
+}
+
+/// Keep a pool's turn until the transaction in place ends, so the next one to take it reads what this wrote; with no
+/// transaction it is the caller's to hold.
+fn to_transaction_end(entity: &EntityFacade, turn: crate::lease::Lease) -> Result<Option<crate::lease::Lease>, Error> {
+    let transactions = entity.transactions_for(RUNNER_POOL)?;
+    if !transactions.in_transaction() {
+        return Ok(Some(turn));
+    }
+    turn.until_transaction_end(&transactions)?;
+    Ok(None)
 }
 
 /// Revoke a registered runner: its token is refused from then on (it asks for no job and registers nothing), and the
@@ -119,22 +138,38 @@ pub fn register(
     let Some(pool_id) = token::pool_of(entity, pool_token)? else {
         return Ok(None);
     };
-    register_in(entity, &pool_id, name, platform)
+    match register_in(entity, &pool_id, pool_token, name, platform)? {
+        Registration::Made { runner_id, token } => Ok(Some((runner_id, token))),
+        Registration::Full | Registration::TokenReplaced => Ok(None),
+    }
+}
+
+/// What came of a registration in a pool ([`register_in`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Registration {
+    /// The runner's id and its token, shown once.
+    Made { runner_id: String, token: String },
+    /// The pool has its most runners, or is busy.
+    Full,
+    /// The pool token is the pool's no longer.
+    TokenReplaced,
 }
 
 /// The most active runners a pool of registered runners has (`git-ci` `max-runners-per-pool`).
 pub const DEFAULT_MAX_RUNNERS: u64 = 50;
 
-/// Register a runner in the pool `pool_id`, its pool token already found good: its id and its runner token, shown once;
-/// `None` when the pool has `max-runners-per-pool` (50) active runners already. A pool token that leaked can then mint
+/// Register a runner in the pool `pool_id`, which `pool_token` was found to be of: its id and its runner token, shown
+/// once. The token is looked at again in the pool's turn, which a new pool token takes too ([`new_pool_token`]), and
+/// none is made when the pool has `max-runners-per-pool` (50) active runners already. A pool token that leaked can then mint
 /// only so many runner tokens, each a credential the web protection exempts once found good; revoke a runner, or make
 /// a new pool token that revokes them, to register more.
 pub fn register_in(
     entity: &EntityFacade,
     pool_id: &str,
+    pool_token: &str,
     name: &str,
     platform: Option<&str>,
-) -> Result<Option<(String, String)>, Error> {
+) -> Result<Registration, Error> {
     let _rows = crate::rows_guard();
     // 0 is no cap, as the other CI caps
     let max = match super::setting("max-runners-per-pool").trim().parse::<u64>() {
@@ -142,19 +177,17 @@ pub fn register_in(
         Ok(max) => i64::try_from(max).unwrap_or(i64::MAX),
         Err(_) => i64::try_from(DEFAULT_MAX_RUNNERS).unwrap_or(i64::MAX),
     };
-    // the count and the insert under the pool's lease, so registrations at once, on any member, cannot pass the cap
-    // together; a pool whose lease another member keeps past a few seconds is refused as full, to be tried again
-    let _turn = if max < i64::MAX {
-        match super::engine::pool_turn(entity, pool_id)? {
-            Some(turn) => Some(turn),
-            None => {
-                tracing::warn!(pool = pool_id, "a runner was not registered: the pool's lease is held");
-                return Ok(None);
-            }
-        }
-    } else {
-        None
+    // the token, the count and the insert under the pool's lease, so registrations at once, on any member, cannot pass
+    // the cap together, and none is made after the pool got a new token; a pool whose lease another member keeps past a
+    // few seconds is refused as full, to be tried again
+    let Some(turn) = super::engine::pool_turn(entity, pool_id)? else {
+        tracing::warn!(pool = pool_id, "a runner was not registered: the pool's lease is held");
+        return Ok(Registration::Full);
     };
+    let _turn = to_transaction_end(entity, turn)?;
+    if token::pool_of(entity, pool_token)?.as_deref() != Some(pool_id) {
+        return Ok(Registration::TokenReplaced);
+    }
     let active = entity
         .find(RUNNER)?
         .eq("runnerPoolId", Value::string(pool_id))
@@ -165,7 +198,7 @@ pub fn register_in(
             pool = pool_id,
             "a runner was not registered: the pool has max-runners-per-pool runners"
         );
-        return Ok(None);
+        return Ok(Registration::Full);
     }
     let (plain, hashed) = token::new_token(token::RUNNER_PREFIX)?;
     let mut row = EntityValue::make(entity, RUNNER)?;
@@ -186,7 +219,11 @@ pub fn register_in(
         token_expiry(super::now_millis()).map_or(Value::Null, moqui_core::user::stamp_value),
     );
     row.create(entity)?;
-    Ok(field(&row, "runnerId").map(|id| (id, plain)))
+    let runner_id = field(&row, "runnerId").ok_or_else(|| Error::new("a runner was made with no id"))?;
+    Ok(Registration::Made {
+        runner_id,
+        token: plain,
+    })
 }
 
 /// How long a runner token is good for (`git-ci` `runner-token-days`).

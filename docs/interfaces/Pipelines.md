@@ -427,7 +427,8 @@ session of its own still holds its output: what that process writes after is not
 processes of the runner's user that started since the job began, but itself and what it runs under (never as root;
 `--keep-processes` leaves them), so what a job left running, in a group or session of its own, does not see the next
 job, and a process started before it (a `tee` of the runner's output) is left alone: run the runner as a user of its
-own.
+own. `poll` holds its account for itself by a lock on `~/.moqui-ci-runner-<host>-<uid>.lock` and refuses to start when
+another runner of the account holds it; `--keep-processes` takes no lock.
 
 A pool token registers runners for `git-ci` `pool-token-days` (7), or the `validDays` of `create#RunnerPoolToken`;
 one with no expiry (made before tokens expired) registers nothing: make a new one. A new token replaces it, and with

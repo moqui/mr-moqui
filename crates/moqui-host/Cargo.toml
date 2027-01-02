@@ -318,7 +318,7 @@ ipp = { workspace = true, optional = true }
 libc = { workspace = true }
 # The browser terminal's host sessions (src/term/exec.rs, plans/archive/Terminal-Fancy.md §7.2): a pseudo-terminal, its
 # window size, and the session leader of `moqui term-exec`. A workspace dependency already; these features add no crate.
-rustix = { workspace = true, features = ["pty", "process", "termios", "fs"] }
+rustix = { workspace = true, features = ["pty", "process", "termios", "fs", "system"] }
 
 [target.'cfg(windows)'.dependencies]
 # The console's echo, off while a secret is typed (src/echo.rs): the windows-sys the tree already has.

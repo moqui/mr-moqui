@@ -34,6 +34,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 
 use super::artifact::{self, Kind, Upload};
 use super::engine::{self, Outcome};
+use super::registered::Registration;
 use super::{field, int, long, millis, now_millis, token, trust, JOB_RUN, JOB_STEP, PIPELINE_RUN, RUNNER_POOL};
 use crate::server::HttpResponder;
 
@@ -580,12 +581,14 @@ pub fn serve(request: &RunnerHttpRequest, body: &mut dyn Read, out: &mut dyn Htt
                 }
                 let body = read_json(request, body)?;
                 let name = body["name"].as_str().unwrap_or("runner");
-                match super::registered::register_in(&entity, &pool_id, name, body["platform"].as_str())? {
-                    Some((runner_id, runner_token)) => {
+                let platform = body["platform"].as_str();
+                match super::registered::register_in(&entity, &pool_id, &bearer, name, platform)? {
+                    Registration::Made { runner_id, token } => {
                         super::registered::note_address(&entity, &runner_id, &request.client_ip)?;
-                        Ok(Some(json!({ "runnerId": runner_id, "token": runner_token })))
+                        Ok(Some(json!({ "runnerId": runner_id, "token": token })))
                     }
-                    None => Err(Refused::new(
+                    Registration::TokenReplaced => Err(Refused::new(401, "the pool token is not valid")),
+                    Registration::Full => Err(Refused::new(
                         409,
                         "the pool has its most runners (git-ci max-runners-per-pool): revoke one to register another",
                     )),

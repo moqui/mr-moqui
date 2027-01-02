@@ -282,8 +282,6 @@ fn remove_on_signal(work: &Path) {
 /// or no lock can be taken.
 #[cfg(unix)]
 fn hold_step_user(user: &runner::StepUser) -> Result<Option<std::fs::File>, Error> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-
     let Some(dir) = ["/run", "/var/run"].into_iter().map(Path::new).find(|dir| dir.is_dir()) else {
         eprintln!(
             "moqui ci-run poll: no /run to hold --step-user {} in: give each runner a step user of its own",
@@ -292,28 +290,86 @@ fn hold_step_user(user: &runner::StepUser) -> Result<Option<std::fs::File>, Erro
         return Ok(None);
     };
     let path = dir.join(format!("moqui-ci-step-user-{}.lock", user.uid));
-    let file = std::fs::OpenOptions::new()
+    let file = open_lock(&path).map_err(|err| Error::new(format!("moqui ci-run poll: {}: {err}", path.display())))?;
+    hold(
+        file,
+        &path,
+        &format!(
+            "another runner runs its steps as {} (it holds {}): each runner needs a step user of its own, as it kills \
+             that user's processes of a job before it reads the job's files",
+            user.name,
+            path.display()
+        ),
+        "give each runner a step user of its own",
+    )
+}
+
+/// Hold the runner's own account for this runner process alone, as [`hold_step_user`] holds a step user: after a job it
+/// kills the processes of its account that started during the job, so two runners of one account would end each other's.
+/// The lock is a file of this host in the account's home, where no other user can have made it first; `None` for root,
+/// whose processes are not ended, and (with a warning) where the home cannot keep it.
+#[cfg(unix)]
+fn hold_own_account() -> Result<Option<std::fs::File>, Error> {
+    const ADVICE: &str = "run each runner as a user of its own, or with --keep-processes";
+    let uid = rustix::process::getuid();
+    if uid.is_root() {
+        return Ok(None);
+    }
+    let Some(home) = std::env::home_dir().filter(|home| home.is_dir()) else {
+        eprintln!("moqui ci-run poll: no home directory to hold this account in: {ADVICE}");
+        return Ok(None);
+    };
+    let host: String = rustix::system::uname()
+        .nodename()
+        .to_string_lossy()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    let path = home.join(format!(".moqui-ci-runner-{host}-{}.lock", uid.as_raw()));
+    let file = match open_lock(&path) {
+        Ok(file) => file,
+        // a home the runner may not write
+        Err(err) => {
+            eprintln!("moqui ci-run poll: {} was not made ({err}): {ADVICE}", path.display());
+            return Ok(None);
+        }
+    };
+    hold(
+        file,
+        &path,
+        &format!(
+            "another runner runs as this account (it holds {}): {ADVICE}, as a runner kills its account's processes of a \
+             job when the job ends",
+            path.display()
+        ),
+        ADVICE,
+    )
+}
+
+/// The lock file at `path`, made when missing; no link is followed.
+#[cfg(unix)]
+fn open_lock(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
-        .open(&path)
-        .map_err(|err| Error::new(format!("moqui ci-run poll: {}: {err}", path.display())))?;
+        .open(path)
+}
+
+/// An exclusive lock on `file`, at `path`, for as long as the process runs: an error that says `taken` when another
+/// process has it, `None` with a warning that ends in `advice` when it cannot be locked.
+#[cfg(unix)]
+fn hold(file: std::fs::File, path: &Path, taken: &str, advice: &str) -> Result<Option<std::fs::File>, Error> {
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Err(Error::new(format!(
-            "moqui ci-run poll: another runner runs its steps as {} (it holds {}): each runner needs a step user of its \
-             own, as it kills that user's processes of a job before it reads the job's files",
-            user.name,
-            path.display()
-        ))),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Error::new(format!("moqui ci-run poll: {taken}"))),
         Err(std::fs::TryLockError::Error(err)) => {
-            eprintln!(
-                "moqui ci-run poll: {} was not locked ({err}): give each runner a step user of its own",
-                path.display()
-            );
+            eprintln!("moqui ci-run poll: {} was not locked ({err}): {advice}", path.display());
             Ok(None)
         }
     }
@@ -392,11 +448,13 @@ pub(crate) fn dispatch(args: &[String]) -> Result<i32, Error> {
             if work.made() {
                 remove_on_signal(work.path());
             }
+            let keep_processes = args.iter().any(|arg| arg == "--keep-processes");
             // the step user must run this binary, which reads the reports, artifacts and caches as that user: asked
             // once here, so a runner that could not read them takes no job
             #[cfg(unix)]
             let _held = match &step_user {
                 Some(user) => hold_step_user(user)?,
+                None if !keep_processes => hold_own_account()?,
                 None => None,
             };
             #[cfg(unix)]
@@ -410,7 +468,6 @@ pub(crate) fn dispatch(args: &[String]) -> Result<i32, Error> {
                 })?;
             }
             let shell = option(args, "--shell");
-            let keep_processes = args.iter().any(|arg| arg == "--keep-processes");
             // a pool's untrusted runs go only to a runner that runs its steps as another user (SEC-GIT-19)
             let claim = serde_json::json!({ "stepUser": step_user.is_some() });
             let mut noticed = false;
