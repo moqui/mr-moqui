@@ -1079,7 +1079,9 @@ fn a_shell_reaches_a_server_with_no_port_by_the_terminals_socket() {
         .filter_map(|line| line.as_str()?.strip_prefix("T=")?.split_once(" S="))
         .next_back()
         .unwrap();
-    assert_eq!(std::path::Path::new(given), socket);
+    // the runtime's path may be by a link, as /tmp is on macOS
+    let real = |path: &std::path::Path| path.canonicalize().unwrap();
+    assert_eq!(real(std::path::Path::new(given)), real(&socket));
     let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&socket), 0o600);
     assert_eq!(mode(socket.parent().unwrap()), 0o700);
