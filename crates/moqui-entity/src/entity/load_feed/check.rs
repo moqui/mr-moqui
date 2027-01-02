@@ -305,6 +305,7 @@ pub(super) fn skip_service(service: &DataFileService) {
     if surveying(|survey| note_service(service, &mut survey.accounts)) {
         return;
     }
+    let service = super::shown_service(service);
     if CHECKING.with(|slot| slot.borrow().as_ref().is_some_and(|state| state.list)) {
         tracing::warn!(
             "For load to EntityList not calling service [{}] with parameters {:?}",
