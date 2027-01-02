@@ -677,6 +677,15 @@ test("the helpers a template calls", () => {
         assert.equal(mq.fmt(String(Date.UTC(2026,9,31,14)), "yyyy-MM-dd HH:mm", "date-time"), "2026-10-31 09:00");
         assert.equal(mq.fmt(String(Date.UTC(2026,10,2,15)), "yyyy-MM-dd HH:mm", "timestamp"), "2026-11-02 09:00");
         assert.equal(mq.fmt("0", "yyyy-MM-dd HH:mm", "timestamp"), "1969-12-31 18:00");
+        // a date widget's day: the user's of a time stamp, which is saved as the user's midnight, and a whole UTC day as it is
+        for (const [zone, midnight] of [["Pacific/Auckland", Date.UTC(2026, 6, 31, 12)], ["America/Chicago", Date.UTC(2026, 7, 1, 5)], ["UTC", Date.UTC(2026, 7, 1)]]) {
+            moqui.l10n.setTimeZone(zone);
+            assert.equal(mq.fmt(String(midnight), "yyyy-MM-dd", "date"), "2026-08-01", zone);
+            assert.equal(mq.fmt(midnight, "", "date"), "2026-08-01", zone);
+            assert.equal(mq.fmt(String(Date.UTC(2026, 7, 1)), "yyyy-MM-dd", "date"), "2026-08-01", zone);
+            assert.equal(mq.fmt("2026-08-01", "yyyy-MM-dd", "date"), "2026-08-01", zone);
+        }
+        moqui.l10n.setTimeZone("America/Chicago");
         assert.equal(mq.fmt("-1", "yyyy-MM-dd HH:mm:ss.SSS", "timestamp"), "1969-12-31 17:59:59.999");
     } finally { moqui.l10n.setTimeZone(previousZone); }
     assert.equal(mq.fmt("12:30:00", "HH:mm"), "12:30");

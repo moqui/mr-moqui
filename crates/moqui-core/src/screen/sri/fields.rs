@@ -120,7 +120,7 @@ pub fn get_field_value_string_for(
         if !text.is_empty() && !kind.is_empty() {
             let zone = l10n::time_zone();
             let parsed = match kind {
-                "date" => moqui_lib::object::parse_date(text).map(Value::Date),
+                "date" => shown_day(text, &zone).map(Value::Date),
                 "time" => moqui_lib::object::parse_time(text).map(Value::Time),
                 _ => moqui_lib::object::parse_timestamp(text, &zone).map(Value::Timestamp),
             };
@@ -130,6 +130,20 @@ pub fn get_field_value_string_for(
         }
     }
     value_string(&value, format)
+}
+
+/// The day a date widget shows of its value's text. Epoch text of a whole UTC day is that day, as a calendar date is. Any other
+/// is a time stamp, whose day is the user's: the day's text is posted, and read as the user's own midnight, so the UTC day would
+/// be a day less at each save east of UTC. `qvt.formatValue` (WebrootVue.qvt.js) does the same.
+fn shown_day(text: &str, zone: &jiff::tz::TimeZone) -> Option<jiff::civil::Date> {
+    const DAY_MILLIS: i64 = 86_400_000;
+    if let Ok(millis) = text.trim().parse::<i64>() {
+        if millis % DAY_MILLIS != 0 {
+            let stamp = jiff::Timestamp::from_millisecond(millis).ok()?;
+            return Some(stamp.to_zoned_datetime(zone.clone()).date());
+        }
+    }
+    moqui_lib::object::parse_date(text)
 }
 
 /// The text a widget shows of its value. A time stamp reaches a script as its epoch millis text (a row a script made

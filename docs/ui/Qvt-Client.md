@@ -3328,7 +3328,7 @@ user-specific permission decisions.
   An expression that is not in the table throws.
 - **`$mq`** (`qvt.helpers`): `str`, `dflt`, `nul`, `cur` (current value of a drop-down, check or radio), `fmt` (a value as text with a Java pattern, picking number,
   date or time from the pattern for a string; epoch millis text is a time stamp with any date pattern, and with no pattern, as `ec.l10n.format`
-  on the server), `merge`, `url` / `qs` (path and query from a parameter map), `link` (the url a `${}` expression of a link or number-card gave:
+  on the server; of the type `date`, as a `date-time type="date"` has, it is the user's day of that time, and a whole UTC day is that day for everybody), `merge`, `url` / `qs` (path and query from a parameter map), `link` (the url a `${}` expression of a link or number-card gave:
   a relative path resolved against the screen's own path, as the server render resolves a link's url; an absolute path or an external URL as
   it is), `shown` and `holds` (`visible-when` and `require-when`, with their operator; [Db-Forms](Db-Forms.md)), `btnKind` and `btnText` (the color and classes of a link or menu button whose `btn-type` is an expression, as
   `ScreenQvt.js` writes them), `color` (the color of a submit or a dialog's button whose `type` is an expression), `cols` (the

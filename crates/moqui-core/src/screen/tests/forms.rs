@@ -1407,6 +1407,58 @@ fn a_date_time_starts_on_its_minute_step() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A time stamp that reaches a date widget as its epoch text is shown as its day in the user's zone, so a form saved as it is
+/// gives the same day again, east and west of UTC. The text of a whole UTC day is that day for everybody.
+#[test]
+fn a_date_widget_shows_the_users_day_of_a_time_stamp() {
+    let dir = std::env::temp_dir().join(format!("moqui-forms-user-day-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.join("Form.xml").to_string_lossy().into_owned();
+    std::fs::write(
+        &root,
+        r#"<screen require-authentication="false">
+    <transition name="save"><default-response url="."/></transition>
+    <widgets>
+        <form-single name="Edit" transition="save">
+            <field name="fromDate"><default-field><date-time type="date"/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>"#,
+    )
+    .unwrap();
+    let world = World::open("");
+    let shown = |zone: &str, text: &str| {
+        let mut get = request("GET", "/");
+        get.query.push(("fromDate".into(), text.to_string()));
+        let html = crate::l10n::with_time_zone(zone, || serve_at(&world.factory, get, &root)).body_text();
+        let (_, value) = html
+            .split_once("id=\"Edit_fromDate\" value=\"")
+            .unwrap_or_else(|| panic!("{html}"));
+        value.split('"').next().unwrap_or_default().to_string()
+    };
+    let millis = |text: &str| text.parse::<jiff::Timestamp>().unwrap().as_millisecond().to_string();
+    for zone in ["Pacific/Auckland", "America/Chicago", "UTC"] {
+        let of_zone = crate::l10n::zone_by_name(zone).unwrap();
+        // what a save stores: the day is read as the user's midnight
+        let save = |day: &str| {
+            let midnight = moqui_lib::object::parse_timestamp(day, &of_zone).unwrap();
+            midnight.as_millisecond().to_string()
+        };
+        let mut stored = save("2026-08-01");
+        for _ in 0..2 {
+            let day = shown(zone, &stored);
+            assert_eq!(day, "2026-08-01", "{zone}");
+            stored = save(&day);
+        }
+        assert_eq!(shown(zone, &millis("2026-08-01T00:00:00Z")), "2026-08-01", "{zone}");
+        assert_eq!(shown(zone, "2026-08-01"), "2026-08-01", "{zone}");
+    }
+    assert_eq!(shown("Pacific/Auckland", &millis("2026-08-01T20:30:00Z")), "2026-08-02");
+    assert_eq!(shown("America/Chicago", &millis("2026-08-02T03:30:00Z")), "2026-08-01");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A pass-through parameter the form has a field for is posted by that field only, so a service gets one value and
 /// not a list of two; the others are hidden inputs.
 #[test]
