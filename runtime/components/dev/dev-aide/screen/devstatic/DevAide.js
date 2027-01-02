@@ -105,7 +105,7 @@
         return String((error && error.message) || error || "failed");
     };
 
-    // A storage key of a user's state of a root in the browser: another who signs in there has keys of their own, and so
+    // A storage key of a user's state of a root (or of a service, its last Try) in the browser: another who signs in there has keys of their own, and so
     // has another server's page in the desktop client (scopedKey).
     const stateKeys = () => moqui.scopedKey("moqui.devAide.of.");
     pure.storageKey = (userId, rootId, what) => stateKeys() + encodeURIComponent(userId || "") + "|" + what + "." + rootId;
@@ -603,10 +603,10 @@
         const of = key.slice(stateKeys().length);
         return of.slice(of.indexOf("|") + 1).startsWith("draft:");
     };
-    // An earlier version's drafts and open tabs, whose keys do not say whose they are: nobody is offered them, and they are
+    // An earlier version's drafts, open tabs and last Tries, whose keys do not say whose they are: nobody is offered them, and they are
     // removed. Not Assist's hand-off of a proposal (`moqui.devAide.draft:component://...`, which WebrootAssistCanvas.js
     // writes for the builder to take).
-    pure.isOwnerlessKey = (key) => typeof key === "string" && (key.startsWith("moqui.devAide.tabs.") ||
+    pure.isOwnerlessKey = (key) => typeof key === "string" && (["tabs.", "try.", "tryResult."].some((what) => key.startsWith("moqui.devAide." + what)) ||
         (key.startsWith("moqui.devAide.draft:") && !key.startsWith("moqui.devAide.draft:component://")));
     pure.draftKeysToMove = (keys) => (keys || []).filter(pure.isDraftKey);
     // Whether a draft from localStorage takes the place of the one IndexedDB has: when it has none, or an older one (a

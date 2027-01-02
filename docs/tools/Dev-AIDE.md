@@ -843,7 +843,8 @@ service names completed from the index), containers nesting their blocks, a pale
 Alt+arrows to move a block, and Generated, the JavaScript the framework runs for them. It edits services' and ECA
 rules' actions, and in the screen view's Actions panel a screen's and its transitions' actions.
 
-**Try** runs the service with a form of its in-parameters:
+**Try** runs the service with a form of its in-parameters (the values and the last result are kept in the browser, each
+user's own):
 
 - **Try in sim** (the default) runs it as you against an overlay of the database (embedded Postgres) under a fence
   against outside effects, and answers its out-parameters, messages, the rows it would write (before and after), its

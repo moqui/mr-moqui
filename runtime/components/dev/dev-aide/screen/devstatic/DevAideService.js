@@ -555,7 +555,7 @@
             // the rows of the Parameters tab, from the buffer (so an unsaved edit shows) with the definition's implied ones
             paramRows() { return { "in-parameters": this.parameterRows("in-parameters"), "out-parameters": this.parameterRows("out-parameters") }; },
             canEdit() { return this.ctx.canWrite; },
-            storageKey() { return "moqui.devAide.try." + this.name; },
+            storageKey() { return pure.storageKey(this.$root.userId, this.name, "try"); },
             // the last Try's trace of this service's actions, for the composer's marks
             composerTrace() {
                 const result = this.result;
@@ -664,7 +664,7 @@
                     this.trying = false;
                     this.result = Object.assign({ parameters }, answer.result || {});
                     // the last Try, which a rule's condition is tried against (10)
-                    devAide.store.set("moqui.devAide.tryResult." + this.name, { parameters, out: this.result.out || {} });
+                    devAide.store.set(pure.storageKey(this.$root.userId, this.name, "tryResult"), { parameters, out: this.result.out || {} });
                 }, (error) => { this.trying = false; this.ctx.fail(error); });
             },
             saveSpec() {
@@ -898,7 +898,7 @@
             // push of the push log (loadPushes), or any JSON object (a record of an EECA's entity)
             defaultContext() {
                 const service = this.rule ? attrOf(this.rule, "service") : "";
-                const last = devAide.store.get("moqui.devAide.tryResult." + service);
+                const last = devAide.store.get(pure.storageKey(this.$root.userId, service, "tryResult"));
                 return JSON.stringify(last ? Object.assign({}, last.parameters || {}, last.out || {}) : {}, null, 1);
             },
             conditionText() {

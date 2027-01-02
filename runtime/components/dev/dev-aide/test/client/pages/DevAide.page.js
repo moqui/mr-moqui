@@ -343,7 +343,7 @@ test("drafts in localStorage move to IndexedDB once, each its user's, and Assist
     const name = "moqui.devAide.test." + Date.now();
     const draftKey = pure.draftKey("ann", "site", { path: "service/A.xml" }), others = pure.draftKey("bob", "site", { path: "service/A.xml" });
     const handOff = "moqui.devAide.draft:component://site/service/A.xml", tabs = pure.storageKey("ann", "site", "tabs");
-    const earlier = ["moqui.devAide.draft:service/A.xml.site", "moqui.devAide.tabs.site"];
+    const earlier = ["moqui.devAide.draft:service/A.xml.site", "moqui.devAide.tabs.site", "moqui.devAide.try.a.A.run#B", "moqui.devAide.tryResult.a.A.run#B"];
     assert.deepEqual(pure.draftKeysToMove([draftKey, handOff, tabs, ...earlier, null]), [draftKey]);
     earlier.forEach((key) => localStorage.setItem(key, JSON.stringify({ text: "nobody's" })));
     localStorage.setItem(draftKey, JSON.stringify({ base: "h1", text: "<services/>\n" }));
@@ -355,7 +355,7 @@ test("drafts in localStorage move to IndexedDB once, each its user's, and Assist
         assert.deepEqual(await drafts.get(draftKey), { base: "h1", text: "<services/>\n" });
         assert.equal(localStorage.getItem(draftKey), null, "moved, not copied");
         assert.equal(await drafts.get(others), null, "another user has drafts of their own");
-        assert.deepEqual(earlier.map((key) => localStorage.getItem(key)), [null, null], "an earlier version's, which name no user, are removed");
+        assert.deepEqual(earlier.map((key) => localStorage.getItem(key)), earlier.map(() => null), "an earlier version's, which name no user, are removed");
         assert.notEqual(localStorage.getItem(handOff), null, "Assist's hand-off is the builder's to take");
         assert.notEqual(localStorage.getItem(tabs), null, "the open tabs stay in localStorage");
         // the same API: set and drop answer whether they were written, get answers null for none
