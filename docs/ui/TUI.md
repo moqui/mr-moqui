@@ -519,7 +519,7 @@ says so (`updateInPlace` of its `screen` is false, and is not there otherwise). 
 screen which opens this one by default is this one. The page's document names those screens (`openedFrom` of its `screen`, each with
 `conditional` where a condition had a part in it).
 
-A form-single's `focus-field` puts the cursor in its field as the screen comes; while that field is empty and untouched
+A form-single's `focus-field` (one in a dialog is for the dialog) puts the cursor in its field as the screen comes; while that field is empty and untouched
 (no key since), the screen's own keys act there, as the browser's do (Edit Product's New price and the record's letters).
 Not in a list's add row, where a word typed would press its first letter's key, and not after the form's own save.
 

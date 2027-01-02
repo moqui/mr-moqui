@@ -887,6 +887,44 @@ fn a_refusal_that_names_a_field_is_at_the_field_and_told_once() {
     assert_eq!(session.buffer("Edit.name"), "Bo");
 }
 
+/// Where a form in a dialog has a `focus-field` (the form node's `focusField`) the dialog starts there, and after a refusal
+/// that marks no field the cursor is there again, its text selected. A dialog without one starts at its first item.
+#[test]
+fn a_dialog_starts_at_its_forms_focus_field_and_a_refusal_comes_back_to_it() {
+    let form = |id: &str, focus: &str| {
+        format!(
+            r#"{{ "t": "dialog", "id": "{id}", "title": "{id}", "button": "{id}", "c": [
+              {{ "t": "form", "id": "{id}.F", "name": "F", "transitionUrl": "/add", "focusField": "{focus}", "c": [
+                {{ "t": "field", "id": "{id}.a", "name": "a", "title": "A", "w": {{ "kind": "textLine", "value": "one" }} }},
+                {{ "t": "field", "id": "{id}.b", "name": "b", "title": "B", "w": {{ "kind": "textLine", "value": "two" }} }},
+                {{ "t": "field", "id": "{id}.go", "name": "go", "title": "Go", "w": {{ "kind": "submit", "text": "Go" }} }} ] }} ] }}"#
+        )
+    };
+    let json = format!(
+        r#"{{ "v": 1, "screen": {{ "path": "/d", "title": "D" }}, "c": [{}, {}] }}"#,
+        form("Plain", ""),
+        form("Aimed", "b")
+    );
+    let link = FakeLink::from_json(&[json.as_str()]).unwrap();
+    let mut session = Session::new(ScreenModel::from_json(&json).unwrap());
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.focus_id(), "Plain.a");
+    press(&mut session, &link, Key::Escape);
+    assert!(session.focus_key("Aimed"));
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.focus_id(), "Aimed.b");
+
+    let mut refused = TransitionOutcome::saved("");
+    refused.messages.info.clear();
+    refused.messages.errors = vec!["Not now".to_string()];
+    link.answer_transition("/add", refused);
+    assert!(session.focus_key("Aimed.go"));
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.message(), "Not now");
+    assert_eq!(session.focus_id(), "Aimed.b");
+    assert_eq!(session.selection("Aimed.b"), Some((0, 3)));
+}
+
 #[test]
 fn paging_and_sort_ask_again_with_the_parameters_of_the_screen() {
     let link = gallery_link();

@@ -2682,12 +2682,24 @@ impl Session {
         self.focus_kept = node.to_string();
     }
 
+    /// Where a dialog starts: the `focus-field` of its first form that has one there, else its first item.
     fn focus_first_in_scope(&mut self) {
-        self.focus_at = 0;
+        self.focus_at = self.focus_field_in_scope(None).unwrap_or(0);
     }
 
-    /// A keep-open dialog's next entry: the focus on the screen's `focus-field` when it is in the scope, else on the
-    /// first field of the scope (a field of `form` first), else on the scope's first item.
+    /// Where the `focus-field` of `form` is in the scope, else that of the first form there that has one. The rows of a list
+    /// are none: theirs is for the next row.
+    fn focus_field_in_scope(&self, form: Option<&str>) -> Option<usize> {
+        let at = |info: &forms::FormInfo| {
+            let field = &info.focus_field;
+            self.focus.iter().position(|item| !field.is_empty() && item.node == *field)
+        };
+        let own = form.and_then(|form| self.index.forms.get(form)).and_then(at);
+        own.or_else(|| self.index.forms.values().filter(|info| !info.list_row).filter_map(at).min())
+    }
+
+    /// A keep-open dialog's next entry: the focus on the form's `focus-field`, or the screen's, when it is in the scope, else on
+    /// the first field of the scope (a field of `form` first), else on the scope's first item.
     fn focus_first_field_in_scope(&mut self, form: Option<&str>) {
         let fields = form
             .and_then(|form| self.index.forms.get(form))
@@ -2701,9 +2713,12 @@ impl Session {
             )
         };
         self.focus_at = self
-            .focus
-            .iter()
-            .position(|item| !model_focus.is_empty() && item.key == model_focus)
+            .focus_field_in_scope(form)
+            .or_else(|| {
+                self.focus
+                    .iter()
+                    .position(|item| !model_focus.is_empty() && item.key == model_focus)
+            })
             .or_else(|| {
                 self.focus
                     .iter()
