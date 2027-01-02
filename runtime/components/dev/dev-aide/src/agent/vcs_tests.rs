@@ -107,3 +107,34 @@ fn a_push_names_the_items_of_its_commits() {
     let many = format!("\0abc1234 {}", "A-1 ".repeat(100));
     assert_eq!(named_items(&many).len(), ITEMS_NAMED);
 }
+
+/// An approved commit goes on while what is staged beside its files is what the approval showed, and is asked anew after.
+#[test]
+fn an_approved_commit_takes_the_staged_files_its_approval_showed() {
+    let dir = std::env::temp_dir().join(format!("vcs-staged-{}", std::process::id()));
+    crate::workspace::Context::committed(&dir, &[("named.md", "a\n"), ("before.md", "a\n"), ("later.md", "a\n")]);
+    let (_ec, context) = crate::workspace::Context::of_roots(vec![crate::workspace::Context::root_at("site", &dir)]);
+    let stage = |file: &str| {
+        std::fs::write(dir.join(file), "b\n").unwrap();
+        let done = std::process::Command::new("git")
+            .args(["add", "--", file])
+            .current_dir(&dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(done.status.success());
+    };
+    let files = ["named.md".to_string()];
+    stage("named.md");
+    stage("before.md");
+    let root = context.root("site").unwrap();
+    let staged = staged_beside(&context, root, &files).unwrap();
+    assert_eq!(staged, ["before.md"]);
+    let args = json!({ "staged": staged });
+    still_staged(&context, "site", &files, &args).unwrap();
+    stage("later.md");
+    let refused = still_staged(&context, "site", &files, &args).unwrap_err();
+    assert_eq!(refused.code, "staged_changed");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
