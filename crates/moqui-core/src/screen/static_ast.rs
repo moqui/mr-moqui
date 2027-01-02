@@ -69,6 +69,10 @@ const SERVER_GLOBALS: &[&str] = &["System", "Thread", "Packages", "java", "groov
 
 /// The violations of one expression. An expression that does not parse gives none: the screen load checks that.
 pub fn check_expression(expression: &str) -> Vec<AstViolation> {
+    crate::script::parse::on_parse_stack(|| violations(expression)).unwrap_or_default()
+}
+
+fn violations(expression: &str) -> Vec<AstViolation> {
     let source = format!("({}\n)", expression.trim());
     let allocator = std::default::Default::default();
     let source_type = std::default::Default::default();
@@ -83,7 +87,7 @@ pub fn check_expression(expression: &str) -> Vec<AstViolation> {
         return Vec::new();
     }
     let json = parsed.program.to_estree_json(false, false);
-    let Ok(tree) = serde_json::from_str::<Json>(&json) else {
+    let Ok(tree) = crate::script::parse::estree(&json) else {
         return Vec::new();
     };
     let mut found = Vec::new();
@@ -221,6 +225,13 @@ pub(crate) struct ScopeReads {
 /// a form-list row) reads the same chain, so its reads are recorded the same way. A script that does not parse gives
 /// none, with the parse error as its one computed read.
 pub(crate) fn scope_reads(script: &str) -> ScopeReads {
+    crate::script::parse::on_parse_stack(|| reads_of(script)).unwrap_or_else(|err| ScopeReads {
+        computed: vec![format!("the script could not be read: {err}")],
+        ..ScopeReads::default()
+    })
+}
+
+fn reads_of(script: &str) -> ScopeReads {
     crate::script::parse::with_arena(|allocator| {
         // the compiler's code is the body of a function of `Vue`, which returns the render function
         let options = ParseOptions {
@@ -235,7 +246,7 @@ pub(crate) fn scope_reads(script: &str) -> ScopeReads {
             reads.computed.push("the script does not parse".to_string());
             return reads;
         }
-        match serde_json::from_str::<Json>(&parsed.program.to_estree_json(false, false)) {
+        match crate::script::parse::estree(&parsed.program.to_estree_json(false, false)) {
             Ok(tree) => walk_reads(&tree, false, script, &mut reads),
             Err(err) => reads.computed.push(format!("the script tree could not be read: {err}")),
         }
@@ -347,6 +358,25 @@ mod tests {
             "{reads:?}"
         );
         assert!(reads.names.contains("key"), "{reads:?}");
+    }
+
+    /// A template some forty elements deep has a syntax tree past 128 levels: its names are read all the same.
+    #[test]
+    fn a_deep_script_is_read_as_any_other() {
+        let nest = |inner: &str| format!("{}{inner}{}", "[".repeat(400), "]".repeat(400));
+        let reads = scope_reads(&format!(
+            "function render(_ctx) {{ return {} }}",
+            nest("_ctx.deep, _ctx[name]")
+        ));
+        assert!(reads.names.contains("deep"), "{reads:?}");
+        assert_eq!(reads.computed, ["_ctx[name]"]);
+        assert_eq!(operations(&nest("ec.entity.find('A')")), ["ec:ec.entity.find"]);
+        // past any real one the script is named as not read, never read in part
+        let over = scope_reads(&format!("x = {}{}", "[".repeat(9000), "]".repeat(9000)));
+        assert!(
+            over.names.is_empty() && over.computed[0].contains("deeper than"),
+            "{over:?}"
+        );
     }
 
     fn operations(expression: &str) -> Vec<String> {
