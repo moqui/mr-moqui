@@ -583,6 +583,22 @@ feature("in the html mode a refusal is shown at the field its code names, else a
             return page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(sent > 0), 100)))
         }
         assert.equal(goes(), false, "15 was not meant")
+        // held again when it can be corrected again, and named where it is in a closed part of the page
+        const held = (change) => page.evaluate((change) => {
+            const box = document.querySelector("#amount").closest(".field")
+            box.toggleAttribute("data-visible-when", change === "when")
+            box.hidden = change === "when" || change === "closed"
+            document.querySelector("#amount").disabled = change === "off"
+            document.querySelector("#toasts").replaceChildren()
+            document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", bubbles: true }))
+            return !document.querySelector("#edit").checkValidity()
+        }, change)
+        assert.deepEqual([held("when"), held(""), held("off"), held("")], [false, true, false, true])
+        assert.deepEqual([held("closed"), toasts(), held("")], [true, ["Amount: Sin coma"], true])
+        page.locator("#amount").click()
+        page.keyboard.press("End")
+        page.keyboard.press("ArrowUp")
+        assert.equal(goes(), false, "a step")
         page.locator("#amount").click()
         page.keyboard.press("End")
         page.keyboard.press("Backspace")

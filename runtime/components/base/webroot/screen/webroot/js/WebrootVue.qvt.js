@@ -2533,8 +2533,8 @@
             const any = parts.some((part) => wanted.includes(part));
             return operator === "not-equals" ? !any : any;
         },
-        // The style of a field shown only while another field has a value.
-        shown: (expected, actual, operator) => ({ display: qvt.helpers.holds(expected, actual, operator) ? "" : "none" })
+        // The style of a field shown only while another field has a value; --m-when tells it from one in a closed box (holdCommas of MoquiLib.js).
+        shown: (expected, actual, operator) => (qvt.helpers.holds(expected, actual, operator) ? {} : { display: "none", "--m-when": "none" })
     };
 
     qvt.formatValue = (value, pattern, type) => {

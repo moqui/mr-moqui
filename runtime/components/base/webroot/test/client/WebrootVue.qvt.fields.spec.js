@@ -660,15 +660,16 @@ feature("a refusal that names a field is shown at it, and as a message where the
 feature("a comma typed or pasted in a number input is refused and the user told, and the form held until it is corrected, but where numbers have a decimal comma", {
     expect() {
         const page = browser.newPage({settleAfterAction: false})
-        page.allowProblems(/Write the number/)
+        page.allowProblems(/Write the number|is not focusable/)
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
             <m-form ref="edit" action="/edit" :fields-initial="{amount:''}"><button id="save" type="submit">Save</button>
-                <m-text-line id="amount" name="amount" label="Amount" type="number" v-model="amount"></m-text-line></m-form>
+                <div :style="moqui.qvt.helpers.shown('a', kind)"><div :style="{display: open ? '' : 'none'}">
+                <m-text-line id="amount" name="amount" label="Amount" type="number" v-model="amount" :disable="off"></m-text-line></div></div></m-form>
             <m-text-line id="words" name="words" label="Words" v-model="words"></m-text-line>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             window.told=[];window.sent=0;window.fetch=()=>{sent++;return new Promise(()=>{});};
-            const app=Vue.createApp({data(){return {amount:'',words:'',appRootPath:'',moquiSessionToken:'t',loading:0};},
+            const app=Vue.createApp({data(){return {amount:'',words:'',kind:'a',open:true,off:false,appRootPath:'',moquiSessionToken:'t',loading:0};},
                 methods:{getCsrfToken(){},setUrl(){},addNotify(message){told.push(message);}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line'].forEach(name=>app.component(name,moqui.qvt.components[name]));
@@ -727,7 +728,43 @@ feature("a comma typed or pasted in a number input is refused and the user told,
         typeAnew("1,5")
         typeAnew("")
         assert.equal(goes("script"), true, "the field was emptied")
+        // not by less than all that came after the comma, nor by a step
+        typeAnew("1,50")
+        page.keyboard.press("End")
+        page.keyboard.press("Backspace")
+        assert.equal(amount(), "15")
+        assert.equal(goes("script"), false, "one of two was deleted")
+        page.keyboard.press("End")
+        page.keyboard.press("Backspace")
+        assert.equal(amount(), "1")
+        assert.equal(goes("script"), true, "all after the comma was deleted")
+        typeAnew("1,5")
+        page.keyboard.press("ArrowUp")
+        assert.equal(amount(), "16")
+        assert.equal(goes("button"), false, "a step")
+        typeAnew(",5")
+        assert.equal(goes("script"), false, "a comma first")
+        page.keyboard.press("Control+A")
+        page.keyboard.type("7")
+        assert.equal(amount(), "7")
+        assert.equal(goes("script"), true, "typed over")
+        // a field that cannot be corrected does not hold its form, until it can be again; one in a closed box does, and is named
+        const set = (values) => page.evaluate(async (values) => { Object.assign(vm, values); await Vue.nextTick(); return true }, values)
+        typeAnew("1,5")
         told()
+        for (const [away, back] of [[{ kind: "b" }, { kind: "a" }], [{ off: true }, { off: false }]]) {
+            set(away)
+            assert.deepEqual([goes("button"), goes("script")], [true, true])
+            set(back)
+            assert.deepEqual([goes("button"), goes("script")], [false, false])
+        }
+        assert.deepEqual(told(), [])
+        set({ open: false })
+        assert.equal(goes("button"), false)
+        assert.deepEqual(told(), ["Amount: " + words])
+        assert.equal(goes("script"), false)
+        assert.deepEqual(told(), ["Amount: " + words])
+        set({ open: true })
         // an input method's text cannot be refused: it is held too, and told once
         typeAnew("1")
         const held = page.evaluate(() => {

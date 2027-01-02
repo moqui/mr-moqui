@@ -1075,39 +1075,51 @@
     };
 
     // After a refused comma a number input is invalid and its form does not go, since what is typed on makes 15 of 1,5: until a point is
-    // typed, something is deleted, or the field is emptied or set (holdCommas of MoquiLib.js).
+    // typed, what came after the comma is deleted, or the field is emptied, typed over or set (holdCommas of MoquiLib.js).
     const holdCommas = (loses, words, tell) => {
-        const typed = new Map();
-        const free = (field) => { typed.delete(field); field.setCustomValidity(""); };
-        // an empty field can go; what is typed in it next is after the comma
-        const hold = (field) => { typed.set(field, field.value); field.setCustomValidity(field.value ? words() : ""); };
-        const freeSet = () => typed.forEach((value, field) => { if (!field.isConnected || field.value !== value) free(field); });
-        const isTypedOn = (was, now) => {
+        const isHidden = (field) => !!field.closest("[data-visible-when][hidden]");
+        // by field: its text where the comma was refused, and as it was last seen
+        const held = new Map();
+        const free = (field) => { held.delete(field); field.setCustomValidity(""); };
+        // an empty field can go, and so can one the user cannot correct: disabled, or hidden by its visible-when. That one is invalid
+        // again when it can be corrected
+        const mark = (field) => field.setCustomValidity(field.value && field.willValidate && !isHidden(field) ? words() : "");
+        const look = () => held.forEach((text, field) => { if (!field.isConnected || field.value !== text.now) free(field); else mark(field); });
+        const hold = (field) => { if (!held.has(field)) held.set(field, { at: field.value, now: field.value }); mark(field); };
+        // whether one text is the other with letters taken out of it
+        const isOf = (part, whole) => {
             let at = 0;
-            for (const letter of now) if (letter === was[at]) at++;
-            return at === was.length;
+            for (const letter of whole) if (letter === part[at]) at++;
+            return at === part.length;
         };
+        const nameOf = (field) => field.getAttribute("aria-label") || (field.labels && field.labels[0] && field.labels[0].textContent.trim()) || field.name;
         doc.addEventListener("beforeinput", (event) => {
             if (!loses(event)) return;
             const field = event.target;
             // an input method's text cannot be refused, and comes again with each key
             if (event.cancelable) event.preventDefault();
-            else if (typed.has(field)) return;
+            else if (held.has(field)) return;
             // a pasted text is refused whole, so there is nothing of it in an empty field
             if (field.value || !/Paste|Drop/.test(event.inputType)) hold(field);
             tell(words());
         }, true);
         doc.addEventListener("input", (event) => {
             const field = event.target;
-            if (!typed.has(field)) return;
-            const text = event.data || "";
-            const isOn = text.includes(",") || !(text.includes(".") || /^(delete|history)/.test(event.inputType || "") || !isTypedOn(typed.get(field), field.value));
-            if (isOn) hold(field); else free(field);
+            const text = held.get(field);
+            if (!text) return;
+            const data = event.data || "";
+            // all of it typed or pasted over
+            const isAnew = !!text.now && field.value === data && !/Composition/.test(event.inputType);
+            text.now = field.value;
+            if (!data.includes(",") && (data.includes(".") || isAnew || isOf(field.value, text.at))) free(field); else mark(field);
         }, true);
-        // before the browser validates the form for a button or Enter
-        ["click", "keydown"].forEach((type) => doc.addEventListener(type, freeSet, true));
+        // before the browser validates the form for a button or Enter, and after a choice hid or disabled a field
+        ["click", "keydown"].forEach((type) => doc.addEventListener(type, look, true));
+        doc.addEventListener("change", () => setTimeout(look), true);
         // the browser cannot show its words at a field in a closed part of the page
-        doc.addEventListener("invalid", (event) => { if (typed.has(event.target) && !event.target.getClientRects().length) tell(words()); }, true);
+        doc.addEventListener("invalid", (event) => {
+            if (held.has(event.target) && !event.target.getClientRects().length) tell(nameOf(event.target) + ": " + words());
+        }, true);
     };
 
     // A link to another site on the page of a guarded account (the meta moqui-outside of Header.html.fancy), however it is followed: the

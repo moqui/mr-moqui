@@ -1546,7 +1546,7 @@
         };
         const visibleStyle = (when) => {
             const holds = whenExpr(when);
-            return holds ? "{display:(" + holds + "?'':'none')}" : null;
+            return holds ? "(" + holds + "?{}:{display:'none','--m-when':'none'})" : null;
         };
 
         const formOpen = (n, formAttrs) => {
