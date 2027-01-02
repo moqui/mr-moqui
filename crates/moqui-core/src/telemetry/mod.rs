@@ -1779,13 +1779,17 @@ fn random_hex(bytes: usize) -> String {
 pub use crate::entity::exec::redact_sql;
 pub use volume::share_sampling_key;
 
-/// Conservative masking for credential assignments in messages and URL query strings.
+/// What takes the place of a match of [`credential_pattern`]: the name that was found, and no value.
+const CREDENTIAL_MASK: &str = "$1$2\"[redacted]\"";
+
+/// Conservative masking for credential assignments in messages and URL query strings. An `authorization` value has a scheme
+/// before its credential (Basic, Bearer, Digest with several parts), so it is masked to its quote's end or the line's.
 fn credential_pattern() -> &'static regex::Regex {
     static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    PATTERN.get_or_init(||regex::Regex::new(r#"(?i)((?:password|authorization|api[_\.-]?key|access[_-]?token|refresh[_-]?token|token|secret)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:Bearer\s+)?[^\s,;&]+)"#).expect("constant credential regex"))
+    PATTERN.get_or_init(||regex::Regex::new(r#"(?i)(authorization["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n]+)|((?:password|api[_\.-]?key|access[_-]?token|refresh[_-]?token|token|secret)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:Bearer\s+)?[^\s,;&]+)"#).expect("constant credential regex"))
 }
 pub fn redact_text(value: &str) -> String {
-    credential_pattern().replace_all(value, "$1\"[redacted]\"").into_owned()
+    credential_pattern().replace_all(value, CREDENTIAL_MASK).into_owned()
 }
 /// Why a client attribute's text value is refused (docs/tools/Monitoring.md, Client events): it holds what looks like
 /// a person's e-mail address, phone number, card number (Luhn), IBAN (mod 97), IP address or a run of 9 or more
@@ -1901,7 +1905,7 @@ fn iban_checks(text: &str) -> bool {
 
 #[cfg(feature = "telemetry")]
 fn redact_owned(value: String) -> String {
-    match credential_pattern().replace_all(&value, "$1\"[redacted]\"") {
+    match credential_pattern().replace_all(&value, CREDENTIAL_MASK) {
         std::borrow::Cow::Borrowed(_) => value,
         std::borrow::Cow::Owned(value) => value,
     }

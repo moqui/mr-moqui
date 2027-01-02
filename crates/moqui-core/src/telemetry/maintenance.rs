@@ -1,9 +1,11 @@
 //! Idempotent metric rollups and per-signal retention, run by ordinary ServiceJobs.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::Mutex;
 
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_lib::sync::lock;
 
 use crate::context::ExecutionContextFactory;
 use crate::entity::document::Document;
@@ -12,7 +14,10 @@ use crate::search::{SearchFacade, SearchRequest, SortField, Target};
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
+/// The most series one period's rollup has; what the others recorded in the period is left out of it.
 const MAX_GROUPS: usize = 100_000;
+/// The most rows one period's rollup reads; a period with more gets no rollup.
+const MAX_ROLLUP_ROWS: usize = 2_000_000;
 /// The rows one retention batch deletes (`telemetry@retention-batch-rows`).
 const RETENTION_BATCH_ROWS: i64 = 5000;
 /// How long one retention run deletes from one index (`telemetry@retention-max-minutes`).
@@ -149,6 +154,7 @@ pub fn rollup_metrics(factory: &ExecutionContextFactory) -> Result<Document, Err
     let facade = crate::search::installed(factory).ok_or_else(|| Error::new("search is not installed"))?;
     let _suppressed = super::suppress();
     let now = crate::user::now_millis();
+    let over_rows = factory.extension(|_| Mutex::new(OverRows::default()));
     let mut written = 0_i64;
     let mut failed = 0_i64;
     for (source, target, width, max_periods) in [("minute", "hour", HOUR, 24), ("hour", "day", DAY, 7)] {
@@ -170,13 +176,32 @@ pub fn rollup_metrics(factory: &ExecutionContextFactory) -> Result<Document, Err
             .map_or(oldest, |latest| latest.saturating_sub(width))
             .div_euclid(width)
             * width;
-        cursor = cursor.max(oldest.div_euclid(width) * width);
-        for _ in 0..max_periods {
-            if cursor >= end {
-                break;
+        let first = oldest.div_euclid(width) * width;
+        cursor = cursor.max(first);
+        lock(&over_rows)
+            .0
+            .retain(|(of, start)| *of != source || *start >= first);
+        let mut periods = 0;
+        while cursor < end && periods < max_periods {
+            if lock(&over_rows).0.contains(&(source, cursor)) {
+                cursor += width;
+                continue;
             }
+            periods += 1;
             match read_period(&facade, source, cursor, cursor + width, target, width) {
-                Ok(documents) => {
+                // its sums would be too low for every series: it gets none, and the periods after it go on
+                Ok(None) => {
+                    failed += 1;
+                    lock(&over_rows).0.insert((source, cursor));
+                    tracing::error!(
+                        source,
+                        target,
+                        start = cursor,
+                        "no telemetry rollup of a period with more than {MAX_ROLLUP_ROWS} rows; its detailed data stays \
+                         until its age"
+                    );
+                }
+                Ok(Some(documents)) => {
                     let mut complete = true;
                     for chunk in documents.chunks(256) {
                         match facade.index_entries("otel_metrics", chunk.to_vec()) {
@@ -529,6 +554,11 @@ fn boundary(facade: &SearchFacade, granularity: &str, descending: bool) -> Resul
         .transpose()
 }
 
+/// The periods found with more than [`MAX_ROLLUP_ROWS`] rows, by granularity and start, so a later run passes over them
+/// without reading them again. Kept no longer than the detailed data of a period is.
+#[derive(Default)]
+struct OverRows(BTreeSet<(&'static str, i64)>);
+
 fn read_period(
     facade: &SearchFacade,
     granularity: &str,
@@ -536,7 +566,7 @@ fn read_period(
     end: i64,
     target: &str,
     width: i64,
-) -> Result<Vec<Document>, Error> {
+) -> Result<Option<Vec<Document>>, Error> {
     let mut request = SearchRequest::new(Query::all(vec![
         Query::eq("granularity", Value::string(granularity)),
         Query::range("bucket_start", Some(Value::I64(start)), Some(Value::I64(end))),
@@ -553,7 +583,7 @@ fn read_period(
             descending: false,
         },
     ];
-    let mut aggregate = RollupAccumulator::default();
+    let mut aggregate = RollupAccumulator::holding(MAX_GROUPS);
     let mut rows = 0;
     loop {
         let page = facade.search(&Target::Index("otel_metrics".into()), &request)?;
@@ -561,10 +591,8 @@ fn read_period(
             break;
         }
         rows += page.hits.len();
-        if rows > 2_000_000 {
-            return Err(Error::new(
-                "telemetry rollup period exceeds the row budget; source data was retained",
-            ));
+        if rows > MAX_ROLLUP_ROWS {
+            return Ok(None);
         }
         if let Some(last) = page.hits.last() {
             request.search_after = Some(vec![
@@ -575,9 +603,6 @@ fn read_period(
         let complete = page.hits.len() < request.limit;
         for hit in page.hits {
             if let Err(error) = aggregate.push(hit.body, target, width) {
-                if aggregate.groups.len() + aggregate.bad.len() >= MAX_GROUPS {
-                    return Err(error);
-                }
                 tracing::error!(id = %hit.id, "telemetry rollup record skipped: {error}");
             }
         }
@@ -585,26 +610,73 @@ fn read_period(
             break;
         }
     }
-    Ok(aggregate.groups.into_values().collect())
+    aggregate.log_left_out(granularity, target, start);
+    Ok(Some(aggregate.groups.into_values().collect()))
 }
 
 /// Histogram boundaries must match exactly; mismatched series are rejected rather than merged
-/// into a misleading percentile. The caller retains the raw period for a corrected retry.
+/// into a misleading percentile. The caller retains the raw period for a corrected retry. At most [`MAX_GROUPS`] series.
 pub fn rollup_documents(documents: Vec<Document>, granularity: &str, width: i64) -> Result<Vec<Document>, Error> {
-    let mut aggregate = RollupAccumulator::default();
+    rollup_limited(documents, granularity, width, MAX_GROUPS)
+}
+
+/// [`rollup_documents`] of the first `max_groups` series.
+pub(super) fn rollup_limited(
+    documents: Vec<Document>,
+    granularity: &str,
+    width: i64,
+    max_groups: usize,
+) -> Result<Vec<Document>, Error> {
+    let mut aggregate = RollupAccumulator::holding(max_groups);
     for document in documents {
         aggregate.push(document, granularity, width)?;
     }
     Ok(aggregate.groups.into_values().collect())
 }
 
-#[derive(Default)]
 struct RollupAccumulator {
     groups: BTreeMap<String, Document>,
     bad: HashSet<String>,
+    max_groups: usize,
+    /// The series past `max_groups`, by a hash of their keys, and how many of them each source sent.
+    left_out: HashSet<u64>,
+    left_out_by_source: BTreeMap<String, usize>,
 }
 
 impl RollupAccumulator {
+    fn holding(max_groups: usize) -> Self {
+        Self {
+            groups: BTreeMap::new(),
+            bad: HashSet::new(),
+            max_groups,
+            left_out: HashSet::new(),
+            left_out_by_source: BTreeMap::new(),
+        }
+    }
+
+    /// Say how many series the rollup of the period from `start` is without, and which sources sent the most of them.
+    fn log_left_out(&self, source: &str, target: &str, start: i64) {
+        if self.left_out.is_empty() {
+            return;
+        }
+        let mut senders: Vec<(&String, &usize)> = self.left_out_by_source.iter().collect();
+        senders.sort_by(|left, right| right.1.cmp(left.1));
+        let most: Vec<String> = senders
+            .iter()
+            .take(5)
+            .map(|(name, count)| format!("{name}: {count}"))
+            .collect();
+        tracing::error!(
+            source,
+            target,
+            start,
+            "telemetry rollup holds {} series and leaves out {} more, the most from {}",
+            self.max_groups,
+            self.left_out.len(),
+            most.join(", ")
+        );
+    }
+
     fn push(&mut self, mut document: Document, granularity: &str, width: i64) -> Result<(), Error> {
         let bucket = bucket_time(&document)?.div_euclid(width) * width;
         let series = super::text(&document, "series_fingerprint");
@@ -613,6 +685,18 @@ impl RollupAccumulator {
         }
         let key = format!("{series}:{granularity}:{bucket}");
         if self.bad.contains(&key) {
+            return Ok(());
+        }
+        // a new series past the limit is left out whole; those begun before it go on
+        if self.groups.len() + self.bad.len() >= self.max_groups && !self.groups.contains_key(&key) {
+            use std::hash::BuildHasher as _;
+            if self
+                .left_out
+                .insert(foldhash::fast::FixedState::default().hash_one(&key))
+            {
+                let sender = super::text(&document, "source.name");
+                *self.left_out_by_source.entry(sender).or_default() += 1;
+            }
             return Ok(());
         }
         if super::text(&document, "aggregation") == "exponential_histogram" {
@@ -645,11 +729,6 @@ impl RollupAccumulator {
                 return Err(error);
             }
         } else {
-            if self.groups.len() + self.bad.len() >= MAX_GROUPS {
-                return Err(Error::new(
-                    "telemetry rollup exceeds the group budget; source data was retained",
-                ));
-            }
             let mut group = document;
             group.insert("_id".into(), Value::string(&key));
             group.insert("granularity".into(), Value::string(granularity));
