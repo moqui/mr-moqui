@@ -14,7 +14,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{carry, check, current, enter, refuse, services_held};
+use super::{carry, check, current, enter, refuse, secret_name, services_held};
 use crate::vfs;
 
 /// A held thread reads what its filter lets it and nothing by another way there: a link, `..`, a directory's list. The hold
@@ -61,4 +61,32 @@ fn a_held_thread_reads_its_own_files_alone() {
     }
     assert!(reads(&shut.join("a.txt")) && !services_held());
     std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn a_data_file_named_after_a_secret_holds_one_and_source_or_design_tokens_do_not() {
+    for name in [
+        "conf/api-token.txt",
+        "tokens.json",
+        "passwords.json",
+        "db_password",
+        "htpasswd/passwd",
+        "apikey.ini",
+        "prod-api-key.yml",
+        "credentials-prod.json",
+        ".env-prod",
+    ] {
+        assert!(secret_name(name), "{name}");
+    }
+    for name in [
+        "design-tokens.json",
+        "design_token.yaml",
+        "token.rs",
+        "tokenizer.json",
+        "PasswordServices.xml",
+        "sort-key.json",
+        "api.json",
+    ] {
+        assert!(!secret_name(name), "{name}");
+    }
 }

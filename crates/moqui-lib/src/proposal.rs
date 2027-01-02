@@ -146,7 +146,8 @@ fn resolved(path: &Path) -> PathBuf {
 }
 
 /// Whether a file's name is one that usually holds a secret, with what people add to one (`id_ed25519_work`,
-/// `credentials-prod.json`, `.env-prod`). A name that source has too (`CredentialServices.xml`, `secrets.rs`) is not.
+/// `credentials-prod.json`, `.env-prod`, `api-token.txt`). A name that source has too (`CredentialServices.xml`,
+/// `secrets.rs`) is not, nor the design tokens of a user interface (`design-tokens.json`).
 #[must_use]
 pub fn secret_name(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
@@ -164,12 +165,23 @@ pub fn secret_name(path: &str) -> bool {
         name.strip_prefix(with)
             .is_some_and(|rest| !rest.starts_with(|next: char| next.is_ascii_alphanumeric()))
     };
-    let word = |word: &str| matches!(word, "credential" | "credentials" | "secret" | "secrets");
+    let words: Vec<&str> = stem.split(['-', '_', ' ']).collect();
+    let secret = words.iter().enumerate().any(|(at, word)| {
+        let before = at.checked_sub(1).map(|before| words[before]);
+        match *word {
+            "credential" | "credentials" | "secret" | "secrets" | "password" | "passwords" | "passwd" | "apikey" => {
+                true
+            }
+            "token" | "tokens" => before != Some("design"),
+            "key" => before == Some("api"),
+            _ => false,
+        }
+    });
     let key = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
         .iter()
         .any(|key| begins(stem, key));
     begins(&name, ".env")
-        || (data && (key || stem.split(['-', '_', ' ']).any(word)))
+        || (data && (key || secret))
         || matches!(
             name.as_str(),
             ".envrc" | ".netrc" | "_netrc" | ".pgpass" | ".npmrc" | ".git-credentials"
