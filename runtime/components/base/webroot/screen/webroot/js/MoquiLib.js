@@ -507,6 +507,14 @@
                 if (moqui.isString(value) && /^-?\d{1,3}\.\d{3}$/.test(value)) data.set(field.name, value + "0");
             });
         },
+        // Whether a number input would lose a comma of what is typed or pasted into it (a beforeinput event): a browser whose numbers have
+        // a decimal point drops it without a word, so 1,5 becomes 15. Not where the user's numbers, or the browser's, have a decimal comma.
+        losesComma: (event, language = root.navigator && root.navigator.language) => {
+            const field = event.target;
+            if (moqui.decimalSeparator !== "." || !field || field.tagName !== "INPUT" || field.type !== "number") return false;
+            const text = event.data || (event.dataTransfer && event.dataTransfer.getData("text/plain")) || "";
+            return text.includes(",") && new Intl.NumberFormat(language || "en").format(0.5).includes(".");
+        },
         // A value as a request sends it: a number (not a text) of a script or of a screen's data written as sendNumbers writes one.
         sentNumber: (value) => (moqui.decimalSeparator !== "." && typeof value === "number" && /^-?\d{1,3}\.\d{3}$/.test(String(value)) ? value + "0" : value),
         // The separators the server writes and reads numbers with (MoquiL10n.js), which are not the browser's own in every locale:
@@ -1860,6 +1868,12 @@
         }
     });
 
+    // such a comma is refused, and the user told, on every page with a number input. moqui-html.js does the same
+    if (root.document && root.addEventListener) root.document.addEventListener("beforeinput", (event) => {
+        if (!moqui.losesComma(event)) return;
+        event.preventDefault();
+        if (moqui.notifyMessages) moqui.notifyMessages([{ type: "warning", message: moqui.t("Write the number without a comma, and with a point before its decimals, as in 1.5") }]);
+    }, true);
     if (root.document && root.addEventListener && root.crypto) {
         moqui.sound = moqui.soundOf(root.BroadcastChannel ? new root.BroadcastChannel(moqui.scopedKey("moqui.sound")) : null);
         root.document.addEventListener("play", (event) => { if (event.target.dataset && event.target.dataset.sound) moqui.sound.watch(event.target); }, true);

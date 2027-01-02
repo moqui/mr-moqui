@@ -549,8 +549,8 @@ feature("a page's request that is refused for want of a recent sign-in asks and 
     },
 })
 
-// The html client's part of what WebrootVue.qvt.fields.spec.js checks of m-form.
-feature("in the html mode a refusal is shown at the field its code names, else as a message", {
+// The html client's part of what WebrootVue.qvt.fields.spec.js checks of m-form and of a number input.
+feature("in the html mode a refusal is shown at the field its code names, else as a message, and a number input refuses a comma", {
     expect() {
         const page = browser.newPage({ settleAfterAction: false })
         page.allowProblems(/status of 400|notification: (Give a reason|Choose a facility|The order is closed)/)
@@ -562,6 +562,7 @@ feature("in the html mode a refusal is shown at the field its code names, else a
             <form id="edit" action="/edit" method="post" data-bg>
                 <div class="field"><label for="title">Title</label><div class="widget"><input id="title" name="title"></div></div>
                 <div class="field" style="display:none"><div class="widget"><input name="reason"></div></div>
+                <div class="field"><label for="amount">Amount</label><div class="widget"><input id="amount" name="amount" type="number" step="any"></div></div>
                 <button>Save</button></form></body></html>`)
         page.waitFor(() => document.documentElement.classList.contains("js"))
         const toasts = () => page.evaluate(() => Array.from(document.querySelectorAll("#toasts .alert"), (one) => one.textContent.replace("\u00d7", "")))
@@ -571,6 +572,11 @@ feature("in the html mode a refusal is shown at the field its code names, else a
             assert.deepEqual(toasts().slice(-3), ["Give a reason", "Choose a facility", "The order is closed"])
             assert.deepEqual(page.evaluate(() => Array.from(document.querySelectorAll(".field-error"), (one) => one.textContent)), ["Write a title"])
         }
+        page.evaluate(() => { document.querySelector("#toasts").replaceChildren(); return true })
+        page.locator("#amount").click()
+        page.keyboard.type("1.5,")
+        assert.equal(page.evaluate(() => document.querySelector("#amount").value), "1.5")
+        assert.deepEqual(toasts(), ["Write the number without a comma, and with a point before its decimals, as in 1.5"])
     },
 })
 

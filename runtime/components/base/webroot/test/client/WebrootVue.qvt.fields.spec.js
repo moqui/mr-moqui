@@ -654,3 +654,45 @@ feature("a refusal that names a field is shown at it, and as a message where the
         assert.deepEqual(page.evaluate(() => sentTold), [true, true, false])
     },
 })
+
+// A browser whose numbers have a decimal point drops a comma from a number input without a word: 1,5 became 15.
+feature("a comma typed or pasted in a number input is refused and the user told, but where numbers have a decimal comma", {
+    expect() {
+        const page = browser.newPage({settleAfterAction: false})
+        page.allowProblems(/Write the number/)
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <m-text-line id="amount" name="amount" label="Amount" type="number" v-model="amount"></m-text-line>
+            <m-text-line id="words" name="words" label="Words" v-model="words"></m-text-line>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.told=[];
+            const app=Vue.createApp({data(){return {amount:'',words:''};},methods:{addNotify(message){told.push(message);}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            app.component('m-text-line',moqui.qvt.components['m-text-line']);
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => window.vm && document.querySelector("#amount"))
+        const told = () => page.evaluate(() => told.splice(0))
+        const words = "Write the number without a comma, and with a point before its decimals, as in 1.5"
+        page.locator("#words").click()
+        page.keyboard.type("1,5")
+        assert.equal(page.evaluate(() => vm.words), "1,5")
+        assert.deepEqual(told(), [])
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Control+C")
+        page.locator("#amount").click()
+        page.keyboard.type("7.25")
+        assert.deepEqual(told(), [])
+        page.keyboard.press("Control+V")
+        page.waitFor(() => told.length === 1)
+        assert.equal(page.evaluate(() => String(vm.amount)), "7.25", "nothing of what was pasted is taken")
+        assert.deepEqual(told(), [words])
+        page.keyboard.type(",")
+        assert.deepEqual(told(), [words])
+        assert.equal(page.evaluate(() => String(vm.amount)), "7.25")
+        // the browser is left to read its own where the user writes a decimal comma
+        page.evaluate(() => { moqui.decimalSeparator = ","; return true })
+        page.keyboard.type(",")
+        assert.deepEqual(told(), [])
+    },
+})

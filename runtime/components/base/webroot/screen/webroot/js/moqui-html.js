@@ -28,6 +28,14 @@
     };
     const sentNumber = (value, locale) => (/^-?\d{1,3}\.\d{3}$/.test(value || "") && decimalComma(locale) ? value + "0" : value);
 
+    // Whether a number input would lose a comma of what is typed or pasted into it (a beforeinput event): a browser whose numbers have a
+    // decimal point drops it without a word, so 1,5 becomes 15 (losesComma of MoquiLib.js).
+    const losesComma = (event, locale, language) => {
+        const field = event.target;
+        if (!field || field.tagName !== "INPUT" || field.type !== "number" || decimalComma(locale) || decimalComma(language)) return false;
+        return (event.data || (event.dataTransfer && event.dataTransfer.getData("text/plain")) || "").includes(",");
+    };
+
     const excludeEmptyFields = (data) => {
         const empty = Array.from(data.entries()).filter(([, value]) => value === "" || value === null || value === undefined).map(([name]) => name);
         empty.forEach((name) => data.delete(name));
@@ -236,7 +244,7 @@
         return text && !/[\u0000-\u001f\u007f-\u009f]/.test(given) && (!scheme || ["http", "https", "mailto", "tel"].includes(scheme[1].toLowerCase())) ? text : null;
     };
 
-    const pure = { normalizeDateTime, sentNumber, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,
+    const pure = { normalizeDateTime, sentNumber, losesComma, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,
         datePattern, dateKey, quickKeyWaits, keptValue, scanOutcome, scanIntent, scanEndsWithTab, scanId, followableLink };
 
     // ---------- the browser client ----------
@@ -1086,6 +1094,12 @@
     const delegate = () => {
         ["click", "auxclick", "contextmenu", "dragstart"].forEach((type) => doc.addEventListener(type, onOutsideLink, true));
         doc.addEventListener("keydown", onDateKey);
+        doc.addEventListener("beforeinput", (event) => {
+            if (!losesComma(event, doc.documentElement.lang, root.navigator.language)) return;
+            event.preventDefault();
+            const words = "Write the number without a comma, and with a point before its decimals, as in 1.5";
+            notify(root.moqui && root.moqui.l10n && root.moqui.l10n.localize ? root.moqui.l10n.localize(words) : words, "warning");
+        }, true);
         doc.addEventListener("change", (event) => {
             const target = event.target;
             // a plain select with the style submit-on-close submits its form when it changes (a Tom Select one when its menu closes)

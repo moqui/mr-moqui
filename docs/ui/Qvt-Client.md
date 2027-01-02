@@ -1710,6 +1710,10 @@ locale: given `65,000` it shows an empty field. So for that:
   server-static screen (`package_json` in `statics.rs`), whose links and forms the browser makes: there it is text, which
   the page cannot tell from a code. A number the page has as a number is written so as it is sent (`moqui.sentNumber`).
 
+A browser whose numbers have a decimal point drops a comma from a number input without a word, so 1,5 became 15. Where the user's numbers
+have a point too, a comma typed, pasted or dropped there is refused and the user told to write a point (`moqui.losesComma` of
+`MoquiLib.js`, a `beforeinput` listener of the page; `losesComma` of `moqui-html.js`). It is never read as a point.
+
 `input-mode` (HTML's `inputmode`) gives a `text-line` a phone's number keys and leaves it a text field: `decimal` for a quantity that
 a scanner may type a code into, which a number input would cut to its digits without a word.
 
