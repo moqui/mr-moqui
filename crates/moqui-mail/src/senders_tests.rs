@@ -718,18 +718,220 @@ fn the_daily_digest_takes_a_notice_whose_email_failed_and_none_that_went() {
         digests.collect::<Vec<_>>()
     };
     assert_eq!(digest(), [["Own failed", "Callers failed", "Digest only"]]);
-    // a day later its send has ended, or stopped with its server; it is past the day, and not lost
-    {
-        let _authz = ctx.disable_authz();
-        let day_ago = Value::Timestamp(jiff::Timestamp::now() - jiff::SignedDuration::from_mins(24 * 60 + 30));
-        let message = facade.find("moqui.security.user.NotificationMessage").unwrap();
-        let changed = message
-            .eq("notificationMessageId", Value::string(&under_way))
-            .update_all([("sentDate".to_string(), day_ago)]);
-        assert_eq!(changed.unwrap(), 1);
-    }
+    // later its send has ended, or stopped with its server
+    sent_hours_ago(&facade, &under_way, 20);
     assert_eq!(digest(), [["Under way"]]);
     assert!(digest().is_empty());
+}
+
+/// A mail server, a template `DIGEST` that goes by it, and a topic `Daily` that is in everybody's digest and has been for
+/// long.
+fn digest_bed(facade: &EntityFacade) -> EntityValue {
+    let _authz = ExecutionContext::with_current(|ec| ec.disable_authz());
+    row(
+        facade,
+        "moqui.basic.email.EmailServer",
+        &[
+            ("emailServerId", "DIGEST_SMTP"),
+            ("smtpHost", "127.0.0.1"),
+            ("smtpPort", "1"),
+            ("smtpStartTls", "N"),
+            ("smtpSsl", "N"),
+        ],
+    );
+    row(
+        facade,
+        "moqui.basic.email.EmailTemplate",
+        &[
+            ("emailTemplateId", "DIGEST"),
+            ("emailServerId", "DIGEST_SMTP"),
+            (
+                "bodyScreenLocation",
+                "component://framework/screen/NotificationDigestEmail.xml",
+            ),
+            ("webappName", "webroot"),
+            ("fromAddress", "notify@example.com"),
+            ("subject", "Digest"),
+        ],
+    );
+    topic_row(facade, "Daily", &[("digestDefault", "Y")]);
+    changed_days_ago(facade, "moqui.security.user.NotificationTopic", "Daily", 30);
+    let server = facade.find("moqui.basic.email.EmailServer").unwrap();
+    server
+        .eq("emailServerId", Value::string("DIGEST_SMTP"))
+        .one()
+        .unwrap()
+        .unwrap()
+}
+
+fn hours_ago(hours: i64) -> Value {
+    // and some seconds, as a job's run starts a little later than the last
+    Value::Timestamp(jiff::Timestamp::now() - jiff::SignedDuration::from_secs(hours * 3600 + 20))
+}
+
+fn sent_hours_ago(facade: &EntityFacade, notification_message_id: &str, hours: i64) {
+    let _authz = ExecutionContext::with_current(|ec| ec.disable_authz());
+    let message = facade.find("moqui.security.user.NotificationMessage").unwrap();
+    let changed = message
+        .eq("notificationMessageId", Value::string(notification_message_id))
+        .update_all([("sentDate".to_string(), hours_ago(hours))]);
+    assert_eq!(changed.unwrap(), 1);
+}
+
+/// As if the row of `topic` was last changed so many days ago: made again, as an update stamps the row itself.
+fn changed_days_ago(facade: &EntityFacade, entity: &str, topic: &str, days: i64) {
+    let _authz = ExecutionContext::with_current(|ec| ec.disable_authz());
+    let of_topic = facade.find(entity).unwrap().eq("topic", Value::string(topic));
+    let mut row = of_topic.one().unwrap().unwrap();
+    row.delete(facade).unwrap();
+    row.set("lastUpdatedStamp", hours_ago(days * 24));
+    row.create(facade).unwrap();
+}
+
+/// Send the digests by `DIGEST`, whatever the hour, and return the number of users who got one.
+fn send_digests() -> i64 {
+    let out = call(
+        "send#NotificationDigests",
+        &[
+            ("emailTemplateId", Value::string("DIGEST")),
+            ("ignoreHour", Value::Bool(true)),
+        ],
+    );
+    assert_eq!(errors(), "");
+    count(&out, "userCount")
+}
+
+/// Whether the notice was in a digest, by its user's row, and the number of stored mails.
+fn digested(facade: &EntityFacade, notification_message_id: &str) -> (bool, i64) {
+    let _authz = ExecutionContext::with_current(|ec| ec.disable_authz());
+    let row = facade
+        .find(MESSAGE_USER)
+        .unwrap()
+        .eq("notificationMessageId", Value::string(notification_message_id))
+        .one();
+    let marked = row
+        .unwrap()
+        .unwrap()
+        .get("digestDate")
+        .is_some_and(|value| !value.is_null());
+    let mails = facade.find("moqui.basic.email.EmailMessage").unwrap().count().unwrap();
+    (marked, mails)
+}
+
+/// A digest that was not mailed, its server not reached or with no host, leaves its notices to the next one, which has them
+/// once, and no mail that the queue could send as well. One user's that cannot be sent keeps nobody else's back.
+#[test]
+fn a_digest_that_was_not_mailed_leaves_its_notices_to_the_next_one() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (ctx, facade) = open(ServicePools::idle());
+    let _entered = ctx.enter();
+    moqui_core::service::load_definitions().unwrap();
+    let mut server = digest_bed(&facade);
+    {
+        let _authz = ctx.disable_authz();
+        account(&facade, "alice", "no address");
+        account(&facade, "carol", "carol@example.com");
+    }
+    let alices = notify("Daily", "alice", "Alice one", |_| {});
+    let carols = notify("Daily", "carol", "Carol one", |_| {});
+    assert_eq!(send_digests(), 0, "the server is not reached");
+    assert_eq!(digested(&facade, &carols), (false, 0));
+    {
+        let _authz = ctx.disable_authz();
+        server.set("smtpHost", Value::Null);
+        server.update(&facade).unwrap();
+    }
+    assert_eq!(send_digests(), 0, "the server has no host");
+    assert_eq!(digested(&facade, &carols), (false, 0));
+    {
+        let _authz = ctx.disable_authz();
+        server.set("smtpHost", Value::string("smtp.example.com"));
+        server.update(&facade).unwrap();
+    }
+    let sink = crate::SinkGuard::install();
+    assert_eq!(send_digests(), 1);
+    assert_eq!(digested(&facade, &carols), (true, 1));
+    assert_eq!(digested(&facade, &alices), (false, 1));
+    assert_eq!(send_digests(), 0);
+    let sent = sink.sent();
+    assert_eq!(sent.len(), 1, "once");
+    assert!(sent[0].body_text.contains("Carol one"), "{}", sent[0].body_text);
+}
+
+/// A digest whose session is lost once it was handed over may have gone: its notices are in no other, it is not counted, and
+/// its mail is in the queue.
+#[test]
+fn a_digest_that_may_have_gone_is_not_sent_again() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (ctx, facade) = open(ServicePools::idle());
+    let _entered = ctx.enter();
+    moqui_core::service::load_definitions().unwrap();
+    let mut server = digest_bed(&facade);
+    {
+        let _authz = ctx.disable_authz();
+        account(&facade, "carol", "carol@example.com");
+        server.set("smtpPort", Value::string(lost_after_data().to_string()));
+        server.update(&facade).unwrap();
+    }
+    let id = notify("Daily", "carol", "Carol one", |_| {});
+    assert_eq!(send_digests(), 0);
+    assert_eq!(digested(&facade, &id), (true, 1));
+    let sink = crate::SinkGuard::install();
+    assert_eq!(send_digests(), 0);
+    assert!(sink.sent().is_empty());
+}
+
+/// A digest has what the ones before it missed, for three days: a run a little later than a day after the last, a server that
+/// was down in the hour. One who just turned the digest on gets no more than the last day's.
+#[test]
+fn a_digest_has_what_was_missed_for_three_days_and_nothing_from_long_before_it_was_wanted() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (ctx, facade) = open(ServicePools::idle());
+    let _entered = ctx.enter();
+    moqui_core::service::load_definitions().unwrap();
+    let _server = digest_bed(&facade);
+    {
+        let _authz = ctx.disable_authz();
+        account(&facade, "carol", "carol@example.com");
+        account(&facade, "dave", "dave@example.com");
+        topic_row(&facade, "Chosen", &[]);
+        let choice = [("topic", "Chosen"), ("userId", "dave"), ("digest", "Y")];
+        row(&facade, "moqui.security.user.NotificationTopicUser", &choice);
+    }
+    let sent = |topic: &str, user: &str, hours: i64| {
+        let id = notify(topic, user, &format!("{topic} of {hours} hours"), |_| {});
+        sent_hours_ago(&facade, &id, hours);
+        id
+    };
+    for hours in [1, 24, 50, 73] {
+        sent("Daily", "carol", hours);
+    }
+    let read = sent("Daily", "carol", 30);
+    {
+        let _authz = ctx.disable_authz();
+        moqui_core::notify::mark_viewed(&read, "carol").unwrap();
+    }
+    for hours in [1, 30] {
+        sent("Chosen", "dave", hours);
+    }
+    let sink = crate::SinkGuard::install();
+    let held = |from: usize| {
+        let mails = sink.sent();
+        let held = mails[from..].iter().map(|mail| {
+            let hours = [1, 24, 30, 50, 73].into_iter();
+            hours
+                .filter(|hours| mail.body_text.contains(&format!(" of {hours} hours")))
+                .collect::<Vec<_>>()
+        });
+        held.collect::<Vec<_>>()
+    };
+    assert_eq!(send_digests(), 2);
+    assert_eq!(held(0), [vec![1, 24, 50], vec![1]]);
+    // wanted for some days, the older one is among those a digest missed
+    changed_days_ago(&facade, "moqui.security.user.NotificationTopicUser", "Chosen", 2);
+    assert_eq!(send_digests(), 1);
+    assert_eq!(held(2), [[30]]);
+    assert_eq!(send_digests(), 0);
 }
 
 /// A notice's email whose session is lost once the mail was handed over may have gone: its row says so.
