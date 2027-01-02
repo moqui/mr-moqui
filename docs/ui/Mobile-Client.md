@@ -827,7 +827,8 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   the account's rooms; a read or a sign-out that comes while a room's notification waits or is being posted (in the
   lock the posts hold) leaves nothing of it posted. A read raises the room's floor, how far it was read: the server's
   `clear` up to its `lastReadEventSeq`; the page's read (this phone's or another device's, `notifyClear` with the read's
-  `lastReadEventSeq` through `notify_clear` to `clearRoom`) up to that message; Mark read (once queued) and a reply up to
+  `lastReadEventSeq` through `notify_clear` to `clearRoom`) up to that message, or to the newest the app knows of the
+  room (its store's, or a push's) when that is earlier; Mark read (once queued) and a reply up to
   their message; a read with no seq (the room shown in the app, a mute) up to the room's newest here. A mark unread (the
   read's `markUnread`) clears nothing. No message at or below the floor shows again (a late push of one read on the
   desktop); the notification goes only when the message it shows (posted here, else its extras) is at or below the
@@ -1153,8 +1154,9 @@ A server page has six more members on `moquiDesktop` (`src/bridge.js`), checked 
   (`audio/*`, `video/*`, an HLS or DASH list), and an answer that is not a success comes back as its status with no
   body. It relays at most 4 ranges at once, and one more waits up to 5 s.
 - `openExternal(url)` also opens another app's own scheme (letters, digits, `+` and `-`, as `notes-app:`), never the
-  phone's files, scripts or intents. Its promise rejects when no app on the phone opens the link, so the page can
-  offer another way.
+  phone's files, scripts or intents, and only after a tap of the person's in the page (within ten seconds, one link a
+  tap, a tap that allowed a download not again). Its promise rejects without one, and when no app on the phone opens the
+  link, so the page can offer another way.
 - `share({title, text, url})` opens Android's share sheet with the text and the URL (the URL once, when the text does
   not have it already), without the app itself in the list; its promise rejects when all three are empty.
 - `openLinkSettings()` opens the app's "Open by default" settings (Android 12 and later; the app's details before),
@@ -1259,8 +1261,6 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 - A media notification's artwork is fetched from any https host the page names (`MediaPlayback.kt`), not only the
   account's media hosts and with no address check. The fetch is blind (the page never reads it) and bounded (4 MiB,
   10 s, no redirects), but it reaches the phone's network.
-- `openExternal` opens any app's own scheme a server page names, with no gesture or confirmation, as a link to that
-  scheme would in a browser that asks no question.
 
 ## The default phone app (phone APK)
 

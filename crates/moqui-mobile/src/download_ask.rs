@@ -17,6 +17,9 @@
 //! at a time: a second waits for the first's answer, and after a no the page's others are refused, and those of the pages
 //! of its server that load after it with no tap of the person's.
 //!
+//! Another app's own link (`commands::open_external`) and a location share extended in the page take a tap by the same
+//! rule, with no question.
+//!
 //! The tap is the native code's word (`MainActivity.dispatchTouchEvent`), never the page's: a page's script can call the
 //! commands itself with any argument.
 

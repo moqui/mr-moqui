@@ -200,7 +200,15 @@ pub(crate) fn notify_clear(app: AppHandle, tag: String, up_to: Option<i64>) -> R
     if let Some(account) = account.as_deref() {
         // every room of the account (Mark all read), or one room up to the message read
         if let Some((room, seq)) = chat_clear_of(&tag, up_to) {
-            crate::android::chat_clear(account, room, seq)?;
+            // the page's word is held to the newest message the app knows (`RoomOrder.read`)
+            let known = moqui_client_tauri::state(&app)
+                .ok()
+                .and_then(|state| {
+                    let newest = |store: &moqui_client::store::Store| moqui_client::offline::newest_seq(store, room);
+                    state.core.with_store(account, newest).flatten()
+                })
+                .unwrap_or(0);
+            crate::android::chat_clear(account, room, seq, known)?;
         }
     }
     #[cfg(not(target_os = "android"))]
@@ -910,12 +918,22 @@ pub(crate) fn contact_numbers(numbers: &[String]) -> Vec<String> {
     out
 }
 
-/// Open `url` outside the app: http and https on the web, mailto, tel, sip and geo, or another app's own scheme. An
-/// error when no app on the phone opens it, so the page can offer another way.
+/// Open `url` outside the app: http and https on the web, mailto, tel, sip and geo, or another app's own scheme, which
+/// follows a tap of the person's ([`may_open`]). An error when no app on the phone opens it, so the page can offer another
+/// way.
 #[tauri::command(async)]
 pub(crate) fn open_external(url: String) -> Result<(), String> {
     let url = external_url(&url)?;
+    if !may_open(crate::download_ask::gate(), &url, std::time::Instant::now()) {
+        return Err("Another app opens from a tap only".to_string());
+    }
     crate::try_open_externally(&url)
+}
+
+/// Whether `url` may open now: the web, mail, phone, call and map links always, another app's own scheme once for a tap of
+/// the person's shortly before, which the native code says (`gate`).
+pub(crate) fn may_open(gate: &crate::download_ask::Gate, url: &Url, now: std::time::Instant) -> bool {
+    !app_scheme(url.scheme()) || gate.take_tap(gate.began(now))
 }
 
 /// Share plain text and/or a URL through Android's native share sheet (excluding this app).
@@ -993,7 +1011,11 @@ pub(crate) fn external_url(text: &str) -> Result<Url, String> {
     }
 }
 
-/// Another app's own scheme: a short name of letters, digits, `+` and `-`, not one of SCHEMES_KEPT.
+/// The links any phone has an app for, which open with no tap.
+const SCHEMES_OPEN: [&str; 6] = ["http", "https", "mailto", "tel", "sip", "geo"];
+
+/// Another app's own scheme: a short name of letters, digits, `+` and `-`, not one of SCHEMES_KEPT or
+/// SCHEMES_OPEN.
 fn app_scheme(scheme: &str) -> bool {
     (2..=32).contains(&scheme.len())
         && scheme.starts_with(|c: char| c.is_ascii_lowercase())
@@ -1001,6 +1023,7 @@ fn app_scheme(scheme: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '+' || c == '-')
         && !SCHEMES_KEPT.contains(&scheme)
+        && !SCHEMES_OPEN.contains(&scheme)
 }
 
 /// `text` without control characters, trimmed, at most `max` characters.

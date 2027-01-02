@@ -512,9 +512,9 @@ object ChatNotifications {
      * message at or below that shows again, and its notification goes when what it shows is read, a newer message staying
      * ([ChatRules.RoomOrder.read]). The summary goes only when no other room of the account shows, by Android's list and
      * the rooms posted here (the list lags a post), read in the lock with the cancels. After a Reply from the shade it
-     * comes through [afterReply], since Android 15 and later drop a cancel during the reply.
+     * comes through [afterReply], since Android 15 and later drop a cancel during the reply. `known` holds a page's read.
      */
-    fun clear(context: Context, account: String, room: String, upTo: Long? = null): Boolean {
+    fun clear(context: Context, account: String, room: String, upTo: Long? = null, known: Long? = null): Boolean {
         val plain = ChatRules.plainId(room) ?: return true
         val tag = ChatRules.tag(account, plain)
         synchronized(pending) {
@@ -524,7 +524,7 @@ object ChatNotifications {
                 otherTags.remove(notice)
             }
             // what the notification shows: the message posted here, else its extras (a process that posted none)
-            val goes = order.read(tag, upTo) { shownSeq[tag] ?: shownOf(context, tag)?.first }
+            val goes = order.read(tag, upTo, known) { shownSeq[tag] ?: shownOf(context, tag)?.first }
             val floor = order.readUpTo(tag)
             pending[tag]?.let { waiting -> if (waiting.payload.optLong("eventSeq", 0L) in 1..floor) pending.remove(tag) }
             if (!goes) return false
@@ -702,13 +702,14 @@ object ChatNotifications {
 
     /**
      * The page read a room of `account` up to `upTo` (`notify_clear`, src/commands.rs; 0: not known, up to its newest
-     * here), here or on another device; `*`: every room. Its notification goes unless it shows a newer message.
+     * here), here or on another device; `*`: every room. Its notification goes unless it shows a newer message. `known` is
+     * the newest message of the room the account's store has (0: none), past which the page's word does not count.
      */
     @JvmStatic
-    fun clearRoom(context: Context, account: String, room: String, upTo: Long) {
+    fun clearRoom(context: Context, account: String, room: String, upTo: Long, known: Long) {
         val plainAccount = ChatRules.accountId(account) ?: return
         if (room == "*") clearAll(context.applicationContext, plainAccount)
-        else clear(context.applicationContext, plainAccount, room, upTo.takeIf { it > 0 })
+        else clear(context.applicationContext, plainAccount, room, upTo.takeIf { it > 0 }, known)
     }
 
     /**

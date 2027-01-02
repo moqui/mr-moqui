@@ -126,15 +126,18 @@ object ChatRules {
          * The room read up to `upTo` (a server's clear, the page's read, Mark read, a reply), or, with no seq (the room
          * shown in the app, a mute), up to its newest here: no message at or below it shows again. `shows` is the message
          * the room's notification shows (posted here, else its extras in a process that posted none; null: none shows),
-         * asked here. Whether the notification goes: it does when what it shows is read; a newer message (one that came
+         * asked here. `known` is given with a page's read: the newest message the app knows of the room (0: none), and the
+         * read is held to it, or to the room's newest here when that is later, so that no page's word keeps away what comes
+         * after. Whether the notification goes: it does when what it shows is read; a newer message (one that came
          * after the one read) stays. A process that has taken nothing for the room takes what shows as its newest.
          */
         @Synchronized
-        fun read(tag: String, upTo: Long?, shows: () -> Long? = { null }): Boolean {
+        fun read(tag: String, upTo: Long?, known: Long? = null, shows: () -> Long? = { null }): Boolean {
             val shown = shows()?.takeIf { it > 0 }
             if (rooms[tag] == null && shown != null) remember(tag, Taken(shown, clock()))
             val newest = rooms[tag]?.seq
-            val floor = maxOf(floors[tag] ?: 0L, upTo ?: newest ?: 0L)
+            val read = if (upTo != null && known != null) minOf(upTo, maxOf(known, newest ?: 0L)) else upTo
+            val floor = maxOf(floors[tag] ?: 0L, read ?: newest ?: 0L)
             if (floor > 0) floors[tag] = floor
             return shown == null || shown <= floor
         }

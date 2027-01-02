@@ -13,8 +13,8 @@
  */
 
 use super::{
-    call_name, chat_clear_of, chat_room_of, clip, contact_numbers, contact_term, external_url, notification_title,
-    orientation_of, overture_headers, sim_args, tag_id, tapped_path, under, SIM_ARGS_MAX,
+    call_name, chat_clear_of, chat_room_of, clip, contact_numbers, contact_term, external_url, may_open,
+    notification_title, orientation_of, overture_headers, sim_args, tag_id, tapped_path, under, SIM_ARGS_MAX,
 };
 use crate::calls::notify_signature;
 
@@ -56,6 +56,19 @@ fn another_apps_own_scheme_opens_outside_the_app_but_not_the_phones_files_or_scr
     ] {
         assert!(external_url(bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn another_apps_link_opens_once_for_a_tap() {
+    let gate = crate::download_ask::Gate::default();
+    let now = std::time::Instant::now();
+    let (web, notes) = ("geo:0,0?q=1%20Main%20St", "notes-app://new");
+    let opens = |link: &str| may_open(&gate, &external_url(link).unwrap(), now);
+    assert!(opens(web) && !opens(notes));
+    gate.tapped(now);
+    assert!(opens(web), "takes no tap");
+    assert!(opens(notes));
+    assert!(!opens(notes), "a tap opens one");
 }
 
 #[test]

@@ -253,7 +253,7 @@ class ChatNotificationsTest {
         assertNotNull(shown(TAG_A))
         assertNotNull(shown(TAG_B))
         // the page read B's room (notify_clear): only B's goes
-        ChatNotifications.clearRoom(context, B, "100", 0)
+        ChatNotifications.clearRoom(context, B, "100", 0, 0)
         assertNull(gone(TAG_B))
         assertNotNull(shownNow(TAG_A))
     }
@@ -395,10 +395,10 @@ class ChatNotificationsTest {
     fun aPagesReadUpToAnOlderMessageKeepsTheNewerOne() {
         ChatNotifications.show(context, payload().put("eventSeq", 12).put("snippet", "Twelve"))
         shown(TAG_A)
-        ChatNotifications.clearRoom(context, A, "100", 8)
+        ChatNotifications.clearRoom(context, A, "100", 8, 12)
         Thread.sleep(800)
         assertNotNull("read up to 8: 12 stays", shownNow(TAG_A))
-        ChatNotifications.clearRoom(context, A, "100", 12)
+        ChatNotifications.clearRoom(context, A, "100", 12, 12)
         assertNull("read up to 12: it goes", gone(TAG_A))
     }
 
@@ -463,7 +463,7 @@ class ChatNotificationsTest {
         Thread.sleep(500)
         assertNotNull("the other room stays", shownNow(other))
         // Mark all read on the phone: every room of the account goes
-        ChatNotifications.clearRoom(context, A, "*", 0)
+        ChatNotifications.clearRoom(context, A, "*", 0, 0)
         assertNull(gone(other))
         assertNull(gone(ChatRules.summaryTag(A)))
     }

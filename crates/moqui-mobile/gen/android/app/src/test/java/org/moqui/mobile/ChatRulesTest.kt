@@ -199,6 +199,21 @@ class ChatRulesTest {
     }
 
     @Test
+    fun aPagesReadIsHeldToTheNewestMessageTheAppKnows() {
+        val order = Clock().order()
+        assertTrue(order.take("r", 30, none, showing))
+        order.read("r", 32, known = 32) { 30L }
+        assertEquals("the app has up to 32 in its store", 32L, order.readUpTo("r"))
+        order.read("r", 90, known = 32) { null }
+        assertEquals(32L, order.readUpTo("r"))
+        assertTrue("the next message shows", order.take("r", 33, none, gone))
+        order.read("r", 33, known = 0) { 33L }
+        assertEquals("no store: the newest pushed here", 33L, order.readUpTo("r"))
+        order.read("other", 5, known = 0) { null }
+        assertEquals("nothing known of the room", 0L, order.readUpTo("other"))
+    }
+
+    @Test
     fun aPushWithNoSeqShowsAndChangesNothing() {
         val order = Clock().order()
         assertTrue(order.take("r", 30, none, showing))
