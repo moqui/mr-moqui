@@ -1920,6 +1920,16 @@ mod tests {
         every_entry_point_refuses(&word, "is not a number");
     }
 
+    /// An xlsb's workbook part is read as records though the package's relationships name it, and its sheets are counted.
+    #[test]
+    fn an_xlsbs_named_workbook_part_is_read_as_its_records() {
+        let package = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.bin"/></Relationships>"#;
+        // BrtBeginBook and BrtEndBook, neither with a body
+        let workbook = [0x83, 0x01, 0x00, 0x84, 0x01, 0x00];
+        let bytes = xlsx_with_parts(&[("_rels/.rels", package), ("xl/workbook.bin", &workbook)]);
+        check_book(&bytes, MAX_SHEET_CELLS).unwrap();
+    }
+
     /// An xlsx as a spreadsheet program writes it (`import_book`), with one of its parts put in place of its own.
     fn xlsx_with_part(path: &str, part: &[u8]) -> Vec<u8> {
         xlsx_with_parts(&[(path, part)])
