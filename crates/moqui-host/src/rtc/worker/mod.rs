@@ -64,7 +64,7 @@ use moqui_llm::provider::CancelToken;
 use moqui_rtc::audio::FRAME_MS;
 use serde_json::{json, Map, Value as Json};
 
-use self::hearing::HearCmd;
+use self::hearing::Hearing;
 use self::speaking::Say;
 use self::speech::Voices;
 use self::talking::Talking;
@@ -534,7 +534,7 @@ struct Listener {
     heard: u64,
     turn: Option<Turn>,
     /// The hearing thread, with `hear` `turns`.
-    hearing: Option<Sender<HearCmd>>,
+    hearing: Option<Hearing>,
 }
 
 impl Listener {
@@ -595,13 +595,13 @@ impl Listener {
             if out.talking() {
                 out.interrupt(Some(turn.start_ms));
             }
-            if let Some(hearing) = &self.hearing {
-                let _ = hearing.send(HearCmd::Open);
+            if let Some(hearing) = &mut self.hearing {
+                hearing.open();
             }
         }
         if turn.announced && turn.pending.len() >= PUSH_SAMPLES {
-            if let Some(hearing) = &self.hearing {
-                let _ = hearing.send(HearCmd::Push(std::mem::take(&mut turn.pending)));
+            if let Some(hearing) = &mut self.hearing {
+                hearing.push(std::mem::take(&mut turn.pending));
             }
         }
         if turn.announced
@@ -610,11 +610,11 @@ impl Listener {
             && u128::from(frames_ms(self.gate.quiet())) >= FLUSH_AFTER.as_millis()
         {
             turn.flushed = true;
-            if let Some(hearing) = &self.hearing {
+            if let Some(hearing) = &mut self.hearing {
                 if !turn.pending.is_empty() {
-                    let _ = hearing.send(HearCmd::Push(std::mem::take(&mut turn.pending)));
+                    hearing.push(std::mem::take(&mut turn.pending));
                 }
-                let _ = hearing.send(HearCmd::Partial);
+                hearing.partial();
             }
         }
         if !self.gate.paused() && u128::from(frames_ms(self.gate.frames())) < MAX_TURN.as_millis() {
@@ -629,15 +629,11 @@ impl Listener {
         }
         let end_ms = (at_ms + FRAME_MS).saturating_sub(frames_ms(pause));
         out.event(&json!({"type": "vad.end", "start_ms": turn.start_ms, "end_ms": end_ms}));
-        if let Some(hearing) = &self.hearing {
+        if let Some(hearing) = &mut self.hearing {
             if !turn.pending.is_empty() {
-                let _ = hearing.send(HearCmd::Push(std::mem::take(&mut turn.pending)));
+                hearing.push(std::mem::take(&mut turn.pending));
             }
-            let _ = hearing.send(HearCmd::Finish {
-                start_ms: turn.start_ms,
-                end_ms,
-                at: Instant::now(),
-            });
+            hearing.finish(turn.start_ms, end_ms);
         }
     }
 }

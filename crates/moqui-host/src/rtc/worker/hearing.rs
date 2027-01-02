@@ -23,9 +23,11 @@
 //!
 //! Each turn's calls end by [`TURN_DEADLINE`] after it opened, and at once when the session ends. The principal's
 //! quota is checked as a turn opens (`ignored` `failed` with `error` `quotaExceeded`). Pushes that wait while the model
-//! is busy are joined into one, so a slow model hears the backlog at once rather than falling further behind. A panic
+//! is busy are joined into one, so a slow model hears the backlog at once rather than falling further behind; past
+//! [`MAX_WAITING`] of audio waiting, the turn that goes on is let go (`ignored` `failed` with `error` `overloaded`). A panic
 //! here ends the session (`session.error` `failed`).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -37,24 +39,75 @@ use moqui_llm::provider::CancelToken;
 use serde_json::json;
 
 use super::speech::{speech_error, Voices};
-use super::{Options, Out, MAX_TURN};
+use super::{Options, Out, IN_RATE, MAX_TURN};
 
 /// How long a turn's calls may take from its opening: the longest turn and half a minute to finish it.
 const TURN_DEADLINE: Duration = Duration::from_secs(MAX_TURN.as_secs() + 30);
 
+/// The most audio that waits for a busy model, in samples: the longest turn, and a second for the lead it starts with.
+const MAX_WAITING: usize = (MAX_TURN.as_secs() as usize + 1) * IN_RATE as usize;
+
 /// What the session sends the hearing thread.
-pub(super) enum HearCmd {
+enum HearCmd {
     /// A turn is announced.
     Open,
     /// More of the turn's audio, 16 kHz in -1..1.
     Push(Vec<f32>),
+    /// The turn's audio from here on is dropped, as too much waits: the turn fails.
+    Lost,
     /// The speaker paused: the text of what was pushed, worked out now, so the turn's `Finish` has nothing left to do.
     Partial,
     /// The turn ended, at `at`, its times on the heard clock.
     Finish { start_ms: u64, end_ms: u64, at: Instant },
 }
 
-/// Starts the hearing thread: its commands, and the thread.
+/// The session's way to its hearing thread, which ends when this is dropped. A thread that ended takes nothing more: the
+/// session ends then.
+pub(super) struct Hearing {
+    commands: Sender<HearCmd>,
+    /// The samples pushed that the thread has not taken yet.
+    waiting: Arc<AtomicUsize>,
+    /// The turn's audio is dropped from here on.
+    lost: bool,
+}
+
+impl Hearing {
+    /// A turn is announced.
+    pub(super) fn open(&mut self) {
+        self.lost = false;
+        let _ = self.commands.send(HearCmd::Open);
+    }
+
+    /// More of the turn's audio, 16 kHz in -1..1, dropped with the rest of the turn past [`MAX_WAITING`].
+    pub(super) fn push(&mut self, pcm: Vec<f32>) {
+        if self.lost {
+            return;
+        }
+        if self.waiting.load(Ordering::Relaxed) + pcm.len() > MAX_WAITING {
+            self.lost = true;
+            let _ = self.commands.send(HearCmd::Lost);
+            return;
+        }
+        self.waiting.fetch_add(pcm.len(), Ordering::Relaxed);
+        let _ = self.commands.send(HearCmd::Push(pcm));
+    }
+
+    /// The speaker paused: the turn's text is worked out now.
+    pub(super) fn partial(&mut self) {
+        let _ = self.commands.send(HearCmd::Partial);
+    }
+
+    /// The turn ended, now, its times on the heard clock.
+    pub(super) fn finish(&mut self, start_ms: u64, end_ms: u64) {
+        let _ = self.commands.send(HearCmd::Finish {
+            start_ms,
+            end_ms,
+            at: Instant::now(),
+        });
+    }
+}
+
+/// Starts the hearing thread: the way to it, and the thread.
 ///
 /// # Errors
 ///
@@ -64,14 +117,16 @@ pub(super) fn spawn(
     out: Arc<Out>,
     cancel: CancelToken,
     options: &Options,
-) -> Result<(Sender<HearCmd>, JoinHandle<()>), SpeechError> {
+) -> Result<(Hearing, JoinHandle<()>), SpeechError> {
     let (commands, inbox) = mpsc::channel();
+    let waiting = Arc::new(AtomicUsize::new(0));
+    let taken = Arc::clone(&waiting);
     let language = options.language.clone();
     let thread = std::thread::Builder::new()
         .name("moqui-rtc-agent-hear".to_string())
         .spawn(move || {
             let heard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                hear_all(&inbox, &*voices, &out, &cancel, language.as_deref());
+                hear_all(&inbox, &taken, &*voices, &out, &cancel, language.as_deref());
             }));
             if heard.is_err() {
                 // the session cannot hear any more: it ends, rather than taking turns it never answers
@@ -81,7 +136,12 @@ pub(super) fn spawn(
             }
         })
         .map_err(|err| SpeechError::new("failed", format!("the hearing thread did not start: {err}")))?;
-    Ok((commands, thread))
+    let hearing = Hearing {
+        commands,
+        waiting,
+        lost: false,
+    };
+    Ok((hearing, thread))
 }
 
 /// A turn's stream, or why it has none.
@@ -91,7 +151,14 @@ enum Stream {
     Failed(SpeechError),
 }
 
-fn hear_all(inbox: &Receiver<HearCmd>, voices: &dyn Voices, out: &Out, cancel: &CancelToken, language: Option<&str>) {
+fn hear_all(
+    inbox: &Receiver<HearCmd>,
+    waiting: &AtomicUsize,
+    voices: &dyn Voices,
+    out: &Out,
+    cancel: &CancelToken,
+    language: Option<&str>,
+) {
     let mut stream = Stream::None;
     let mut next: Option<HearCmd> = None;
     loop {
@@ -121,11 +188,17 @@ fn hear_all(inbox: &Receiver<HearCmd>, voices: &dyn Voices, out: &Out, cancel: &
                         }
                     }
                 }
+                waiting.fetch_sub(pcm.len(), Ordering::Relaxed);
                 if let Stream::Open(open, opened) = &mut stream {
                     let call = Call::new(Some(*opened + TURN_DEADLINE), Some(cancel));
                     if let Err(error) = open.push(&pcm, &call) {
                         stream = Stream::Failed(speech_error(&error));
                     }
+                }
+            }
+            HearCmd::Lost => {
+                if let Stream::Open(..) = stream {
+                    stream = Stream::Failed(SpeechError::new("overloaded", "the model is behind what was said"));
                 }
             }
             HearCmd::Partial => {
