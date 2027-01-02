@@ -94,6 +94,31 @@ test("in the desktop app Ctrl+Shift+PgDn and PgUp move the tab shown one place, 
     }
 })
 
+test("in the desktop app Ctrl+Shift+T opens a terminal tab, and in a browser it is the browser's", async () => {
+    const opened = store.open
+    store.open = async () => {
+        store.state.sessions.two = {id: "two", kind: "host", state: "running", title: "two"}
+        store.create("two", {kind: "host", connect: false, send: () => {}})
+        return "two"
+    }
+    try {
+        for (const desktop of [true, false]) {
+            const screen = await open(desktop, ["one"])
+            try {
+                assert.equal(await press("one", "T", 84, {shiftKey: true}), desktop)
+                assert.equal(screen.vm.tabs.length, desktop ? 2 : 1)
+                if (desktop) assert.equal(document.activeElement, store.session("two").term.textarea, "the new tab has the keys")
+                assert.equal(sent.one, "")
+            } finally {
+                screen.close()
+                store.end("two")
+            }
+        }
+    } finally {
+        store.open = opened
+    }
+})
+
 test("a tab dragged along the strip lands at the line; Escape and a drop off the strip leave it", async () => {
     const screen = await open(false, ["one", "two", "three"])
     const order = () => screen.vm.tabs.map(tab => tab.id.slice(2)).join(" ")
