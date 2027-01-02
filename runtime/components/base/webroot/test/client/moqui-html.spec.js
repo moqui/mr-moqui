@@ -554,7 +554,7 @@ feature("in the html mode a refusal is shown at the field its code names, else a
     expect() {
         const page = browser.newPage({ settleAfterAction: false })
         page.allowProblems(/status of 400|notification: (Give a reason|Choose a facility|The order is closed)/)
-        page.setContent(`<!doctype html><html lang="en-US"><head><meta name="moquiSessionToken" content="initial"><script>
+        page.setContent(`<!doctype html><html lang="en-US"><head><meta name="moquiSessionToken" content="initial"><meta name="moqui-comma" content="Sin coma"><script>
             const body = { errors: "Write a title\\nGive a reason\\nChoose a facility\\nThe order is closed", fieldRefusals: [
                 { field: "title", message: "Write a title" }, { field: "reason", message: "Give a reason" }, { field: "facilityId", message: "Choose a facility" }] };
             window.fetch = () => Promise.resolve(new Response(JSON.stringify(body), { status: 400, headers: { "Content-Type": "application/json" } }));
@@ -574,9 +574,21 @@ feature("in the html mode a refusal is shown at the field its code names, else a
         }
         page.evaluate(() => { document.querySelector("#toasts").replaceChildren(); return true })
         page.locator("#amount").click()
-        page.keyboard.type("1.5,")
+        page.keyboard.type("1,5")
+        assert.equal(page.evaluate(() => document.querySelector("#amount").value), "15")
+        assert.deepEqual(toasts(), ["Sin coma"], "in the page's words")
+        const goes = () => {
+            page.evaluate(() => { window.sent = 0; window.fetch = () => { sent++; return new Promise(() => {}) }; return true })
+            page.locator("#edit button").click()
+            return page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(sent > 0), 100)))
+        }
+        assert.equal(goes(), false, "15 was not meant")
+        page.locator("#amount").click()
+        page.keyboard.press("End")
+        page.keyboard.press("Backspace")
+        page.keyboard.type(".5")
         assert.equal(page.evaluate(() => document.querySelector("#amount").value), "1.5")
-        assert.deepEqual(toasts(), ["Write the number without a comma, and with a point before its decimals, as in 1.5"])
+        assert.equal(goes(), true)
     },
 })
 

@@ -515,6 +515,48 @@
             const text = event.data || (event.dataTransfer && event.dataTransfer.getData("text/plain")) || "";
             return text.includes(",") && new Intl.NumberFormat(language || "en").format(0.5).includes(".");
         },
+        // After a refused comma a number input is invalid and its form does not go, since what is typed on makes 15 of 1,5: until a point is
+        // typed, something is deleted, or the field is emptied or set. `words` gives what to say; `tell` shows it. moqui-html.js has the same.
+        // Returns what finds such a field of a form, and shows it there, for a form that a script sends.
+        holdCommas: (doc, loses, words, tell) => {
+            const typed = new Map();
+            const free = (field) => { typed.delete(field); field.setCustomValidity(""); };
+            // an empty field can go; what is typed in it next is after the comma
+            const hold = (field) => { typed.set(field, field.value); field.setCustomValidity(field.value ? words() : ""); };
+            const freeSet = () => typed.forEach((value, field) => { if (!field.isConnected || field.value !== value) free(field); });
+            const isTypedOn = (was, now) => {
+                let at = 0;
+                for (const letter of now) if (letter === was[at]) at++;
+                return at === was.length;
+            };
+            doc.addEventListener("beforeinput", (event) => {
+                if (!loses(event)) return;
+                const field = event.target;
+                // an input method's text cannot be refused, and comes again with each key
+                if (event.cancelable) event.preventDefault();
+                else if (typed.has(field)) return;
+                // a pasted text is refused whole, so there is nothing of it in an empty field
+                if (field.value || !/Paste|Drop/.test(event.inputType)) hold(field);
+                tell(words());
+            }, true);
+            doc.addEventListener("input", (event) => {
+                const field = event.target;
+                if (!typed.has(field)) return;
+                const text = event.data || "";
+                const isOn = text.includes(",") || !(text.includes(".") || /^(delete|history)/.test(event.inputType || "") || !isTypedOn(typed.get(field), field.value));
+                if (isOn) hold(field); else free(field);
+            }, true);
+            // before the browser validates the form for a button or Enter
+            ["click", "keydown"].forEach((type) => doc.addEventListener(type, freeSet, true));
+            // the browser cannot show its words at a field in a closed part of the page
+            doc.addEventListener("invalid", (event) => { if (typed.has(event.target) && !event.target.getClientRects().length) tell(words()); }, true);
+            return (form) => {
+                freeSet();
+                const field = Array.from(typed.keys()).find((one) => one.form === form && one.validity.customError);
+                if (field) field.reportValidity();
+                return !!field;
+            };
+        },
         // A value as a request sends it: a number (not a text) of a script or of a screen's data written as sendNumbers writes one.
         sentNumber: (value) => (moqui.decimalSeparator !== "." && typeof value === "number" && /^-?\d{1,3}\.\d{3}$/.test(String(value)) ? value + "0" : value),
         // The separators the server writes and reads numbers with (MoquiL10n.js), which are not the browser's own in every locale:
@@ -1869,11 +1911,9 @@
     });
 
     // such a comma is refused, and the user told, on every page with a number input. moqui-html.js does the same
-    if (root.document && root.addEventListener) root.document.addEventListener("beforeinput", (event) => {
-        if (!moqui.losesComma(event)) return;
-        event.preventDefault();
-        if (moqui.notifyMessages) moqui.notifyMessages([{ type: "warning", message: moqui.t("Write the number without a comma, and with a point before its decimals, as in 1.5") }]);
-    }, true);
+    if (root.document && root.addEventListener) moqui.holdsComma = moqui.holdCommas(root.document, moqui.losesComma,
+        () => moqui.t("Write the number without a comma, and with a point before its decimals, as in 1.5"),
+        (message) => { if (moqui.notifyMessages) moqui.notifyMessages([{ type: "warning", message }]); });
     if (root.document && root.addEventListener && root.crypto) {
         moqui.sound = moqui.soundOf(root.BroadcastChannel ? new root.BroadcastChannel(moqui.scopedKey("moqui.sound")) : null);
         root.document.addEventListener("play", (event) => { if (event.target.dataset && event.target.dataset.sound) moqui.sound.watch(event.target); }, true);

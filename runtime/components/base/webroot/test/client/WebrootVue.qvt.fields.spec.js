@@ -655,23 +655,35 @@ feature("a refusal that names a field is shown at it, and as a message where the
     },
 })
 
-// A browser whose numbers have a decimal point drops a comma from a number input without a word: 1,5 became 15.
-feature("a comma typed or pasted in a number input is refused and the user told, but where numbers have a decimal comma", {
+// A browser whose numbers have a decimal point drops a comma from a number input without a word: 1,5 became 15. What is typed after
+// a refused comma would still make 15, so the form does not go until the user looks.
+feature("a comma typed or pasted in a number input is refused and the user told, and the form held until it is corrected, but where numbers have a decimal comma", {
     expect() {
         const page = browser.newPage({settleAfterAction: false})
         page.allowProblems(/Write the number/)
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
-            <m-text-line id="amount" name="amount" label="Amount" type="number" v-model="amount"></m-text-line>
+            <m-form ref="edit" action="/edit" :fields-initial="{amount:''}"><button id="save" type="submit">Save</button>
+                <m-text-line id="amount" name="amount" label="Amount" type="number" v-model="amount"></m-text-line></m-form>
             <m-text-line id="words" name="words" label="Words" v-model="words"></m-text-line>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            window.told=[];
-            const app=Vue.createApp({data(){return {amount:'',words:''};},methods:{addNotify(message){told.push(message);}}});
+            window.told=[];window.sent=0;window.fetch=()=>{sent++;return new Promise(()=>{});};
+            const app=Vue.createApp({data(){return {amount:'',words:'',appRootPath:'',moquiSessionToken:'t',loading:0};},
+                methods:{getCsrfToken(){},setUrl(){},addNotify(message){told.push(message);}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
-            app.component('m-text-line',moqui.qvt.components['m-text-line']);
+            ['m-form','m-text-line'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
             </script></body></html>`)
         page.waitFor(() => window.vm && document.querySelector("#amount"))
+        // whether the form would go: by its button, by Enter and by a script, each with the time a form that goes takes
+        const goes = (by) => {
+            page.evaluate(() => { sent = 0; return true })
+            if (by === "button") page.locator("#save").click()
+            else if (by === "Enter") page.locator("#amount").press("Enter")
+            else page.evaluate(() => { vm.$refs.edit.submitForm(); return true })
+            return page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(sent > 0), 150)))
+        }
+        const amount = () => page.evaluate(() => document.querySelector("#amount").value)
         const told = () => page.evaluate(() => told.splice(0))
         const words = "Write the number without a comma, and with a point before its decimals, as in 1.5"
         page.locator("#words").click()
@@ -690,6 +702,46 @@ feature("a comma typed or pasted in a number input is refused and the user told,
         page.keyboard.type(",")
         assert.deepEqual(told(), [words])
         assert.equal(page.evaluate(() => String(vm.amount)), "7.25")
+        // typed on past the comma
+        const typeAnew = (text) => {
+            page.locator("#amount").click()
+            page.keyboard.press("Control+A")
+            page.keyboard.press("Delete")
+            page.keyboard.type(text)
+        }
+        typeAnew("1,5")
+        assert.equal(amount(), "15")
+        assert.deepEqual(told(), [words])
+        assert.deepEqual([goes("button"), goes("Enter"), goes("script")], [false, false, false])
+        page.keyboard.press("End")
+        page.keyboard.press("Backspace")
+        page.keyboard.type(".5")
+        assert.equal(amount(), "1.5")
+        assert.equal(goes("script"), true, "something was deleted")
+        typeAnew("1,234.5")
+        assert.equal(amount(), "1234.5")
+        assert.equal(goes("script"), true, "a point was typed")
+        typeAnew("1,5")
+        page.evaluate(async () => { vm.amount = "3"; await Vue.nextTick(); return true })
+        assert.equal(goes("script"), true, "the field was set")
+        typeAnew("1,5")
+        typeAnew("")
+        assert.equal(goes("script"), true, "the field was emptied")
+        told()
+        // an input method's text cannot be refused: it is held too, and told once
+        typeAnew("1")
+        const held = page.evaluate(() => {
+            const field = document.querySelector("#amount")
+            const composed = (data, value) => {
+                field.dispatchEvent(new InputEvent("beforeinput", {data, inputType: "insertCompositionText", bubbles: true, cancelable: false}))
+                field.value = value
+                field.dispatchEvent(new InputEvent("input", {data, inputType: "insertCompositionText", bubbles: true}))
+                return !field.validity.customError
+            }
+            return [composed("1,", "1"), composed("1,5", "15"), composed("1.5", "1.5")]
+        })
+        assert.deepEqual(held, [false, false, true])
+        assert.deepEqual(told(), [words])
         // the browser is left to read its own where the user writes a decimal comma
         page.evaluate(() => { moqui.decimalSeparator = ","; return true })
         page.keyboard.type(",")

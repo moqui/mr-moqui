@@ -1712,7 +1712,10 @@ locale: given `65,000` it shows an empty field. So for that:
 
 A browser whose numbers have a decimal point drops a comma from a number input without a word, so 1,5 became 15. Where the user's numbers
 have a point too, a comma typed, pasted or dropped there is refused and the user told to write a point (`moqui.losesComma` of
-`MoquiLib.js`, a `beforeinput` listener of the page; `losesComma` of `moqui-html.js`). It is never read as a point.
+`MoquiLib.js`, a `beforeinput` listener of the page; `losesComma` of `moqui-html.js`). It is never read as a point. The field is then
+invalid, and its form does not go, until a point is typed, something is deleted, or the field is emptied or set: what is typed after the
+comma would still make 15 of 1,5, and 1,234 is looked at once too (`holdCommas` of both). What an input method writes cannot be refused
+and is held the same way.
 
 `input-mode` (HTML's `inputmode`) gives a `text-line` a phone's number keys and leaves it a text field: `decimal` for a quantity that
 a scanner may type a code into, which a number input would cut to its digits without a word.

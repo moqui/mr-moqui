@@ -1074,6 +1074,42 @@
         input.dispatchEvent(new Event("change", { bubbles: true }));
     };
 
+    // After a refused comma a number input is invalid and its form does not go, since what is typed on makes 15 of 1,5: until a point is
+    // typed, something is deleted, or the field is emptied or set (holdCommas of MoquiLib.js).
+    const holdCommas = (loses, words, tell) => {
+        const typed = new Map();
+        const free = (field) => { typed.delete(field); field.setCustomValidity(""); };
+        // an empty field can go; what is typed in it next is after the comma
+        const hold = (field) => { typed.set(field, field.value); field.setCustomValidity(field.value ? words() : ""); };
+        const freeSet = () => typed.forEach((value, field) => { if (!field.isConnected || field.value !== value) free(field); });
+        const isTypedOn = (was, now) => {
+            let at = 0;
+            for (const letter of now) if (letter === was[at]) at++;
+            return at === was.length;
+        };
+        doc.addEventListener("beforeinput", (event) => {
+            if (!loses(event)) return;
+            const field = event.target;
+            // an input method's text cannot be refused, and comes again with each key
+            if (event.cancelable) event.preventDefault();
+            else if (typed.has(field)) return;
+            // a pasted text is refused whole, so there is nothing of it in an empty field
+            if (field.value || !/Paste|Drop/.test(event.inputType)) hold(field);
+            tell(words());
+        }, true);
+        doc.addEventListener("input", (event) => {
+            const field = event.target;
+            if (!typed.has(field)) return;
+            const text = event.data || "";
+            const isOn = text.includes(",") || !(text.includes(".") || /^(delete|history)/.test(event.inputType || "") || !isTypedOn(typed.get(field), field.value));
+            if (isOn) hold(field); else free(field);
+        }, true);
+        // before the browser validates the form for a button or Enter
+        ["click", "keydown"].forEach((type) => doc.addEventListener(type, freeSet, true));
+        // the browser cannot show its words at a field in a closed part of the page
+        doc.addEventListener("invalid", (event) => { if (typed.has(event.target) && !event.target.getClientRects().length) tell(words()); }, true);
+    };
+
     // A link to another site on the page of a guarded account (the meta moqui-outside of Header.html.fancy), however it is followed: the
     // user is shown all of its address and opens it, or gets the address alone, to read and copy (as WebrootVue.qvt.js onOutsideClick).
     const onOutsideLink = (event) => {
@@ -1094,12 +1130,10 @@
     const delegate = () => {
         ["click", "auxclick", "contextmenu", "dragstart"].forEach((type) => doc.addEventListener(type, onOutsideLink, true));
         doc.addEventListener("keydown", onDateKey);
-        doc.addEventListener("beforeinput", (event) => {
-            if (!losesComma(event, doc.documentElement.lang, root.navigator.language)) return;
-            event.preventDefault();
-            const words = "Write the number without a comma, and with a point before its decimals, as in 1.5";
-            notify(root.moqui && root.moqui.l10n && root.moqui.l10n.localize ? root.moqui.l10n.localize(words) : words, "warning");
-        }, true);
+        // the user's words for it are the page's (Header.html.fancy)
+        const meta = $("meta[name=moqui-comma]");
+        holdCommas((event) => losesComma(event, doc.documentElement.lang, root.navigator.language),
+            () => (meta && meta.content) || "Write the number without a comma, and with a point before its decimals, as in 1.5", (words) => notify(words, "warning"));
         doc.addEventListener("change", (event) => {
             const target = event.target;
             // a plain select with the style submit-on-close submits its form when it changes (a Tom Select one when its menu closes)

@@ -4699,6 +4699,10 @@
                 if (this.disable) return;
                 // in a list the button may be outside the form
                 const by = event && event.submitter;
+                if (moqui.holdsComma && moqui.holdsComma(this.$refs.qForm.$el)) {
+                    if (this.mWizard) this.mWizard.stepRefused(this);
+                    return;
+                }
                 if (this.noValidate) this.submitGo(by);
                 else this.$refs.qForm.validate().then((success) => {
                     if (success) this.submitGo(by);
@@ -5062,7 +5066,7 @@
         computed: { hasFieldsChanged() { return moqui.fieldValuesDiff(this.fields, this.fieldsOriginal); } },
         methods: {
             submitForm() {
-                if (this.disable) return;
+                if (this.disable || (moqui.holdsComma && moqui.holdsComma(this.$refs.qForm.$el))) return;
                 if (this.noValidate) this.submitGo();
                 else this.$refs.qForm.validate().then((success) => { if (success) this.submitGo(); });
             },
