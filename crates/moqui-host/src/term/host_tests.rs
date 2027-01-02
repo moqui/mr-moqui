@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use super::{argv, available, conf_profiles, directory, environment, own_profiles, EnvFor, Profile};
+use super::{argv, available, conf_profiles, directory, environment, own_profiles, Drive, EnvFor, Profile};
 
 const CONF: &str = r#"<moqui-conf>
     <instance purpose="dev"/>
@@ -112,7 +112,11 @@ fn the_environment_leaves_out_the_confs_names_and_sets_the_terminals() {
         session_id: "s1",
         username: "john.doe",
         profile: &profile,
-        drive: Some(("token".to_string(), "http://127.0.0.1:8080".to_string())),
+        drive: Some(Drive {
+            token: "token".to_string(),
+            socket: Some("/srv/runtime/tmp/term-drive/drive.sock".to_string()),
+            url: None,
+        }),
     });
     let get = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
     assert_eq!(get("PATH"), Some("/usr/bin"));
@@ -127,7 +131,12 @@ fn the_environment_leaves_out_the_confs_names_and_sets_the_terminals() {
     assert_eq!(get("MOQUI_USER"), Some("john.doe"));
     assert_eq!(get("EDITOR"), Some("vi"));
     assert_eq!(get("MOQUI_TERMINAL_TOKEN"), Some("token"));
-    assert_eq!(get("MOQUI_TERMINAL_URL"), Some("http://127.0.0.1:8080"));
+    assert_eq!(
+        get("MOQUI_TERMINAL_SOCKET"),
+        Some("/srv/runtime/tmp/term-drive/drive.sock")
+    );
+    // no web listener, no address
+    assert_eq!(get("MOQUI_TERMINAL_URL"), None);
 }
 
 /// A program outside a Flatpak's sandbox cannot be given a name of its own (`-bash`), so its login shell is asked for.

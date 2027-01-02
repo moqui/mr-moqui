@@ -43,11 +43,12 @@ pub struct InProcess {
     live: Arc<Mutex<Option<Live>>>,
 }
 
+/// The app while the server runs: also what the terminal's socket serves (`crate::term::socket`).
 #[derive(Clone)]
-struct Live {
-    web: WebApp,
-    handle: tokio::runtime::Handle,
-    closing: tokio::sync::watch::Receiver<bool>,
+pub(crate) struct Live {
+    pub web: WebApp,
+    pub handle: tokio::runtime::Handle,
+    pub closing: tokio::sync::watch::Receiver<bool>,
 }
 
 /// The status and headers of an answer, with its body still to read: whole ([`Answer::bytes`]) or streamed
@@ -109,7 +110,7 @@ impl InProcess {
         moqui_lib::sync::lock(&self.live).take();
     }
 
-    fn live(&self) -> Result<Live, Error> {
+    pub(crate) fn live(&self) -> Result<Live, Error> {
         moqui_lib::sync::lock(&self.live)
             .clone()
             .ok_or_else(|| Error::new("the node has stopped"))

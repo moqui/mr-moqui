@@ -14,14 +14,18 @@
 
 //! `moqui term` (plans/archive/Terminal-Fancy2.md §4.3): list, read, type into, wait on and read the events of the user's
 //! terminal sessions on a running server, over its REST (`/rest/s1/moqui/terminal`). Inside one of the user's shells it
-//! takes that session's `MOQUI_TERMINAL_URL` and `MOQUI_TERMINAL_TOKEN`; with `--server URL` the login key
+//! takes that session's `MOQUI_TERMINAL_TOKEN`, to the terminal's socket (`MOQUI_TERMINAL_SOCKET`, `crate::term::socket`)
+//! or, where that is not there, the server's web address (`MOQUI_TERMINAL_URL`); with `--server URL` the login key
 //! `moqui tui --server` keeps for that server, or `MOQUI_LOGIN_KEY`, and `--ticket` for the recent sign-in a command
 //! line or a shell asks from another machine.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use moqui_lib::error::Error;
 use serde_json::Value as Json;
+
+use crate::term::token::{SESSION_ENV, SOCKET_ENV, TOKEN_ENV, URL_ENV};
 
 /// The longest one wait call holds the connection: proxies let it through, and the command waits again.
 const WAIT_SLICE: u64 = 25;
@@ -39,21 +43,93 @@ struct Client {
     http: reqwest::blocking::Client,
 }
 
-/// The client of the calls, which follows no redirect: the key or the token goes to the named server alone.
-fn http() -> Result<reqwest::blocking::Client, Error> {
+/// The client of the calls, which follows no redirect: the key or the token goes to the named server alone. With a
+/// `socket` every call goes to it, whatever host its URL names.
+fn http(socket: Option<&Path>) -> Result<reqwest::blocking::Client, Error> {
     // no outbound address guard (moqui_lib::http): the operator's own command, to the server they name on their machine
-    moqui_lib::dev_ca::builder(false)?
+    let builder = moqui_lib::dev_ca::builder(false)?
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(WAIT_SLICE + 30))
-        .user_agent(concat!("moqui-term/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|err| Error::new(format!("HTTP client: {err}")))
+        .user_agent(concat!("moqui-term/", env!("CARGO_PKG_VERSION")));
+    #[cfg(unix)]
+    let builder = match socket {
+        Some(socket) => builder.unix_socket(socket),
+        None => builder,
+    };
+    #[cfg(not(unix))]
+    let _ = socket;
+    builder.build().map_err(|err| Error::new(format!("HTTP client: {err}")))
+}
+
+/// What a session's environment gives `moqui term`.
+#[derive(Default)]
+struct SessionEnv {
+    session: Option<String>,
+    token: Option<String>,
+    socket: Option<PathBuf>,
+    url: Option<String>,
+}
+
+/// The way from a session to its server.
+#[derive(Debug, PartialEq, Eq)]
+enum Way {
+    Socket(PathBuf),
+    Url(String),
+}
+
+impl SessionEnv {
+    fn of_process(env: &dyn Fn(&str) -> Option<String>) -> Self {
+        Self {
+            session: env(SESSION_ENV),
+            token: env(TOKEN_ENV),
+            socket: env(SOCKET_ENV).map(PathBuf::from),
+            url: env(URL_ENV),
+        }
+    }
+
+    /// The session, its token and the way to its server: the socket when a server `answers` it, else the web address. An
+    /// error says which of them is missing.
+    fn way(self, answers: &dyn Fn(&Path) -> bool) -> Result<(String, String, Way), Error> {
+        let Some(session) = self.session else {
+            return Err(Error::new(
+                "moqui term runs inside one of your terminal sessions on a server, or with --server URL",
+            ));
+        };
+        let (Some(token), true) = (self.token, self.socket.is_some() || self.url.is_some()) else {
+            return Err(Error::new(format!(
+                "this terminal session was given no way to its server ({TOKEN_ENV}, with {SOCKET_ENV} or {URL_ENV}): it \
+                 was opened by an earlier build, or when the server had neither its terminal socket nor a web listener. \
+                 Open a new terminal, or name a server with --server URL"
+            )));
+        };
+        match (self.socket, self.url) {
+            (Some(socket), _) if answers(&socket) => Ok((session, token, Way::Socket(socket))),
+            (_, Some(url)) => Ok((session, token, Way::Url(url.trim_end_matches('/').to_string()))),
+            (socket, None) => Err(Error::new(format!(
+                "the server of this terminal session does not answer at {}: it is stopped, or still starting",
+                socket.unwrap_or_default().display()
+            ))),
+        }
+    }
+}
+
+/// Whether a server takes connections at `socket`.
+fn answers(socket: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::net::UnixStream::connect(socket).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = socket;
+        false
+    }
 }
 
 impl Client {
     fn connect(server: Option<&str>, ticket: &str) -> Result<Self, Error> {
         let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-        let (base, auth) = match server {
+        let (base, auth, socket) = match server {
             Some(url) => {
                 let base = crate::tui_remote::base_url(url)?;
                 let key = env("MOQUI_LOGIN_KEY")
@@ -67,27 +143,22 @@ impl Client {
                             "no login key for {base}: log in once with moqui tui --server {base}, or set MOQUI_LOGIN_KEY"
                         ))
                     })?;
-                (base, Auth::Key(key))
+                (base, Auth::Key(key), None)
             }
-            None => match (
-                env("MOQUI_TERMINAL_URL"),
-                env("MOQUI_TERMINAL_SESSION"),
-                env("MOQUI_TERMINAL_TOKEN"),
-            ) {
-                (Some(url), Some(session), Some(token)) => {
-                    (url.trim_end_matches('/').to_string(), Auth::Token { session, token })
+            None => {
+                let (session, token, way) = SessionEnv::of_process(&env).way(&answers)?;
+                let auth = Auth::Token { session, token };
+                match way {
+                    Way::Socket(socket) => ("http://localhost".to_string(), auth, Some(socket)),
+                    Way::Url(url) => (url, auth, None),
                 }
-                _ => return Err(Error::new(
-                    "moqui term runs in a terminal session of the server's (it reads MOQUI_TERMINAL_TOKEN), or with \
-                         --server URL",
-                )),
-            },
+            }
         };
         Ok(Self {
             base,
             auth,
             ticket: ticket.to_string(),
-            http: http()?,
+            http: http(socket.as_deref())?,
         })
     }
 
@@ -338,7 +409,7 @@ fn run(client: &Client, args: &mut Vec<String>) -> Result<i32, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{flag, take, Auth, Client};
+    use super::{flag, take, Auth, Client, SessionEnv, Way};
 
     /// A key goes to the server that was named, over https or on this machine, and to none that server names.
     #[test]
@@ -368,12 +439,48 @@ mod tests {
             base,
             auth: Auth::Key("K1".to_string()),
             ticket: String::new(),
-            http: super::http().unwrap(),
+            http: super::http(None).unwrap(),
         };
         let refused = client.call("/sessions", &[], None).unwrap_err();
         assert!(refused.message().contains("/elsewhere"), "{refused}");
         assert!(answering.join().unwrap().contains("login_key: K1"));
         assert!(elsewhere.accept().is_err(), "nobody asked the other server");
+    }
+
+    /// Inside a session the socket is used while a server answers it, else the web address; and an error names what is
+    /// missing, which in a session with neither is not that it is no session.
+    #[test]
+    fn a_session_reaches_its_server_by_the_socket_or_the_web_address() {
+        let env = |socket: bool, url: bool| SessionEnv {
+            session: Some("s1".to_string()),
+            token: Some("t1".to_string()),
+            socket: socket.then(|| "/run/drive.sock".into()),
+            url: url.then(|| "http://127.0.0.1:8080/".to_string()),
+        };
+        let way = |env: SessionEnv, answers: bool| env.way(&|_| answers).map(|(_, _, way)| way);
+        let by_url = Way::Url("http://127.0.0.1:8080".to_string());
+        assert_eq!(
+            way(env(true, true), true).unwrap(),
+            Way::Socket("/run/drive.sock".into())
+        );
+        assert_eq!(way(env(true, true), false).unwrap(), by_url);
+        assert_eq!(way(env(false, true), true).unwrap(), by_url);
+
+        let refused = |env: SessionEnv| way(env, false).unwrap_err().message().to_string();
+        let stopped = refused(env(true, false));
+        assert!(stopped.contains("does not answer at /run/drive.sock"), "{stopped}");
+        for without in [
+            env(false, false),
+            SessionEnv {
+                token: None,
+                ..env(true, true)
+            },
+        ] {
+            let no_way = refused(without);
+            assert!(no_way.contains("was given no way to its server"), "{no_way}");
+        }
+        let outside = refused(SessionEnv::default());
+        assert!(outside.contains("inside one of your terminal sessions"), "{outside}");
     }
 
     #[test]

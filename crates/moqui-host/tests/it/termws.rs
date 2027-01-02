@@ -1011,6 +1011,120 @@ fn a_shell_is_driven_through_the_services_and_by_its_token() {
     );
 }
 
+/// The answer of the terminal's socket at `path` to a GET of `target` with `headers`, as text.
+fn over_socket(path: &std::path::Path, target: &str, headers: &[(&str, &str)]) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::os::unix::net::UnixStream::connect(path).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    stream
+        .write_all(crate::common::http_request("GET", target, headers, "").as_bytes())
+        .unwrap();
+    let mut text = Vec::new();
+    stream.read_to_end(&mut text).unwrap();
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+/// The terminal's own socket (docs/ui/Terminal.md "Driving a session"): a shell is given its path, which takes the
+/// shell's token for the terminal's resource and nothing else, a signed-in user's cookie neither; and the shell, held over
+/// a restart, reaches by it a server that listens on no port, as the desktop app's node, where `moqui term` drives it.
+#[test]
+fn a_shell_reaches_a_server_with_no_port_by_the_terminals_socket() {
+    use std::os::unix::fs::PermissionsExt;
+    if !crate::common::own_process() {
+        return;
+    }
+    let helper = helper_property();
+    let gate = crate::common::start_with_conf_files(
+        "term-socket",
+        Some(PLAIN_USER),
+        r#"<terminal><host-profile name="plain" title="Plain sh" command="sh"/></terminal>"#,
+        &[("moqui_conf__instance__purpose", "dev"), (helper.0, &helper.1)],
+        &[
+            (
+                "components/addon/term-drive/component.xml",
+                r#"<component name="term-drive"/>"#,
+            ),
+            (
+                "components/addon/term-drive/screen-extend/webroot/screen/webroot/apps/Terminal.xml",
+                DRIVE_TRANSITIONS,
+            ),
+        ],
+    );
+    let socket = gate.runtime.join("tmp/term-drive/drive.sock");
+    assert!(!socket.exists(), "none before a shell needs it");
+    let page = Page::signed_in(gate.server.address(), "john.doe");
+    let opened = page.call(
+        "open",
+        Some(serde_json::json!({"kind": "host", "profileName": "plain", "cols": 250, "rows": 24})),
+    );
+    let id = opened["sessionId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{opened}"))
+        .to_string();
+    page.call(
+        "send",
+        Some(serde_json::json!({
+            "sessionId": id, "text": "echo \"T=$MOQUI_TERMINAL_TOKEN S=$MOQUI_TERMINAL_SOCKET\"", "keys": "Enter"
+        })),
+    );
+    let waited = page.call(
+        "wait",
+        Some(serde_json::json!({"sessionId": id, "pattern": "^T=\\S+ S=/\\S+$", "timeoutSeconds": 10})),
+    );
+    assert_eq!(waited["matched"], "pattern", "{waited}");
+    let (token, given) = waited["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|line| line.as_str()?.strip_prefix("T=")?.split_once(" S="))
+        .next_back()
+        .unwrap();
+    assert_eq!(std::path::Path::new(given), socket);
+    let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&socket), 0o600);
+    assert_eq!(mode(socket.parent().unwrap()), 0o700);
+
+    let screen = format!("/rest/s1/moqui/terminal/{id}/screen?scope=last&lines=5");
+    let signed = [
+        ("x-moqui-terminal-session", id.as_str()),
+        ("x-moqui-terminal-token", token),
+        ("Accept", "application/json"),
+    ];
+    let read = over_socket(&socket, &screen, &signed);
+    assert!(read.starts_with("HTTP/1.1 200") && read.contains("\"lines\""), "{read}");
+    let wrong = [signed[0], ("x-moqui-terminal-token", "not-the-token"), signed[2]];
+    let refused = over_socket(&socket, &screen, &wrong);
+    assert!(!refused.contains("\"lines\""), "a wrong token reads nothing: {refused}");
+    let by_cookie = over_socket(&socket, &screen, &[("Cookie", page.cookie()), signed[2]]);
+    assert!(by_cookie.starts_with("HTTP/1.1 403"), "{by_cookie}");
+    for other in ["/rest/s1/moqui/users", "/qapps", "/rest/s1/moqui/terminal/../users"] {
+        let refused = over_socket(&socket, other, &signed);
+        assert!(refused.starts_with("HTTP/1.1 403"), "{other}: {refused}");
+    }
+
+    // the same runtime with no port: the shell is held, and its socket is the new server's
+    drop(gate.server);
+    std::fs::create_dir_all(gate.runtime.join("db")).unwrap();
+    std::os::unix::fs::symlink(&gate.cluster_dir, gate.runtime.join("db/embedded")).unwrap();
+    let server = moqui_host::start_embedded_with(&gate.runtime, false).unwrap();
+    assert!(server.tcp_ports().is_empty(), "{:?}", server.tcp_ports());
+    std::env::set_var("MOQUI_TERMINAL_SESSION", &id);
+    std::env::set_var("MOQUI_TERMINAL_TOKEN", token);
+    std::env::set_var("MOQUI_TERMINAL_SOCKET", given);
+    std::env::remove_var("MOQUI_TERMINAL_URL");
+    let term = |args: &[&str]| {
+        let args = ["term"].iter().chain(args).map(|arg| (*arg).to_string());
+        moqui_host::dispatch(args).unwrap_or_else(|err| panic!("{err}"));
+    };
+    term(&["list"]);
+    term(&["send", &id, "--keys", "Enter", "echo", "socket-$((4+5))"]);
+    term(&["wait", &id, "--pattern", "^socket-9$", "--timeout", "10"]);
+    let read = over_socket(&socket, &screen, &signed);
+    assert!(read.contains("socket-9"), "{read}");
+    term(&["send", &id, "--keys", "Enter", "exit"]);
+    drop(server);
+}
+
 /// Viewers and sharing (plans/archive/Terminal-Fancy2.md §4.4): another user sees a shell only once its owner shares it, then
 /// watches it beside the window that types, and what they type is dropped; typing in it is refused to a user without
 /// TERMINAL_HOST; the owner's own second window may only watch; and a revoked share closes the user's window.

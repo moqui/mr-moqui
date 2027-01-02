@@ -27,6 +27,13 @@ pub(crate) const TOKEN_HEADER: &str = "x-moqui-terminal-token";
 /// what drives a session is a GET, whose address logs and proxies keep (ASVS 14.2.1).
 pub(crate) const TICKET_HEADER: &str = "x-moqui-terminal-ticket";
 
+/// The variables of a session's environment that `moqui term` reads: the session, its token, and the ways to its server,
+/// the terminal's socket (`super::socket`) and the web address.
+pub(crate) const SESSION_ENV: &str = "MOQUI_TERMINAL_SESSION";
+pub(crate) const TOKEN_ENV: &str = "MOQUI_TERMINAL_TOKEN";
+pub(crate) const SOCKET_ENV: &str = "MOQUI_TERMINAL_SOCKET";
+pub(crate) const URL_ENV: &str = "MOQUI_TERMINAL_URL";
+
 /// The conf's token key, when it is set and not the placeholder the conf ships. Read with no context too.
 fn conf_key() -> Option<zeroize::Zeroizing<String>> {
     moqui_core::context::conf_env::secret_set("terminal@token-key")

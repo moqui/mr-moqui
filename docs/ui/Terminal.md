@@ -129,9 +129,10 @@ account, so `TERMINAL_HOST` goes only to people trusted with it.
   AIDE's Run locally opens a shell in the working tree with `sh <script>` typed into it, the script being a job's steps
   of its `ci.xml` ([Dev-AIDE, group servers](../tools/Dev-AIDE.md#group-servers)).
 - **Environment.** The server's, less every variable that names a property of the Moqui conf, with `TERM`, `COLORTERM`,
-  a UTF-8 locale, `TERM_PROGRAM=mr-moqui`, `MOQUI_TERMINAL_SESSION` and `MOQUI_USER` set. No credential of the Moqui
-  user is in it. `MOQUI_RUNTIME` is not set, so `moq` and `moqui` work on the checkout they are run in, as in any other
-  terminal; a profile's `env` may name one.
+  a UTF-8 locale, `TERM_PROGRAM=mr-moqui`, `MOQUI_TERMINAL_SESSION` and `MOQUI_USER` set, and what `moqui term` needs
+  ([Driving a session](#driving-a-session)). No credential of the Moqui user is in it but that session's token.
+  `MOQUI_RUNTIME` is not set, so `moq` and `moqui` work on the checkout they are run in, as in any other terminal; a
+  profile's `env` may name one.
 - **At the prompt.** `sh [profile]` runs a host program on the command line's own stream and the prompt comes back
   when it ends, in the browser and over SSH; `profiles` lists them and `sessions` your sessions. Over SSH, `attach
   <id>` (the id or its start; Tab completes it) makes the SSH window the session's, as a page's would be: the session's
@@ -311,10 +312,17 @@ apps session cannot be driven.
   status, nor may a line that does not parse. The marks are output like any other, so a program can write false ones:
   take the status as what the terminal showed, not as proof.
 - **`moqui term`** `list`, `capture`, `send`, `run`, `wait`, `events` (`moqui help term`). Inside one of your shells it uses
-  `MOQUI_TERMINAL_URL` and `MOQUI_TERMINAL_TOKEN`, which a host session's environment carries: the token, signed with
+  `MOQUI_TERMINAL_TOKEN`, which a host session's environment carries: the token, signed with
   `terminal@token-key` (generated and kept with the other secrets), reaches your command lines and shells, only from the server's
   own machine, only while its session runs, and holds through a restart of the server. Elsewhere `--server URL` uses
   the login key `moqui tui --server` keeps.
+- **The way to the server** from a shell is the terminal's own socket, `MOQUI_TERMINAL_SOCKET`, so it needs no open
+  port: the Desktop app's node has none until you turn one on. It is `runtime/tmp/term-drive/drive.sock`, made when the
+  first shell opens, for the server's own OS user, and serves this resource to a session's token and nothing else. Its
+  path stays good when the server restarts or its listeners change. Where it does not answer, or for a shell that runs
+  as [another OS account](#os-accounts), which cannot open it, `moqui term` uses `MOQUI_TERMINAL_URL`, the
+  server's web address, set while a web listener runs as the shell opens. A shell opened with neither says so; open a
+  new one. The `moqui` you run needs to be of a build that knows the socket.
 - **At the `moqui>` prompt**, `capture <id>`, `send <id> [--keys …] text` and `wait <id> --prompt` do the same for your
   other sessions.
 - **An agent** drives them with the dev tools' `terminal` tool ([Assist](../ai/Assist.md#development-tools)): its first
@@ -406,7 +414,7 @@ its socket, as before.
 ## Code and tests
 
 - Server: `crates/moqui-host/src/term/` (the registry, a session's pump, the ring, the tracker, attention, access,
-  the pty and `term-exec`, host profiles, the holder, notifications, the services), `termws.rs`, `command/` (the
+  the pty and `term-exec`, host profiles, the holder, the socket of `moqui term`, notifications, the services), `termws.rs`, `command/` (the
   `moqui>` loop, its line editor, its commands and `sh`); the client of a remote server in `crates/moqui-client`.
 - Client: `js/WebrootTerminal.js` (`moqui.terminal`, `m-terminal-view`, `m-terminal-node`, the key bar), `apps/Terminal.qvue`.
 - Tests: `cargo test -p moqui-host --lib -- term:: command::`, `cargo test -p moqui-host --test it -- termws ssh::

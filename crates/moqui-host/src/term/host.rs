@@ -297,9 +297,28 @@ pub(crate) struct EnvFor<'a> {
     pub session_id: &'a str,
     pub username: &'a str,
     pub profile: &'a Profile,
-    /// The session's token and the server's own address on this machine, for `moqui term` inside it
-    /// (plans/archive/Terminal-Fancy2.md §4.3); none while the conf has no token key or no web listener runs.
-    pub drive: Option<(String, String)>,
+    /// What `moqui term` inside it reaches the server with (plans/archive/Terminal-Fancy2.md §4.3); none while the conf
+    /// has no token key, or there is no way to the server.
+    pub drive: Option<Drive>,
+}
+
+/// A session's token, and the ways to the server on this machine: the terminal's own socket ([`super::socket`]), and the
+/// server's web address while a web listener runs. One of the two at least.
+pub(crate) struct Drive {
+    pub token: String,
+    pub socket: Option<String>,
+    pub url: Option<String>,
+}
+
+impl Drive {
+    /// Session `session_id`'s. A program of another account (`other_account`) cannot open the socket, which is the server's
+    /// OS user's, so it is given the address alone.
+    fn of(factory: &ExecutionContextFactory, session_id: &str, other_account: bool) -> Option<Self> {
+        let token = super::token::token(session_id)?;
+        let socket = if other_account { None } else { local_socket(factory) };
+        let url = local_url(factory);
+        (socket.is_some() || url.is_some()).then_some(Self { token, socket, url })
+    }
 }
 
 pub(crate) fn environment(of: &EnvFor<'_>) -> Vec<(String, String)> {
@@ -324,11 +343,18 @@ pub(crate) fn environment(of: &EnvFor<'_>) -> Vec<(String, String)> {
         "TERM_PROGRAM_VERSION".to_string(),
         env!("CARGO_PKG_VERSION").to_string(),
     );
-    env.insert("MOQUI_TERMINAL_SESSION".to_string(), of.session_id.to_string());
+    env.insert(super::token::SESSION_ENV.to_string(), of.session_id.to_string());
     env.insert("MOQUI_USER".to_string(), of.username.to_string());
-    if let Some((token, url)) = &of.drive {
-        env.insert("MOQUI_TERMINAL_TOKEN".to_string(), token.clone());
-        env.insert("MOQUI_TERMINAL_URL".to_string(), url.clone());
+    if let Some(drive) = &of.drive {
+        env.insert(super::token::TOKEN_ENV.to_string(), drive.token.clone());
+        for (name, way) in [
+            (super::token::SOCKET_ENV, &drive.socket),
+            (super::token::URL_ENV, &drive.url),
+        ] {
+            if let Some(way) = way {
+                env.insert(name.to_string(), way.clone());
+            }
+        }
     }
     for (name, value) in &of.profile.env {
         env.insert(name.clone(), value.clone());
@@ -398,6 +424,19 @@ fn integrate(launch: &mut Launch, runtime: &Path) {
             set("MOQUI_ZDOTDIR", own.to_string_lossy().into_owned());
         }
         set("ZDOTDIR", dir.join("zsh").to_string_lossy().into_owned());
+    }
+}
+
+/// The path of the terminal's socket, made when it is not there; none where the server has none.
+fn local_socket(factory: &ExecutionContextFactory) -> Option<String> {
+    #[cfg(feature = "axum")]
+    {
+        super::socket::path(factory)?.to_str().map(str::to_string)
+    }
+    #[cfg(not(feature = "axum"))]
+    {
+        let _ = factory;
+        None
     }
 }
 
@@ -548,7 +587,7 @@ impl Launch {
             session_id,
             username,
             profile,
-            drive: super::token::token(session_id).zip(local_url(factory)),
+            drive: Drive::of(factory, session_id, run_as.is_some()),
         });
         let mut launch = Self {
             argv,
