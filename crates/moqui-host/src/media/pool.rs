@@ -52,6 +52,7 @@ pub(crate) use super::types::JobError;
 use super::jobdir::{JobFiles, OutputWatch};
 use super::jobs;
 use super::memory::ResidentMemory;
+use super::waits::UserWaits;
 use super::window::Windows;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -99,16 +100,14 @@ pub(crate) struct PoolConfig {
     /// its hello with the reason, which is why the pool is unavailable. A helper that does not know the option ends before
     /// its hello, so it converts nothing either.
     pub require_sandbox: bool,
+    /// The requests that wait, by user, shared with the waits for a variant.
+    pub user_waits: Arc<UserWaits>,
 }
-
-/// The callers of one user who wait outside the queue at most, each with its request's thread; the next is refused
-/// [`JobError::Busy`].
-pub(crate) const MOST_OUTSIDE_OF_USER: usize = 16;
 
 /// A caller's turn in the queue: how long it waits at most, and whom it is for (a user, or an empty id where no one is
 /// signed in), whose callers together take at most half of the queue, so others are let in beside them: the rest of
-/// theirs, up to [`MOST_OUTSIDE_OF_USER`], wait outside it, in their order. None is the server's own, which has no such
-/// share.
+/// theirs wait outside it, in their order, as many in all as [`UserWaits`] lets. None is the server's own, which has no
+/// such share.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Turn {
     pub wait: Duration,
@@ -881,16 +880,9 @@ impl Pool {
             before || !queue.in_share(who, most)
         });
         let past_share = past_share.cloned();
-        let has_most_outside = past_share.as_ref().is_some_and(|who| {
-            let theirs = queue.outside.iter().filter(|(_, whose)| whose == who);
-            theirs.count() >= MOST_OUTSIDE_OF_USER
-        });
-        if has_most_outside {
-            drop(queue);
-            self.shared.record("busy", &JobError::Busy.message());
-            return Err(JobError::Busy);
-        }
-        if past_share.is_none() && queue.waiting.len() >= most {
+        // counted until this returns
+        let counted = who.as_deref().map(|who| self.config.user_waits.take(who)).transpose();
+        if counted.is_err() || (past_share.is_none() && queue.waiting.len() >= most) {
             // no room to wait: only a helper free now, when no one waits before this caller
             let free = if queue.waiting.is_empty() {
                 self.claim_free()

@@ -25,14 +25,15 @@
 //! - **Stored whole or not at all**: written under a temporary name in its folder (`.part-`, never taken for a variant)
 //!   and renamed into place.
 //! - **One job a variant**: requests for a variant being made wait for that job rather than starting another, each as long
-//!   as it would wait for a helper, and [`MOST_OUTSIDE_OF_USER`] for one user.
+//!   as it would wait for a helper, and as many of one user as [`UserWaits`] lets.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use super::pool::{JobError, Turn, MOST_OUTSIDE_OF_USER};
+use super::pool::{JobError, Turn};
+use super::waits::UserWaits;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -187,26 +188,8 @@ struct Flight {
 #[derive(Default)]
 pub(crate) struct Variants {
     flights: Mutex<HashMap<String, Arc<Flight>>>,
-    /// How many of each user's requests wait for one of them.
-    waiting: Mutex<HashMap<String, usize>>,
-}
-
-/// A request of `who` that waits for another's; dropped, it is counted no more.
-struct Waits<'a> {
-    variants: &'a Variants,
-    who: String,
-}
-
-impl Drop for Waits<'_> {
-    fn drop(&mut self) {
-        let mut waiting = lock(&self.variants.waiting);
-        if let Some(count) = waiting.get_mut(&self.who) {
-            *count -= 1;
-            if *count == 0 {
-                waiting.remove(&self.who);
-            }
-        }
-    }
+    /// The requests that wait, by user, shared with the waits for a helper.
+    pub(crate) user_waits: Arc<UserWaits>,
 }
 
 /// What [`Variants::get_or_make`] did.
@@ -255,7 +238,7 @@ impl Variants {
         if !mine {
             let Turn { wait, who } = turn.into();
             let until = Instant::now() + wait;
-            let _counted = who.map(|who| self.waits(who)).transpose()?;
+            let _counted = who.map(|who| self.user_waits.take(&who)).transpose()?;
             // as a wait for a helper, it lends a request worker's place
             let outcome = moqui_core::service::outside(|| {
                 let mut outcome = lock(&flight.outcome);
@@ -293,22 +276,6 @@ impl Variants {
         landing.outcome = Some(outcome.clone());
         drop(landing);
         outcome.map(|location| (Got::Made, location))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn waiting_of(&self, who: &str) -> usize {
-        lock(&self.waiting).get(who).copied().unwrap_or_default()
-    }
-
-    /// Counts a wait of `who`, or answers busy when as many of theirs wait as may.
-    fn waits(&self, who: String) -> Result<Waits<'_>, JobError> {
-        let mut waiting = lock(&self.waiting);
-        let count = waiting.entry(who.clone()).or_default();
-        if *count >= MOST_OUTSIDE_OF_USER {
-            return Err(JobError::Busy);
-        }
-        *count += 1;
-        Ok(Waits { variants: self, who })
     }
 }
 

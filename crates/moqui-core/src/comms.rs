@@ -42,11 +42,15 @@ pub const XMPP_DOMAIN: &str = "xmpp-server@domain";
 /// the request workers (`tools@request-pool-max`, whose pool their services run on too), at least 2, so that web requests
 /// keep the rest. More waits.
 pub fn work_at_once() -> usize {
-    let workers: usize = crate::context::conf_env::setting("tools@request-pool-max")
+    (request_workers() / 4).max(2)
+}
+
+/// The request workers (`tools@request-pool-max`).
+pub fn request_workers() -> usize {
+    crate::context::conf_env::setting("tools@request-pool-max")
         .trim()
         .parse()
-        .unwrap_or(16);
-    (workers / 4).max(2)
+        .unwrap_or(16)
 }
 
 /// This node's XMPP domain, trimmed: `xmpp-server@domain` while `xmpp-server@enabled` is true and the domain is set, read

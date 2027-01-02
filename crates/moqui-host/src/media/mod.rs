@@ -44,6 +44,7 @@ pub(crate) mod settings;
 pub(crate) mod subcommand;
 pub(crate) mod types;
 pub(crate) mod variant;
+pub(crate) mod waits;
 pub(crate) mod wanted;
 pub(crate) mod window;
 
@@ -213,6 +214,7 @@ fn pool_config(settings: &MediaSettings, presets: Vec<AdminPreset>, root_base: s
         thread: "moqui-media-helper".to_string(),
         root_base: Some(root_base),
         require_sandbox: settings.require_sandbox,
+        user_waits: Arc::clone(&media().variants.user_waits),
     }
 }
 

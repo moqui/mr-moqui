@@ -33,7 +33,7 @@ use moqui_media::proto::{
 use super::jobdir::{JobDir, JobFiles};
 use super::jobs::{Jobs, SourceInput};
 use super::memory::ResidentMemory;
-use super::pool::{Availability, Held, JobError, Pool, PoolConfig, Turn, MOST_OUTSIDE_OF_USER};
+use super::pool::{Availability, Held, JobError, Pool, PoolConfig, Turn};
 use super::services::readiness_of;
 use super::settings::{admin_presets, MediaSettings};
 use super::variant::{variant_base, variant_key, Got, SourceVersion, VariantStore, Variants};
@@ -125,6 +125,7 @@ pub(super) fn config() -> PoolConfig {
         answer_slack: Duration::from_secs(30),
         root_base: None,
         require_sandbox: false,
+        user_waits: Arc::default(),
     }
 }
 
@@ -736,6 +737,37 @@ fn a_users_jobs_take_at_most_half_of_the_queue() {
     }
 }
 
+/// One user's waits for a helper and for variants come to three quarters of the request workers together, and another's
+/// wait beside them; those that ended are counted no more.
+#[test]
+fn a_users_waits_leave_places_of_the_requests_for_others() {
+    let scratch = Scratch::new("places");
+    let fake = fake(|config| config.job = FakeJob::Hang);
+    let config = PoolConfig { queue: 32, ..config() };
+    let waits = Arc::clone(&config.user_waits);
+    let pool = Arc::new(start(&fake, config));
+    ready(&pool);
+    let mut asked = vec![ask_as(&pool, &scratch, "", 10_000)];
+    wait_for("the first job runs", || pool.status().running == 1);
+    let for_variants: Vec<_> = (0..4).map(|_| waits.take("ann").unwrap()).collect();
+    for count in 5..=12 {
+        asked.push(ask_as(&pool, &scratch, "ann", 10_000));
+        wait_for("it waits", || waits.of("ann") == count);
+    }
+    let refused = ask_as(&pool, &scratch, "ann", 10_000);
+    assert_eq!(refused.join().unwrap(), Err(JobError::Busy));
+    asked.push(ask_as(&pool, &scratch, "bob", 10_000));
+    wait_for("another's waits", || waits.of("bob") == 1);
+    drop(for_variants);
+    asked.push(ask_as(&pool, &scratch, "ann", 10_000));
+    wait_for("a next one waits", || waits.of("ann") == 9);
+    pool.close();
+    for job in asked {
+        assert!(job.join().unwrap().is_err());
+    }
+    assert_eq!((waits.of("ann"), waits.of("bob")), (0, 0));
+}
+
 /// Every job of one user who sends more at once than their share is done, and those of no user beside them.
 #[test]
 fn more_jobs_of_one_user_than_their_share_are_all_done() {
@@ -1294,19 +1326,19 @@ fn the_waits_for_a_variant_are_limited_by_time_and_by_user() {
         };
         until(&|| variants.making(base));
         assert_eq!(ask("one", Duration::from_millis(20)), Err(JobError::Busy));
-        assert_eq!(variants.waiting_of("one"), 0);
+        assert_eq!(variants.user_waits.of("one"), 0);
         let wait = |who: &'static str| scope.spawn(move || ask(who, Duration::from_secs(60)).map(|(got, _)| got));
-        let mut waits: Vec<_> = (0..MOST_OUTSIDE_OF_USER).map(|_| wait("one")).collect();
-        until(&|| variants.waiting_of("one") == MOST_OUTSIDE_OF_USER);
+        let mut waits: Vec<_> = (0..12).map(|_| wait("one")).collect();
+        until(&|| variants.user_waits.of("one") == 12);
         assert_eq!(ask("one", WAIT), Err(JobError::Busy));
         waits.push(wait("two"));
-        until(&|| variants.waiting_of("two") == 1);
+        until(&|| variants.user_waits.of("two") == 1);
         finish.send(()).unwrap();
         for wait in waits {
             assert_eq!(wait.join().unwrap(), Ok(Got::Shared));
         }
     });
-    assert_eq!(variants.waiting_of("one"), 0);
+    assert_eq!(variants.user_waits.of("one"), 0);
 }
 
 #[test]

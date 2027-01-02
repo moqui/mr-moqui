@@ -119,6 +119,7 @@ fn pool(fake: &FakeMedia) -> Pool {
         answer_slack: Duration::from_secs(30),
         root_base: None,
         require_sandbox: false,
+        user_waits: Arc::default(),
     };
     let pool = Pool::start(config, Arc::new(fake.clone()), Arc::new(NoMemory));
     assert_eq!(pool.settle(Duration::from_secs(5)), Availability::Ready);
