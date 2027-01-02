@@ -70,7 +70,8 @@ A page that cannot be read again quietly has **Reload** in place of Apply. The u
 what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
 default may set too): their tabs are then not watched. A `.qvue` screen, which reads its own data, is told only of what it asks to be
 ([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing. In BOSS the Files browser, the
-files and the comments of a record, Knowledge, Notes, the Calendar, the Team planner, the Timeline and the Backlog ask, and in
+files and the comments of a record, Knowledge, Notes, the Calendar, the Team planner, the Timeline, the Backlog, My time, the Skills
+matrix, the shop floor's Station, the Variant builder, Store categories and the changes of a merge request ask, and in
 Comms a whiteboard for its history: they are offered a refresh, which leaves alone what is ticked, typed or open in an editor.
 When the refresh gets no answer, what was shown stays and the changes are offered again.
 
