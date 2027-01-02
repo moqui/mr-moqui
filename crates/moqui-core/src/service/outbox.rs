@@ -317,7 +317,11 @@ pub(crate) fn replay(
         };
         tracing::info!(outbox = %entry.id, service = %service, "running tx-commit rules kept in the outbox");
         if !shared.submit_rules_job(job) {
-            // Stopping or full: the claim's later nextAttemptDate brings it back.
+            // Stopping or full: the claim's later nextAttemptDate brings it back. Its rules did not run, so the
+            // attempt the claim counted is given back.
+            if let Err(err) = give_back(facade, &entry.id, attempts) {
+                tracing::error!(outbox = %entry.id, service = %service, error = %err, "could not give back the attempt of tx rules that were not run");
+            }
             tracing::info!(outbox = %entry.id, service = %service, "no job worker took the outbox's tx rules; they wait for a later pass");
             break;
         }
@@ -349,6 +353,28 @@ fn claim(facade: &EntityFacade, id: &str, attempts: Option<i64>, now: i64) -> Re
         params.push(Value::I64(attempts));
     }
     reserve(&tx, |conn| Ok(conn.execute(&sql, &params)? > 0))
+}
+
+/// Set the `attemptCount` of row `id` back to `attempts`, what it was before [`claim`] counted one, while it is still what
+/// the claim wrote. Its later `nextAttemptDate` stays.
+fn give_back(facade: &EntityFacade, id: &str, attempts: Option<i64>) -> Result<(), Error> {
+    let condition = Condition::and(vec![
+        Condition::bound("serviceOutboxId", CompareOp::Equals),
+        Condition::bound("attemptCount", CompareOp::Equals),
+    ]);
+    let (sql, tx) = facade.with_group(OUTBOX, |entity, dialect, _, tx| {
+        Ok((
+            update(entity, dialect, &["attemptCount"], Some(&condition))?.sql,
+            tx.clone(),
+        ))
+    })?;
+    let before = attempts.unwrap_or(0);
+    let params = vec![
+        Value::I64(before),
+        Value::string(id),
+        Value::I64(before.saturating_add(1)),
+    ];
+    reserve(&tx, |conn| Ok(conn.execute(&sql, &params)? > 0)).map(|_| ())
 }
 
 fn number(row: &EntityValue, field: &str) -> Option<i64> {
