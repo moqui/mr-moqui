@@ -308,6 +308,8 @@ pub struct SftpClient {
 const DEFAULT_MAX_READ: u64 = 64 * 1024 * 1024;
 /// The bytes asked for at once while a file is read.
 const READ_CHUNK: usize = 256 * 1024;
+/// The most directories under one another that a removal of a tree follows.
+const MAX_TREE_DEPTH: usize = 64;
 
 /// `resource-facade` `sftp-max-read` of the current context, or [`DEFAULT_MAX_READ`].
 fn conf_max_read() -> u64 {
@@ -802,13 +804,22 @@ impl SftpClient {
     ///
     /// # Errors
     ///
-    /// Not connected, or the server's error.
+    /// Not connected, directories more than [`MAX_TREE_DEPTH`] deep, or the server's error.
     pub fn rm_tree(&mut self, path: &str) -> Result<(), Error> {
+        self.rm_tree_at(path, 0)
+    }
+
+    fn rm_tree_at(&mut self, path: &str, depth: usize) -> Result<(), Error> {
+        if depth > MAX_TREE_DEPTH {
+            return Err(Error::new(format!(
+                "{path} is more than {MAX_TREE_DEPTH} directories deep and was not removed"
+            )));
+        }
         match self.stat(path)? {
             Some(found) if found.kind == SftpKind::Directory => {
                 let children = self.ls(path)?;
                 for (child, _) in children {
-                    self.rm_tree(&child)?;
+                    self.rm_tree_at(&child, depth + 1)?;
                 }
                 self.session()?.remove_dir(path)
             }
