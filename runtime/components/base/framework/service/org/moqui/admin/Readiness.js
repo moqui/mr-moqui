@@ -1050,7 +1050,10 @@ const addressPattern = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
 // the redacted JSON, for someone outside, says only whether each is set. The public names (publicHost, publicAddress,
 // domain, the public URLs) stay, as they are given to every browser and client.
 const internalSetting = key =>
-    /^protocol\.[a-z]+\.(host|listenHost|mediaHost|allowedAddresses)$/.test(String(key || "")) || /File$/.test(String(key || ""))
+    /^protocol\.[a-z]+\.(host|listenHost|mediaHost|allowedAddresses)$/.test(String(key || "")) ||
+    /File$/.test(String(key || "")) ||
+    // Agent Code's server settings: its directories and device hosts, and the project scripts, whose text can name paths
+    /^code\.server\.(\w*(Director(y|ies)|Hosts)|defaultProjectScripts|projectScriptOverrides)$/i.test(String(key || ""))
 function supportSummary(p) {
     requireOverview()
     const redacted = p.redacted === true || p.redacted === "true" || p.redacted === "Y"
