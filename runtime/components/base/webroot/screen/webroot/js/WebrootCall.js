@@ -3411,7 +3411,7 @@
                     if (!kept) c.myTranscript = null;
                 }
                 else if (frame.state === "off") Object.assign(c, { on: false, assistWatch: false, watched: null, unavailable: null, lines: [], assist: false, assistWith: null, transcript: null, myTranscript: null });
-                else if (frame.state === "unavailable") c.unavailable = frame.message || frame.reason || t("Captions are unavailable");
+                else if (frame.state === "unavailable") c.unavailable = frame.reason === "overloaded" ? t("the call's media server is busy") : t("the speech service is not working");
                 return;
             }
             c.on = true;

@@ -45,7 +45,8 @@
 //!
 //! **Backpressure.** A full queue drops its oldest chunk, and that chunk's place in the order goes out as a gap
 //! (`{rtc: 'caption', leg, seq, gap: true}`). **Failure.** A provider error or timeout goes out once as
-//! `{rtc: 'captions', state: 'unavailable', reason, message}`; the next caption that works brings `state: 'on'` back.
+//! `{rtc: 'captions', state: 'unavailable', reason}`, a code only (the provider's message is in the log); the next caption
+//! that works brings `state: 'on'` back.
 //! Nothing here runs on the media thread or can make it wait: the tap drops frames when this thread is behind
 //! (counted), and a provider that hangs holds a worker, never this loop. Captions stop with `stop#Captions`
 //! ([`stop`]: `state: 'off'`) or when the call's room closes.
@@ -781,7 +782,7 @@ fn send_out(
         Out::Available => outside.send(json!({"rtc": "captions", "state": "on"})),
         Out::Unavailable { reason, message } => {
             tracing::warn!("call captions unavailable: {message}");
-            outside.send(json!({"rtc": "captions", "state": "unavailable", "reason": reason, "message": message}));
+            outside.send(json!({"rtc": "captions", "state": "unavailable", "reason": reason}));
         }
     }
 }
@@ -917,7 +918,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
         // no notice, no captions: the driver is gone or overloaded
         to_room(
             room,
-            json!({"rtc": "captions", "state": "unavailable", "reason": "overloaded", "message": "the call's media server is busy"}),
+            json!({"rtc": "captions", "state": "unavailable", "reason": "overloaded"}),
         );
         return;
     }
@@ -995,7 +996,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
                         table.remove(&room_id);
                         set_notice(
                             &room_id,
-                            json!({"rtc": "captions", "state": "unavailable", "reason": code, "message": "the call's audio could not be reached"}),
+                            json!({"rtc": "captions", "state": "unavailable", "reason": code}),
                             false,
                         );
                     }
@@ -1012,7 +1013,7 @@ pub(crate) fn start(factory: &Arc<ExecutionContextFactory>, room: &str, options:
         table.remove(room);
         set_notice(
             room,
-            json!({"rtc": "captions", "state": "unavailable", "reason": "overloaded", "message": "the call's media server is busy"}),
+            json!({"rtc": "captions", "state": "unavailable", "reason": "overloaded"}),
             false,
         );
     }

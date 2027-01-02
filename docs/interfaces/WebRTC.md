@@ -392,7 +392,7 @@ How they work:
    `{rtc: 'caption', leg, participant, name, seq, text}`.
 4. A slow provider never holds the call up. When the queue is full the oldest waiting chunk is dropped and its place
    goes out as `{rtc: 'caption', leg, seq, gap: true}`. A provider error or timeout goes out once as
-   `{rtc: 'captions', state: 'unavailable', reason, message}`; the call and its media go on, and the next caption that
+   `{rtc: 'captions', state: 'unavailable', reason}`, a code only (the provider's message is in the log); the call and its media go on, and the next caption that
    works brings them back.
 5. Anyone in the call turns them off (`stop#Captions`, `{rtc: 'captions', state: 'off'}`). They also end with the call.
 6. A voice agent's leg (`CltAgent`, [Call-Agent](Call-Agent.md)) is never sent to speech to text: the server has its
@@ -792,7 +792,7 @@ The stage's frames, on the notification socket (or a guest's `/callws`):
 | `rtc: "assistWatch"`, `action` `from`, `what` `screen` or `camera` | one page alone (`leg`) | Assist watches while it talks ([Assist, Watching a call](../ai/Assist.md#watching-a-call)): send a picture of it each second. `rest`: no more |
 | `rtc: "assistPicture"`, `what`, `jpeg` | the page asked | A picture, a JPEG of at most 90 KB in base64. One nobody asked for is dropped without a word |
 | `rtc: "stage"` with `stage`, `revision` | the call | The current stage to every leg: its kind, presenter leg, ink mode and epoch, the legs that asked (`requests`); what a request asked for stays with the call engine |
-| `rtc: "ink"`, `action` `stroke`, `pin`, `clear`, `snapshot` | a page, relayed | A stroke in fractions of the shared picture (at most 512 points, 128 kept), pinned or fading; `clear` is a host's or the presenter's; `snapshot` asks the presenter's page for a board and is sent only by one who may draw |
+| `rtc: "ink"`, `action` `stroke`, `pin`, `clear`, `snapshot` | a page, relayed | A stroke in fractions of the shared picture (at most 512 points, 128 kept), pinned or fading; one person who is neither a host nor the presenter pins at most 64; `clear` is a host's or the presenter's; `snapshot` asks the presenter's page for a board and is sent only by one who may draw |
 | `rtc: "follow"`, `action` `navigate`, `locate`, `catchUp` | the presenter, relayed | The screen path and declared parameters, the section, dialog and pointer; to member pages only |
 
 The mobile app shares the phone's screen as a **screen leg** (`CltScreen`), since Android's WebView cannot capture
