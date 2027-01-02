@@ -476,6 +476,18 @@ fn a_leg_holds_its_quota_over_all_of_its_usernames() {
     assert_eq!(net.turn.allocation_count(), 2);
 }
 
+/// A leg's requests made at the same time are each served, up to its quota.
+#[test]
+fn a_leg_that_asks_twice_at_once_within_its_quota_gets_both() {
+    let mut net = Net::new(2);
+    let (user, pass) = credential(SECRET, "LEG1", unix_now() + 600);
+    let mut first = net.client(5000, &user, &pass);
+    let mut second = net.client(5001, &user, &pass);
+    net.run(&mut [&mut first, &mut second], Duration::from_secs(1));
+    assert!(first.allocated().is_some() && second.allocated().is_some());
+    assert_eq!(net.turn.allocation_count(), 2);
+}
+
 /// SEC-COM-13: the server cannot forget a username it was given, so it is given one only for a request whose
 /// MESSAGE-INTEGRITY holds: a name of the right form from a request anyone could send (here with the wrong password)
 /// is not kept, and a client that knows the password is.
