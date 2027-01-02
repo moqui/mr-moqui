@@ -12,8 +12,8 @@
  └────────────────────────────────────────────────────────────────────────────────────────────────┘
    Item    Qty / Unit
  ───────────────────────
-   Widget  4
-           each
+ ▌ Widget  4
+ ▌         each
    Bracket 12
            box
    Rows 1–2 of 2 · Page 1/1
@@ -37,4 +37,4 @@
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 
- F1=Help  Backspace=Back  F5=Refresh  F9=Menu  Esc=Cancel  #=Number links  Ctrl+Q=Quit
+ F1=Help  e=Edit row  PgDn=Page down  s=Sort  F10=Actions  Backspace=Back  F5=Refresh  F9=Menu

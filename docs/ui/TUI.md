@@ -503,7 +503,7 @@ No or Yes, starting at No.
 
 A dialog with more rows than the screen has room for scrolls with its focus, and by PgUp, PgDn (where no list in it has more pages) and the
 wheel; `▲` and `▼` on its frame say there is more above or below. It starts at the `focus-field` of its first form that has one,
-else at its first item.
+else at its first item. When it closes, the focus is back at what opened it.
 
 A form in a dialog closes the dialog when it saves, and the screen loads again or goes where the answer says. A dialog
 with `keep-open` (plans/archive/MR-Upgrade-Framework.md F7), for a run of entries, stays: the form's fields go back to their

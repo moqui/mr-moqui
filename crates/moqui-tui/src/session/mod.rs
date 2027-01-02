@@ -341,6 +341,9 @@ pub struct Session {
     /// The focus key kept over a rebuild that had nothing to focus (a screen whose content comes in a later level),
     /// so the next rebuild comes back to it.
     focus_kept: String,
+    /// The scope the focus is in, and where it was in each scope below it, for when what is above it closes.
+    focus_scope: Scope,
+    focus_below: Vec<(Scope, String)>,
     overlays: Vec<Overlay>,
     rows: BTreeMap<String, usize>,
     selected: BTreeMap<String, BTreeSet<String>>,
@@ -523,6 +526,8 @@ impl Session {
             focus: Vec::new(),
             focus_at: 0,
             focus_kept: String::new(),
+            focus_scope: Scope::Main,
+            focus_below: Vec::new(),
             overlays: Vec::new(),
             rows: BTreeMap::new(),
             selected: BTreeMap::new(),
@@ -2480,6 +2485,8 @@ impl Session {
         }
         if navigate {
             self.overlays.clear();
+            self.focus_scope = Scope::Main;
+            self.focus_below.clear();
             self.rows.clear();
             self.selected.clear();
             self.hscroll.clear();
@@ -2766,6 +2773,16 @@ impl Session {
             previous = std::mem::take(&mut self.focus_kept);
         }
         let scope = self.scope();
+        if scope != self.focus_scope {
+            let left = std::mem::replace(&mut self.focus_scope, scope.clone());
+            match self.focus_below.iter().position(|(below, _)| *below == scope) {
+                Some(at) => {
+                    previous = self.focus_below.swap_remove(at).1;
+                    self.focus_below.truncate(at);
+                }
+                None => self.focus_below.push((left, previous.clone())),
+            }
+        }
         let values = |key: &str| self.edits.get(key).to_string();
         self.focus = self
             .index

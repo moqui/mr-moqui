@@ -319,6 +319,31 @@ fn a_dialog_higher_than_the_screen_scrolls_with_its_focus_by_page_and_by_the_whe
     assert!(view.screen_text(80, 24).contains("term 01"));
 }
 
+/// A dialog that closes leaves the focus at what opened it, in the dialog under it as on the screen.
+#[test]
+fn a_closed_dialog_leaves_the_focus_at_what_opened_it() {
+    let json = r#"{ "v": 1, "screen": { "path": "/nest", "title": "Nest" }, "c": [
+      { "t": "link", "id": "first", "text": "First", "url": "/first" },
+      { "t": "dialog", "id": "Outer", "title": "Outer", "button": "Outer", "c": [
+        { "t": "link", "id": "inFirst", "text": "In first", "url": "/second" },
+        { "t": "dialog", "id": "Inner", "title": "Inner", "button": "Inner", "c": [
+          { "t": "link", "id": "deep", "text": "Deep", "url": "/third" } ] } ] } ] }"#;
+    let link = FakeLink::from_json(&[json]).unwrap();
+    let mut view = view_of(ScreenModel::from_json(json).unwrap(), link);
+    for round in 0..2 {
+        assert!(view.session_mut().focus_key("Outer"));
+        press(&mut view, Key::Enter);
+        assert_eq!(view.session().focus_id(), "inFirst", "{round}");
+        assert!(view.session_mut().focus_key("Inner"));
+        press(&mut view, Key::Enter);
+        assert_eq!(view.session().focus_id(), "deep");
+        press(&mut view, Key::Escape);
+        assert_eq!(view.session().focus_id(), "Inner");
+        press(&mut view, Key::Escape);
+        assert_eq!(view.session().focus_id(), "Outer");
+    }
+}
+
 fn menu() -> Vec<MenuItem> {
     vec![MenuItem {
         title: "Gallery".to_string(),
