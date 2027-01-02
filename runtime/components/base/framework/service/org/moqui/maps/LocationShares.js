@@ -234,7 +234,8 @@ function roomsOfTwo(chatRoomIds) {
  * sight by a block or the spam filter), read at each read and push, so a person who joins is reached at the next one
  * with no audience row written, and one who leaves, is taken out or blocks the room is not; never the owner, and nobody
  * the owner blocked or who blocked the owner; in a room whose only people are two not one whom the owner's shares do not reach by name
- * (hiddenOwners). An archived room reaches nobody while it is archived. With userId, that user only; with reachedBy, those
+ * (hiddenOwners). An archived room reaches nobody while it is archived; out of the archive again, its members see a trail
+ * kept meanwhile too, as the share was with the room all along (reachedAt goes by the entry's date). With userId, that user only; with reachedBy, those
  * who had joined by that time (epoch millis).
  */
 function roomEntryUserIds(share, row, userId, reachedBy) {
