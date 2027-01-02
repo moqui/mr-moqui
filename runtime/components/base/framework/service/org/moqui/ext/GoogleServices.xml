@@ -52,4 +52,12 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script>
         </actions>
     </service>
+    <service verb="get" noun="ReCaptchaStatus">
+        <description>Whether the reCAPTCHA.site.key and reCAPTCHA.secret.key preferences are both set, so that a token can be
+            verified, for a page that offers the CAPTCHA. The keys themselves are not answered.</description>
+        <out-parameters><parameter name="keysSet" type="Boolean"/></out-parameters>
+        <actions><script>
+            keysSet = !!ec.user.getPreference('reCAPTCHA.site.key') &amp;&amp; !!ec.user.getPreference('reCAPTCHA.secret.key')
+        </script></actions>
+    </service>
 </services>

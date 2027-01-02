@@ -17638,7 +17638,7 @@
                 : _createCommentVNode("", true)
             }
         } },
-        "m-terminal-copy": { hash: "6ad6f086", make: function (Vue) {
+        "m-terminal-copy": { hash: "f50abdf", make: function (Vue) {
             const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createElementVNode: _createElementVNode, resolveDirective: _resolveDirective, withDirectives: _withDirectives, openBlock: _openBlock, createBlock: _createBlock } = Vue
 
             return function render(_ctx, _cache) {
@@ -17659,7 +17659,7 @@
                     default: _withCtx(() => [
                       _createVNode(_component_q_card_section, { class: "text-subtitle1" }, {
                         default: _withCtx(() => [
-                          _createTextVNode(_toDisplayString(_ctx.labels.copyByHand), 1)
+                          _createTextVNode(_toDisplayString(_ctx.copy.asked ? _ctx.labels.asked : _ctx.labels.copyByHand), 1)
                         ]),
                         _: 1
                       }),

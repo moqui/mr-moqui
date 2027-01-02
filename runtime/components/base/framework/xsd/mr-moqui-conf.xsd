@@ -2970,7 +2970,8 @@ along with this software (see the LICENSE.md file). If not, see
                 threads a job may use; 0 is FFmpeg's own count.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="queue" type="non-neg-int-expandable" default="32"><xs:annotation><xs:documentation>The
                 jobs that may wait for a helper; past it a job is refused busy. One user's take at most half of it, and the
-                rest of theirs wait beside it.</xs:documentation></xs:annotation></xs:attribute>
+                rest of theirs wait beside it; those of one user that wait, in it and beside it, are three quarters of the
+                request workers (tools/@request-pool-max) at most.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="job-timeout-seconds" type="non-neg-int-expandable" default="1800"><xs:annotation><xs:documentation>A
                 job's time limit, and the longest it waits in the queue; past it the helper is ended and started again.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="memory-limit-mb" type="non-neg-int-expandable" default="4096"><xs:annotation><xs:documentation>A

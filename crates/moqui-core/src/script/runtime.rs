@@ -588,6 +588,12 @@ pub fn eval_named_value(source: &str, file_name: &str) -> Result<Value, Error> {
     crate::script::oxide::spec::eval_named_value(source, file_name)
 }
 
+/// Before a spec file: start the thread's spec runtime anew when the files before left it large, so that what they kept
+/// does not take the room of the files after. Whether it does. For the test harnesses only, as [`eval_named_value`].
+pub fn renew_spec_runtime() -> bool {
+    crate::script::oxide::spec::renew()
+}
+
 /// Define the global `name` in the thread's spec runtime as an object of the host table's `class`, writable and
 /// configurable (the test harness's `__moquiTestHost`). A plain set of a global would go to the context stack. For
 /// the test harnesses only, as [`eval_named_value`].

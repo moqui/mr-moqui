@@ -53,7 +53,7 @@ feature("ec.message lists are arrays", {
     }
 });
 
-feature("a reCAPTCHA token is not verified with neither key set, and is refused with the site key alone", {
+feature("a reCAPTCHA token is not verified with neither key set, and is refused with the site key alone; a page is told whether both are set", {
     allowMessageErrors: true,
     when() {
         seen = {};
@@ -64,15 +64,22 @@ feature("a reCAPTCHA token is not verified with neither key set, and is refused 
             ec.message.clearErrors();
             return errors;
         };
+        const keysSet = () => ec.service.sync().name("org.moqui.ext.GoogleServices.get#ReCaptchaStatus").disableAuthz().call().keysSet;
         seen.neither = verify();
         ec.user.setPreference("reCAPTCHA.site.key", "site");
         seen.siteAlone = verify();
+        seen.siteSet = keysSet();
+        ec.user.setPreference("reCAPTCHA.secret.key", "secret");
+        seen.bothSet = keysSet();
+        ec.user.setPreference("reCAPTCHA.secret.key", null);
         ec.user.setPreference("reCAPTCHA.site.key", null);
         ec.message.clearAll();
     },
     then() {
         !seen.neither;
         seen.siteAlone.includes("Could not verify reCAPTCHA token");
+        seen.siteSet === false;
+        seen.bothSet === true;
     }
 });
 
