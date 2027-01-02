@@ -68,7 +68,7 @@ impl Session {
         let values = |key: &str| self.edits.get(key).to_string();
         let marks = forms::check(&self.index, &form.fields, &values);
         if !marks.is_empty() {
-            self.apply_marks(marks);
+            self.apply_marks(marks, true);
             return;
         }
         let mut fields = forms::posted(
@@ -187,7 +187,7 @@ impl Session {
         let values = |key: &str| self.edits.get(key).to_string();
         let marks = forms::check(&self.index, &ids, &values);
         if !marks.is_empty() {
-            self.apply_marks(marks);
+            self.apply_marks(marks, true);
             return;
         }
         let fields = forms::posted(&self.index, &ids, &[], &values, false);
@@ -291,7 +291,7 @@ impl Session {
                     None => marks.push((id, text)),
                 }
             }
-            self.apply_marks(marks);
+            self.apply_marks(marks, is_there);
             if is_there {
                 self.select_refused(submitted.as_ref(), false);
             }
@@ -626,11 +626,13 @@ impl Session {
         }
     }
 
-    pub(super) fn apply_marks(&mut self, marks: Vec<(String, String)>) {
+    /// Mark the fields and say the first; `to_first` puts the cursor in it, which one who has gone on meanwhile keeps where it is.
+    pub(super) fn apply_marks(&mut self, marks: Vec<(String, String)>, to_first: bool) {
         let first = marks.first().map(|(id, _)| id.clone());
         self.edits.set_marks(marks);
         if let Some(id) = first {
-            if let Some(at) = self.focus.iter().position(|item| item.key == id || item.node == id) {
+            let at = self.focus.iter().position(|item| item.key == id || item.node == id);
+            if let Some(at) = at.filter(|_| to_first) {
                 self.focus_at = at;
             }
             if let Some(text) = self.edits.mark(&id) {
