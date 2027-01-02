@@ -62,12 +62,16 @@ the `KEYMAP` preference rebinds them; none is one a browser keeps):
 | Ctrl+Shift+X | Close the pane |
 | Ctrl+Shift+Z | Zoom the pane |
 | Ctrl+Shift+Left, Right | The previous and next pane |
+| Ctrl+PgUp, PgDn | The previous and next terminal tab, in the desktop app only |
 | Ctrl+Shift+Up, Down | The previous and next prompt in the scrollback (with the shell integration) |
 | Ctrl+Shift+F | Find |
 | Ctrl+Shift+End | Jump to the end of the output |
 | Ctrl+Shift+C, V | Copy, paste |
 | Ctrl+Shift+G | Leave the terminal: the keys go back to the page |
 | Ctrl+\` | The quick terminal, anywhere |
+
+In the desktop app Ctrl+PgUp and Ctrl+PgDn change the Terminal screen's tabs while it is shown, so its programs do not get
+them, and Ctrl+Shift+Tab and Ctrl+Shift+1 to 9 still change the app's own tab. In a web browser they stay the browser's, for its tabs.
 
 The command palette (Mod+K) has the terminal's actions too: a new command line, apps or shell, the quick terminal,
 Gather terminals, Tile and Cascade.

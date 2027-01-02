@@ -13,8 +13,9 @@
  */
 
 //! The keys of the windows and tabs, as a browser's: ⌘ or Ctrl with N for a new window, T for a new tab, W to close, 1 to 8 and 9 for a tab by its place
-//! and the last one, and Ctrl+Tab or Ctrl+PageDown for the next, with Shift or PageUp for the one before. A page of the app hears them
-//! first and may keep them, as a terminal does its Ctrl+W (the runtime's `key_left` hook); a website does not, as in any browser (`site::hooks`).
+//! and the last one, and Ctrl+Tab or Ctrl+PageDown for the next, with Shift or PageUp for the one before.
+//! Ctrl+Shift with 1 to 9 is the tab by its place too, which a terminal leaves alone as it does Ctrl+Shift+Tab. A page of the app hears them
+//! first and may keep them, as a terminal does its Ctrl+W and the Terminal screen Ctrl+PageUp and PageDown (the runtime's `key_left` hook); a website does not, as in any browser (`site::hooks`).
 
 use tauri::AppHandle;
 use tauri_runtime_cef::WebKey;
@@ -39,11 +40,12 @@ pub(crate) fn action(key: &WebKey) -> Option<Action> {
     if !key.down || key.alt {
         return None;
     }
-    // Control with Tab, PageUp (33) and PageDown (34) on every OS
+    // Control with Tab, PageUp (33) and PageDown (34), and Control+Shift with a number, on every OS
     if key.control && !key.command {
         match (key.key_code, key.shift) {
             (9, false) | (34, false) => return Some(Action::Next),
             (9, true) | (33, false) => return Some(Action::Previous),
+            (code, true) => return place(code),
             _ => {}
         }
     }
@@ -54,10 +56,22 @@ pub(crate) fn action(key: &WebKey) -> Option<Action> {
         78 => Some(Action::NewWindow),
         84 => Some(Action::NewTab),
         87 => Some(Action::CloseTab),
-        code @ 49..=56 => Some(Action::At(usize::try_from(code - 49).unwrap_or(0))),
+        code => place(code),
+    }
+}
+
+/// The tab that a number key names: 1 to 8 by its place, 9 the last.
+fn place(key_code: i32) -> Option<Action> {
+    match key_code {
+        49..=56 => Some(Action::At(usize::try_from(key_code - 49).unwrap_or(0))),
         57 => Some(Action::Last),
         _ => None,
     }
+}
+
+/// Whether a website too hears this key of the tabs first: Control+Shift with a number, which editors use (a numbered list).
+pub(crate) fn page_first(key: &WebKey) -> bool {
+    key.control && key.shift && place(key.key_code).is_some()
 }
 
 /// The tab that `action` goes to in a window's `tabs`, `home` for the window that has Home (`Some(None)`): around the ends

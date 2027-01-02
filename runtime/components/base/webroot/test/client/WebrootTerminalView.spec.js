@@ -13,7 +13,8 @@
  */
 
 // The terminal's view in the page with Vue and Quasar (plans/archive/Terminal-Fancy2.md §4.1): a long press opens its menu once
-// with the line selected and nothing copied, and a floating terminal's window holds the whole view.
+// with the line selected and nothing copied, and a floating terminal's window holds the whole view. Then the Terminal
+// screen's tabs, by the keys that change them.
 spec({server: false, timeout: 60})
 
 browser.runInPage({
@@ -32,4 +33,21 @@ browser.runInPage({
         "/files/component/webroot/test/client/pages/settled.js"
     ],
     test: "/files/component/webroot/test/client/pages/WebrootTerminalView.page.js"
+})
+
+browser.runInPage({
+    styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css", "/libs/xterm/xterm.css"],
+    scripts: [
+        "/libs/vue/vue.global.prod.js",
+        "/libs/quasar/quasar.umd.prod.js",
+        "/js/MoquiLib.js",
+        "/js/MoquiL10n.js",
+        "/libs/xterm/xterm.js",
+        "/libs/xterm/addon-fit.js",
+        "/js/WebrootFloats.js",
+        "/js/WebrootTerminal.js",
+        "/js/WebrootVue.qvt.js",
+        "/files/component/webroot/test/client/pages/settled.js"
+    ],
+    test: "/files/component/webroot/test/client/pages/WebrootTerminalTabs.page.js"
 })
