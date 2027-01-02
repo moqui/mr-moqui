@@ -2703,6 +2703,8 @@ function linkSession(link) {
 
 /** Begins the meeting of a link where none goes on; false where no media server runs. */
 function beginLinkCall(link) {
+  // of those who open the link at once, one begins its meeting and the others find it
+  find(LINK).condition('callLinkId', link.callLinkId).forUpdate(true).one()
   const ofRoom = linkRoomOpen(link)
   // as for start#Call: of a call that begins in the room at once with this, there is one
   if (ofRoom) find('moqui.chat.ChatRoom').condition('chatRoomId', link.chatRoomId).forUpdate(true).one()
