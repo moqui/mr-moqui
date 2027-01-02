@@ -41,7 +41,8 @@ identities checks the display account first (Mantle's `register#SharedDevice`).
 The registration code is 20 letters and digits (about 99 bits) made by the framework, returned once and kept only as its
 single-use hash. `register#Device` returns it; with `issueCode` false it makes none, and `issue#DeviceCode` makes it at
 the moment it is shown (once, to the registrar, within fifteen minutes), so a screen carries no code from its write to
-its render. The code is never logged, listed or written to the audit log.
+its render. The code is never logged, listed or written to the audit log. Of a device with `ipAllowed` it is good from
+those addresses only: from another it is answered as an unknown code, noted on the device, and not used up.
 
 ## Redeeming
 

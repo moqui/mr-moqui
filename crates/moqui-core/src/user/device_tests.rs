@@ -438,3 +438,18 @@ fn an_https_device_has_the_host_prefixed_cookie_only() {
         "{removed}"
     );
 }
+
+/// A registration code of a device held to addresses is good from those: from another it is an unknown code, and it waits
+/// for the device.
+#[test]
+fn a_registration_code_is_redeemed_from_the_devices_addresses() {
+    let (_lock, ctx, facade, _key) = setup();
+    let _entered = ctx.enter();
+    let code = register(&facade);
+    set_device(&facade, &[("ipAllowed", Value::string("10.0.*.*"))]);
+    assert_eq!(
+        redeem(&code, "192.0.2.7", "", false).unwrap().unwrap_err(),
+        RedeemRefusal::Unknown
+    );
+    assert_eq!(redeem(&code, "10.0.3.4", "", false).unwrap().unwrap().device_id, "D1");
+}

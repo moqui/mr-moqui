@@ -691,7 +691,8 @@ impl RedeemRefusal {
 /// made here and returned only inside the cookie header; its hash replaces nothing but an unredeemed registration
 /// (the write holds only while `redeemedDate` is empty, so two redemptions at once make one device). A refusal is
 /// noted for the web protection, which slows and blocks an address that guesses, and a code that was used, expired
-/// or revoked leaves an audit row on its device. Any user signed in on the browser's session is signed out: a
+/// or revoked leaves an audit row on its device. So does one from an address the device is not allowed from, which is
+/// answered as an unknown code and not used up. Any user signed in on the browser's session is signed out: a
 /// device's browser holds no person's session.
 ///
 /// # Errors
@@ -738,6 +739,14 @@ pub fn redeem(code: &str, client_ip: &str, agent: &str, https: bool) -> Result<R
         return refuse(
             RedeemRefusal::Expired,
             "The registration code was presented after it expired",
+        );
+    }
+    // as for each request of the device ([`begin_with_cookie`]): the code stays good for the address it is for
+    let allowed = text(&device, "ipAllowed");
+    if !allowed.is_empty() && !crate::web::ip_matches(&allowed, client_ip) {
+        return refuse(
+            RedeemRefusal::Unknown,
+            "The registration code was presented from an address the device is not allowed from",
         );
     }
     let secret = super::factor::random_string(SECRET_LENGTH)?;
