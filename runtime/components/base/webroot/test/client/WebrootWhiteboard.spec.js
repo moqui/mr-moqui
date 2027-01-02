@@ -91,6 +91,12 @@ feature("a mounted board merges local and remote edits and reconciles compacted 
                 revision: shown[0].version === tombstone.version && shown[0].versionNonce === 19}
         })
         assert.deepEqual(deleted, {count: 1, deleted: true, preservesShape: true, revision: true})
+        // a link that a click opens goes to the others, and any other is left out as the server would refuse it
+        assert.deepEqual(page.evaluate(() => {
+            const doc = new Y.Doc(), known = synced()[0]
+            moqui.whiteboard.write(doc, [{...known, id: "a", link: "/apps/Comms"}, {...known, id: "b", link: "apps"}], {})
+            return moqui.whiteboard.read(doc).map(e => e.link)
+        }), ["/apps/Comms", null])
 
         // files added to it: pictures are uploaded before they are on the board, and a refused one leaves it as it was
         const added = page.evaluate(async () => {

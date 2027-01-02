@@ -87,9 +87,9 @@ const ENTRIES_PER_IMAGE: usize = 5;
 
 /// Seed `doc` from a saved scene. A scene that is not one (no JSON, no elements, past the size limit) is refused; within
 /// one, an element with no id, an image entry that is not a page attachment, and the images past the limit are
-/// logged and left out, so one bad piece does not close the whole board. A deleted element's tombstone (the scene's
-/// `deleted`, written by [`render`]) goes in as deleted, so a client that still holds an older revision of it does not
-/// bring it back.
+/// logged and left out, and so is a link that a board may not have, so one bad piece does not close the whole board. A
+/// deleted element's tombstone (the scene's `deleted`, written by [`render`]) goes in as deleted, so a client that still
+/// holds an older revision of it does not bring it back.
 pub(crate) fn seed(doc: &Doc, text: &str) -> Result<(), String> {
     if text.trim().is_empty() {
         return Ok(());
@@ -110,14 +110,18 @@ pub(crate) fn seed(doc: &Doc, text: &str) -> Result<(), String> {
         json!({"id": el["id"], "type": el["type"], "version": el["version"], "versionNonce": el["versionNonce"],
             "updated": el["updated"], "isDeleted": true})
     });
-    for el in elements.iter().cloned().chain(tombstones) {
-        let Some(id) = el["id"].as_str().filter(|s| !s.is_empty()) else {
+    for mut el in elements.iter().cloned().chain(tombstones) {
+        let Some(id) = el["id"].as_str().filter(|s| !s.is_empty()).map(str::to_string) else {
             tracing::warn!("board: an element with no id was left out of the board");
             continue;
         };
         if !allowed_element(&el) {
             tracing::warn!("board: element {id} of type {} was left out of the board", el["type"]);
             continue;
+        }
+        if !element_link_allowed(&el) {
+            tracing::warn!("board: the link of element {} was left out of the board", shown(&id));
+            el["link"] = Value::Null;
         }
         let (v, Reverse(nonce)) = rank(&el);
         let key = json!([id, v, nonce]).to_string();
@@ -234,6 +238,12 @@ pub(crate) fn validate_update(doc: &Doc, shadow: &mut Option<Doc>, bytes: &[u8])
             if !allowed_element(&element) || !element["version"].is_number() {
                 return Err(super::Refusal::new(422, "board elements must be drawing elements"));
             }
+            if !element_link_allowed(&element) {
+                return Err(super::Refusal::new(
+                    422,
+                    "a link on a board is a web address, mailto: or a path of this server",
+                ));
+            }
             image_shown |= element["type"] == "image" && element["isDeleted"] != true;
         }
         if images
@@ -319,6 +329,16 @@ fn allowed_link(link: &str) -> bool {
             || ["http://", "https://", "mailto:"]
                 .iter()
                 .any(|scheme| lower.starts_with(scheme)))
+}
+
+/// Whether a shown element has no link, or one a board may have. A deleted one's opens nothing.
+fn element_link_allowed(el: &Value) -> bool {
+    el["isDeleted"] == true
+        || match &el["link"] {
+            Value::Null => true,
+            Value::String(link) => link.is_empty() || allowed_link(link),
+            _ => false,
+        }
 }
 
 /// The Excalidraw order key (its `index`, a fractional index) after `last`; a key that is none gets one that sorts after
@@ -424,9 +444,9 @@ pub(crate) fn edit(doc: &Doc, elements: &[Value]) -> Result<Edit, super::Refusal
             changed_since.push(id.to_string());
             continue;
         }
-        let link = given["link"].as_str().unwrap_or_default();
+        let link_allowed = element_link_allowed(given);
         let kept = had.is_some_and(|had| had["link"] == given["link"]);
-        if !link.is_empty() && given["isDeleted"] != true && !kept && !allowed_link(link) {
+        if !link_allowed && !kept {
             return Err(refuse(format!(
                 "the link of {} is not one a board may have: a web address, mailto: or a path of this server",
                 shown(id)
@@ -441,6 +461,10 @@ pub(crate) fn edit(doc: &Doc, elements: &[Value]) -> Result<Edit, super::Refusal
             }
         };
         let mut element = given.clone();
+        if !link_allowed {
+            // one the board had from before its links were held to these: it goes with the edit
+            element["link"] = Value::Null;
+        }
         element["version"] = json!(version);
         element["versionNonce"] = json!(nonce(id, version, now));
         element["updated"] = json!(now);
@@ -653,14 +677,17 @@ mod tests {
     }
 
     /// One bad piece of a saved scene is left out, not the whole board: an element with no id and an image entry that
-    /// is not a page attachment. A scene that is not one is still refused.
+    /// is not a page attachment, or the link alone of one whose link a board may not have. A scene
+    /// that is not one is still refused.
     #[test]
     fn a_seed_leaves_out_a_bad_element_or_image_and_keeps_the_rest() {
         let doc = Doc::new();
         let scene = json!({"type":"excalidraw","elements":[
             {"type":"text","text":"No id"},
             {"id":"kept","type":"text","text":"Kept","index":"a0","version":1},
-            {"id":"picture","type":"image","fileId":"photo","index":"a1","version":1}
+            {"id":"picture","type":"image","fileId":"photo","index":"a1","version":1},
+            {"id":"linked","type":"rectangle","link":"/apps/Comms","index":"a2","version":1},
+            {"id":"odd","type":"rectangle","link":"apps","index":"a3","version":1}
         ],"files":{
             "inline":{"dataURL":"data:image/png;base64,AA=="},
             "photo":{"attachmentName":"photo.png","mimeType":"image/png"}
@@ -672,12 +699,18 @@ mod tests {
             saved["files"],
             json!({"photo":{"attachmentName":"photo.png","mimeType":"image/png"}})
         );
+        let links: Vec<&Value> = saved["elements"].as_array().unwrap()[2..]
+            .iter()
+            .map(|el| &el["link"])
+            .collect();
+        assert_eq!(links, [&json!("/apps/Comms"), &Value::Null]);
         assert!(seed(&Doc::new(), "{not json").is_err());
         assert!(seed(&Doc::new(), r#"{"type":"other","elements":[]}"#).is_err());
     }
 
     /// An element that runs a page of its own, or carries generated HTML, never reaches a board: a seed leaves it out
-    /// and an update that adds it is refused, as is an update that sets an editor setting other than the board's.
+    /// and an update that adds it is refused, as is one with a link that a board may not have, and an update
+    /// that sets an editor setting other than the board's.
     #[test]
     fn a_board_refuses_embedded_pages_generated_html_and_editor_settings() {
         let doc = Doc::new();
@@ -717,6 +750,9 @@ mod tests {
         assert_eq!(edit(&html).unwrap_err().code, 422);
         let shape = add(json!({"id":"late","type":"rectangle","version":1}));
         assert!(edit(&shape).is_ok());
+        let linked = |link: &str| add(json!({"id":"late","type":"rectangle","version":1,"link":link}));
+        assert!(edit(&linked("https://example.com/a")).is_ok() && edit(&linked("")).is_ok());
+        assert_eq!(edit(&linked("apps")).unwrap_err().code, 422);
         let toast = |d: &Doc| {
             d.get_or_insert_map("app")
                 .insert(&mut d.transact_mut(), "errorMessage", "Sign in again");
