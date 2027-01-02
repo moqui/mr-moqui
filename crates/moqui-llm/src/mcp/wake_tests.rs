@@ -512,6 +512,10 @@ fn an_endpoint_that_fails_is_paused_and_its_user_told_once() {
         !told[0].contains("127.0.0.1"),
         "the address is the administrator's: {told:?}"
     );
+    assert!(
+        told[0].contains("An administrator turns it on again") && told[0].contains("within 30 days."),
+        "{told:?}"
+    );
     // the title is all that a user without the agent screens reads
     let titles = quietly(|| {
         bed.facade
@@ -710,6 +714,63 @@ fn an_administrator_alone_sets_an_endpoint_and_sees_neither_token_nor_key() {
     not_woken(&bed, &key, "No wake endpoint is set");
 }
 
+/// What a person reads of a wake is in their language: a refusal in the administrator's, a pause in the user's own.
+#[test]
+fn a_wake_refusal_and_a_pause_are_said_in_the_language_of_who_reads_them() {
+    let bed = waking("", 1);
+    let _entered = bed.ctx.enter();
+    for (original, localized) in [
+        ("there is no wake endpoint ${id}", "no hay punto de activación ${id}"),
+        ("url: ${why}", "url: ${why}"),
+        ("the push URL must be https", "la URL debe ser https"),
+        (
+            "An administrator turns it on again (System, LLM and Agents, Triggers, Wake Endpoints).",
+            "Un administrador lo activa de nuevo.",
+        ),
+        (
+            "Nothing is sent any more to the address where your agent of another program is woken, as that failed (it answered \
+             ${status}).",
+            "Falló (respondió ${status}).",
+        ),
+    ] {
+        row(
+            &bed.facade,
+            "moqui.basic.LocalizedMessage",
+            &[("original", original), ("locale", "es"), ("localized", localized)],
+        );
+    }
+    let key = login_key(USER);
+    let hook = Hook::new();
+    endpoint(&hook, "ArekWebhook");
+    quietly(|| {
+        bed.facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("userId", Value::string(USER))
+            .update_all([("locale".to_string(), Value::string("es"))])
+    })
+    .unwrap();
+    let id = start(&bed, &key);
+    hook.answers(401);
+    changes(&bed, &id, 1);
+    queued(&bed, 1);
+    push(&bed);
+    hook.one();
+    let told = inbox(&bed);
+    assert!(
+        told.len() == 1 && told[0].contains("Falló (respondió 401). Un administrador lo activa de nuevo. What"),
+        "{told:?}"
+    );
+    let refused = user::as_user(ADMIN, || {
+        user::session::set_locale(Some("es"));
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let parameters = BTreeMap::from([("wakeEndpointId".to_string(), Value::string("NONE"))]);
+        let _ = moqui_core::service::sync(STORE, &parameters);
+        ExecutionContext::with_current(|ec| ec.message().errors().join("\n"))
+    });
+    assert_eq!(refused.flatten().as_deref(), Some("no hay punto de activación NONE"));
+}
+
 #[test]
 fn the_last_wake_of_a_watch_that_ran_out_is_held_for_a_month() {
     let bed = waking("", 2);
@@ -865,7 +926,10 @@ fn nobody_is_woken_where_waking_is_turned_off_or_the_address_is_no_longer_allowe
     // an address that passed as it was set, and does not by now
     put(&bed, ENDPOINT, "url", Value::string("https://10.0.0.7/wake"));
     changes(&bed, &id, 2);
-    until("it is paused", || state() == "paused");
+    // its user is told once the pause is kept
+    until("it is paused and its user told", || {
+        state() == "paused" && !inbox(&bed).is_empty()
+    });
     assert!(kept(&bed, &endpoint_id, "lastError").contains("public address"));
     assert_eq!((wakes(&bed), inbox(&bed).len()), ((2, 0), 1));
 }
