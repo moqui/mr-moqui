@@ -721,8 +721,8 @@ test("the helpers a template calls", () => {
     assert.equal(mq.url("/a", { id: "own" }, mq.merge({ id: "target", page: "2", none: null }, { page: "3" })), "/a?id=own&page=3");
     assert.deepEqual(mq.given({ a: "1", b: null, c: "", d: undefined, e: 0 }), { a: "1", e: 0 });
     assert.deepEqual(mq.merge(mq.given({ a: "", b: "2" }), null, { a: "x" }), { b: "2", a: "x" });
-    assert.deepEqual(mq.shown("B,C", "C"), { display: "" });
-    assert.deepEqual(mq.shown("B", "A"), { display: "none" });
+    assert.deepEqual(mq.shown("B,C", "C"), {});
+    assert.deepEqual(mq.shown("B", "A"), { display: "none", "--m-when": "none" });
 });
 
 test("the handler loads the script with a script element and builds a component for each use", async () => {

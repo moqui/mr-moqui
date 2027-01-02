@@ -222,12 +222,12 @@ fn a_limit_and_a_rule_apply_to_the_path_a_request_reached() {
     let send = |method: &str, path: &str, client: &str| {
         exchange(address, &http_request(method, path, &[("X-Forwarded-For", client)], ""))
     };
-    let (status, _, body) = send("GET", &format!("/tk/{token}/files"), "203.0.113.70");
+    let (status, _, body) = send("POST", &format!("/tk/{token}/files"), "203.0.113.70");
     assert_eq!(status, 200, "{body}");
     // a transition that takes no extra path is not reached with one
-    let (status, _, body) = send("GET", &format!("/tk/{token}/files/x"), "203.0.113.70");
+    let (status, _, body) = send("POST", &format!("/tk/{token}/files/x"), "203.0.113.70");
     assert_eq!(status, 404, "{body}");
-    let (status, headers, body) = send("GET", &format!("/tk/{token}/files?path=x"), "203.0.113.70");
+    let (status, headers, body) = send("POST", &format!("/tk/{token}/files?path=x"), "203.0.113.70");
     assert_eq!(status, 429, "{body}");
     assert!(header(&headers, "retry-after").is_some(), "{headers:?}");
     let (status, _, body) = send("GET", "/menuData/apps", "203.0.113.73");
