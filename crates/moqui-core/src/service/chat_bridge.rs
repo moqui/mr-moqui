@@ -2115,14 +2115,25 @@ fn deliver_head(
         .0
         .is_none()
         .then(|| Sending::new(&worker, &delivery_id, attempts + 1));
-    let Ok(outcome) = std::panic::catch_unwind(AssertUnwindSafe(|| adapter.deliver(info, &request))) else {
-        // taken as a crash: the row keeps its lease and goes again once it runs out
-        tracing::error!(
-            "the chat bridge adapter {} failed on delivery {delivery_id}",
-            adapter.name()
-        );
-        return Ok(Step::Retry);
+    // a panic is an attempt like another, so the attempts end; where a second send is a second message it is uncertain
+    let deliver = |request: &DeliveryRequest| {
+        std::panic::catch_unwind(AssertUnwindSafe(|| adapter.deliver(info, request))).unwrap_or_else(|_| {
+            tracing::error!(
+                "the chat bridge adapter {} failed on delivery {delivery_id}",
+                adapter.name()
+            );
+            let error = "The network's adapter failed on the message".to_string();
+            if caps.idempotent {
+                DeliveryOutcome::Retry {
+                    error,
+                    not_connected: false,
+                }
+            } else {
+                DeliveryOutcome::Uncertain { error }
+            }
+        })
     };
+    let outcome = deliver(&request);
     // its files refused (too large for a text, too many, none taken): its words alone, when it has some (phase 20)
     let outcome = match words_instead(&request, &outcome) {
         Some(words) => {
@@ -2130,16 +2141,7 @@ fn deliver_head(
                 "delivery {delivery_id}: the adapter {} refused its files ({outcome:?}); its words go alone",
                 adapter.name()
             );
-            match std::panic::catch_unwind(AssertUnwindSafe(|| adapter.deliver(info, &words))) {
-                Ok(again) => again,
-                Err(_) => {
-                    tracing::error!(
-                        "the chat bridge adapter {} failed on delivery {delivery_id}",
-                        adapter.name()
-                    );
-                    return Ok(Step::Retry);
-                }
-            }
+            deliver(&words)
         }
         None => outcome,
     };

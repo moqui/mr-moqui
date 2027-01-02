@@ -565,8 +565,8 @@ fn local_actors_are_their_users() {
     assert_eq!(first.get("ua").map(String::as_str), Some("ua"));
 }
 
-/// A crash before the network took a message and one after: a network that dedupes has each message once; one that
-/// cannot tell ends uncertain, with the authorized retry; the other destination is not held up.
+/// An adapter that panics before the network took a message and one after: a network that dedupes has each message once,
+/// by another attempt; one that cannot tell ends uncertain, with the authorized retry; the other destination is not held up.
 #[test]
 fn a_crash_before_and_after_remote_acceptance() {
     quiet_panics();
@@ -584,7 +584,7 @@ fn a_crash_before_and_after_remote_acceptance() {
     assert_eq!(
         bed.delivery(first, "MA").0,
         "CdsPending",
-        "the crash left it pending, leased"
+        "the crash was an attempt, and there is another"
     );
     assert_eq!(
         bed.delivery(first, "MB").0,
@@ -592,7 +592,7 @@ fn a_crash_before_and_after_remote_acceptance() {
         "the other network is not held up"
     );
     bed.round(1_000);
-    assert_eq!(bed.a.sent().len(), 0, "the lease holds it");
+    assert_eq!(bed.a.sent().len(), 0, "the schedule's wait holds it");
     bed.round(MINUTE + 1_000);
     assert_eq!(bed.delivery(first, "MA").0, "CdsAccepted");
     assert_eq!(bed.a.sent().len(), 1);
@@ -623,7 +623,7 @@ fn a_crash_before_and_after_remote_acceptance() {
     );
     // B cannot dedupe: it is uncertain, not sent again
     let (state, reason, _, _) = bed.delivery(second, "MB");
-    assert_eq!((state.as_str(), reason.as_str()), ("CdsUncertain", "lostInFlight"));
+    assert_eq!((state.as_str(), reason.as_str()), ("CdsUncertain", "uncertain"));
     assert_eq!(bed.b.sent().len(), 2, "B has it once, from before the crash");
 
     // the timeline says so, and the sender may send it again; another member who is not a moderator may not
@@ -880,6 +880,7 @@ fn one_failing_destination_does_not_block_another() {
 /// the default (5 s, 30 s, 2 min, 10 min, 30 min, then hourly, 8 attempts).
 #[test]
 fn an_adapters_retry_schedule_decides_its_waits_and_attempts() {
+    quiet_panics();
     assert_eq!(
         RetrySchedule::DEFAULT,
         RetrySchedule {
@@ -906,7 +907,8 @@ fn an_adapters_retry_schedule_decides_its_waits_and_attempts() {
     });
     let _entered = bed.ctx.enter();
     login("alice");
-    bed.a.inject(&[Inject::Retry, Inject::Retry, Inject::Retry]);
+    // an attempt whose adapter panics counts as the others do
+    bed.a.inject(&[Inject::Retry, Inject::CrashBefore, Inject::Retry]);
     let one = bed.send("<p>one</p>");
     bed.round(0);
     assert_eq!(bed.delivery(one, "MA").2, 1);

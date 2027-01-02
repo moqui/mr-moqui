@@ -238,8 +238,9 @@ external mappings (`ChatEventExternal`) dedupe its events after that.
   over any outcome but another acceptance. A mapping's rows go in order; one failing destination holds up only its own
   mapping.
 - **Every attempt carries the row's stable idempotency key** (`moqui-chat:<room>:<seq>:<mapping>`). An attempt whose lease
-  ran out with no outcome (a crash, or an adapter that panicked) is sent again to a network that dedupes, and ends
-  `CdsUncertain` (`lostInFlight`) on one that cannot. Nothing claims exactly-once delivery.
+  ran out with no outcome (a crash) is sent again to a network that dedupes, and ends `CdsUncertain` (`lostInFlight`) on
+  one that cannot. One whose adapter panicked is a failed attempt like another on the first, and uncertain on the
+  second. Nothing claims exactly-once delivery.
 - **Failures.** A retry waits 5 s, 30 s, 2 min, 10 min, 30 min, then an hour, up to 8 attempts in all, then fails
   (`attempts`); an adapter with a schedule of its own (`retry_schedule`: the mesh's) waits and stops by it. A permanent failure fails at once with its reason. A failed or uncertain row stays visible, with
   `retry#Delivery` for the message's sender, a moderator of the room or a user with `ChatBridgeAdmin` (the same key; an
