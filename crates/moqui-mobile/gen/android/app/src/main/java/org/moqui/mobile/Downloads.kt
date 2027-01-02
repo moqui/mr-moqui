@@ -278,7 +278,7 @@ object Downloads {
 /**
  * The app's own question before a page saves a file with no tap of the person's (src/download_ask.rs `Gate`, which asks one
  * at a time; docs/ui/Mobile-Client.md, Downloads): the file's name and the server's, guarded as the vault's question is
- * ([VaultConfirm]).
+ * ([VaultConfirm]). By the same gate the question before a page's link opens another app with no such tap ([askLink]).
  */
 object DownloadQuestion {
     /** The longest the question waits: no answer is a no. */
@@ -296,14 +296,22 @@ object DownloadQuestion {
      * never on the main thread.
      */
     @JvmStatic
-    fun ask(context: Context, name: String, type: String, server: String, page: Long): String {
+    fun ask(context: Context, name: String, type: String, server: String, page: Long): String =
+        asked(context, R.string.download_ask_title, R.string.download_ask_text, Downloads.whole(name, type), R.string.download_ask_save, R.string.download_ask_no, server, page)
+
+    /** The same for a [link] that another app would open. */
+    @JvmStatic
+    fun askLink(context: Context, link: String, server: String, page: Long): String =
+        asked(context, R.string.link_ask_title, R.string.link_ask_text, link, R.string.link_ask_open, R.string.link_ask_no, server, page)
+
+    /** The answer to the question [title], whose [text] names the server and [what]. */
+    private fun asked(context: Context, title: Int, text: Int, what: String, accept: Int, refuse: Int, server: String, page: Long): String {
         val activity = CallManager.appActivity()
         if (activity == null || !LocationShare.foreground) return "notAsked"
         val app = context.applicationContext
         val from = server.ifEmpty { app.getString(R.string.app_name) }
         val said = AppQuestion.ask(
-            activity, R.string.download_ask_title, app.getString(R.string.download_ask_text, from, Downloads.whole(name, type)),
-            R.string.download_ask_save, R.string.download_ask_no, WAIT_S, wanted = { page >= this.page }, opened = { shown = it },
+            activity, title, app.getString(text, from, what), accept, refuse, WAIT_S, wanted = { page >= this.page }, opened = { shown = it },
         )
         return when (said) {
             AppQuestion.Said.YES -> "yes"

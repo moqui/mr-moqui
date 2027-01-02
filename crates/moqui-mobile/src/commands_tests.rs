@@ -59,16 +59,32 @@ fn another_apps_own_scheme_opens_outside_the_app_but_not_the_phones_files_or_scr
 }
 
 #[test]
-fn another_apps_link_opens_once_for_a_tap() {
+fn another_apps_link_opens_once_for_a_tap_and_is_asked_about_without_one() {
+    use crate::download_ask::Answer;
     let gate = crate::download_ask::Gate::default();
     let now = std::time::Instant::now();
     let (web, notes) = ("geo:0,0?q=1%20Main%20St", "notes-app://new");
-    let opens = |link: &str| may_open(&gate, &external_url(link).unwrap(), now);
-    assert!(opens(web) && !opens(notes));
+    let asked = std::cell::Cell::new(0);
+    let opens = |link: &str, answer: Answer| {
+        let ask = |_| {
+            asked.set(asked.get() + 1);
+            answer
+        };
+        may_open(&gate, &external_url(link).unwrap(), now, "a", ask)
+    };
+    assert!(opens(web, Answer::NotAsked) && asked.get() == 0);
+    // as with a screen reader, whose tap the phone does not tell
+    assert!(opens(notes, Answer::Yes) && asked.get() == 1);
+    assert!(!opens(notes, Answer::NotAsked));
+    assert!(!opens(notes, Answer::No));
+    let before = asked.get();
     gate.tapped(now);
-    assert!(opens(web), "takes no tap");
-    assert!(opens(notes));
-    assert!(!opens(notes), "a tap opens one");
+    assert!(opens(web, Answer::NotAsked), "takes no tap");
+    assert!(
+        opens(notes, Answer::NotAsked) && asked.get() == before,
+        "a tap needs no question"
+    );
+    assert!(!opens(notes, Answer::NotAsked), "a tap opens one");
 }
 
 #[test]

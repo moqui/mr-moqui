@@ -918,22 +918,53 @@ pub(crate) fn contact_numbers(numbers: &[String]) -> Vec<String> {
     out
 }
 
+/// The most of a link that the question before it opens shows.
+const LINK_SHOWN: usize = 300;
+
 /// Open `url` outside the app: http and https on the web, mailto, tel, sip and geo, or another app's own scheme, which
-/// follows a tap of the person's ([`may_open`]). An error when no app on the phone opens it, so the page can offer another
-/// way.
-#[tauri::command(async)]
-pub(crate) fn open_external(url: String) -> Result<(), String> {
+/// follows a tap of the person's or is asked about ([`may_open`]). An error when the person says no or no app on the phone
+/// opens it, so the page can offer another way. On Tauri's blocking pool, as the question waits for its answer.
+#[tauri::command]
+pub(crate) async fn open_external(url: String) -> Result<(), String> {
     let url = external_url(&url)?;
-    if !may_open(crate::download_ask::gate(), &url, std::time::Instant::now()) {
-        return Err("Another app opens from a tap only".to_string());
-    }
-    crate::try_open_externally(&url)
+    let now = std::time::Instant::now();
+    moqui_client_tauri::commands::blocking(move || {
+        let server = crate::native::host()
+            .and_then(|host| host.page.app_server())
+            .unwrap_or_default();
+        let ask = |page| ask_link(&clip(url.as_str(), LINK_SHOWN), &server, page);
+        if !may_open(crate::download_ask::gate(), &url, now, &server, ask) {
+            return Err("The link to another app was not opened".to_string());
+        }
+        crate::try_open_externally(&url)
+    })
+    .await
 }
 
-/// Whether `url` may open now: the web, mail, phone, call and map links always, another app's own scheme once for a tap of
-/// the person's shortly before, which the native code says (`gate`).
-pub(crate) fn may_open(gate: &crate::download_ask::Gate, url: &Url, now: std::time::Instant) -> bool {
-    !app_scheme(url.scheme()) || gate.take_tap(gate.began(now))
+/// Whether `url`, which a page of `server` gives, may open: the web, mail, phone, call and map links always, another app's
+/// own scheme once for a tap of the person's shortly before `now`, which the native code says (`gate`), else by the answer
+/// to `ask`, as a download ([`crate::download_ask::Gate::allows`]).
+pub(crate) fn may_open(
+    gate: &crate::download_ask::Gate,
+    url: &Url,
+    now: std::time::Instant,
+    server: &str,
+    ask: impl FnOnce(u64) -> crate::download_ask::Answer,
+) -> bool {
+    !app_scheme(url.scheme()) || gate.allows(gate.began(now), server, ask)
+}
+
+/// Ask the person whether `link`, of a page of `server`, opens in another app, in the app's own dialog.
+fn ask_link(link: &str, server: &str, page: u64) -> crate::download_ask::Answer {
+    #[cfg(target_os = "android")]
+    return crate::android::link_ask(link, server, page)
+        .inspect_err(|err| log::error!("The question before a link did not show: {err}"))
+        .unwrap_or(crate::download_ask::Answer::NotAsked);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (link, server, page);
+        crate::download_ask::Answer::NotAsked
+    }
 }
 
 /// Share plain text and/or a URL through Android's native share sheet (excluding this app).

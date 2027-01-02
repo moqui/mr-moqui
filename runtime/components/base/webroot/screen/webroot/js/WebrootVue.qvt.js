@@ -1215,7 +1215,10 @@
         if (!text) return;
         if (moqui.isExternalLink(text)) {
             moqui.askOutside(text, () => {
-                if (root.moquiDesktop && root.moquiDesktop.openExternal) Promise.resolve(root.moquiDesktop.openExternal(text)).catch((err) => console.info("The link was not opened", err));
+                if (root.moquiDesktop && root.moquiDesktop.openExternal) Promise.resolve(root.moquiDesktop.openExternal(text)).catch((err) => {
+                    console.info("The link was not opened", err);
+                    notify(Object.assign({}, moqui.notifyOptsInfo, { message: moqui.t("The link was not opened.") }));
+                });
                 else if (root.open) root.open(text, "_blank", "noopener");
             });
             return;

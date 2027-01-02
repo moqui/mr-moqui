@@ -17,8 +17,8 @@
 //! at a time: a second waits for the first's answer, and after a no the page's others are refused, and those of the pages
 //! of its server that load after it with no tap of the person's.
 //!
-//! Another app's own link (`commands::open_external`) and a location share extended in the page take a tap by the same
-//! rule, with no question.
+//! Another app's own link (`commands::open_external`) goes by the same rule and has its own question, one with the
+//! downloads'. A location share extended in the page takes a tap too, with no question here.
 //!
 //! The tap is the native code's word (`MainActivity.dispatchTouchEvent`), never the page's: a page's script can call the
 //! commands itself with any argument.
@@ -117,7 +117,7 @@ impl Gate {
         take(&mut moqui_lib::sync::lock(&self.state), began)
     }
 
-    /// Whether the download of a page of `server` may be saved: by its tap, else by the answer to `ask`, which is given
+    /// Whether the download of a page of `server` may be saved, or its link to another app opened: by its tap, else by the answer to `ask`, which is given
     /// the page's number. Waits while another's question is open, so never on the main thread.
     pub(crate) fn allows(&self, began: Began, server: &str, ask: impl FnOnce(u64) -> Answer) -> bool {
         let mut state = moqui_lib::sync::lock(&self.state);

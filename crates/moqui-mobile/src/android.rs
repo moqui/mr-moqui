@@ -1542,11 +1542,40 @@ pub(crate) fn download_ask(name: &str, kind: &str, server: &str, page: u64) -> R
             .l()?;
         env.cast_local::<jni::objects::JString>(answer)?.try_to_string(env)
     })?;
-    Ok(match answer.as_str() {
+    Ok(answer_of(&answer))
+}
+
+/// Whether the person wants `link` of a page of the server `server`, which followed no tap of theirs, opened in another app
+/// (`DownloadQuestion.askLink`), for the page numbered `page`. Waits for the answer, so never on the main thread.
+pub(crate) fn link_ask(link: &str, server: &str, page: u64) -> Result<Answer, String> {
+    let answer = with_context(|env, app| {
+        let class = app_class(env, app, jni_str!("org.moqui.mobile.DownloadQuestion"))?;
+        let (link, server) = (env.new_string(link)?, env.new_string(server)?);
+        let answer = env
+            .call_static_method(
+                &class,
+                jni_str!("askLink"),
+                jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;"),
+                &[
+                    JValue::Object(app),
+                    JValue::Object(&link),
+                    JValue::Object(&server),
+                    JValue::Long(page.cast_signed()),
+                ],
+            )?
+            .l()?;
+        env.cast_local::<jni::objects::JString>(answer)?.try_to_string(env)
+    })?;
+    Ok(answer_of(&answer))
+}
+
+/// The answer as `DownloadQuestion` says it.
+fn answer_of(said: &str) -> Answer {
+    match said {
         "yes" => Answer::Yes,
         "no" => Answer::No,
         _ => Answer::NotAsked,
-    })
+    }
 }
 
 /// The page numbered `page` is the one shown now: a question of the one before goes (`DownloadQuestion.page`).

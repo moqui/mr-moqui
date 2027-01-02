@@ -1154,9 +1154,10 @@ A server page has six more members on `moquiDesktop` (`src/bridge.js`), checked 
   (`audio/*`, `video/*`, an HLS or DASH list), and an answer that is not a success comes back as its status with no
   body. It relays at most 4 ranges at once, and one more waits up to 5 s.
 - `openExternal(url)` also opens another app's own scheme (letters, digits, `+` and `-`, as `notes-app:`), never the
-  phone's files, scripts or intents, and only after a tap of the person's in the page (within ten seconds, one link a
-  tap, a tap that allowed a download not again). Its promise rejects without one, and when no app on the phone opens the
-  link, so the page can offer another way.
+  phone's files, scripts or intents: after a tap of the person's in the page (within ten seconds, one link a tap, a tap
+  that allowed a download not again), else, as with a screen reader, when they say yes in the app's own dialog, which
+  shows the server and the link and goes by the rules of a [download's](#downloads). Its promise rejects when the link is
+  not opened, and when no app on the phone opens it, so the page can offer another way.
 - `share({title, text, url})` opens Android's share sheet with the text and the URL (the URL once, when the text does
   not have it already), without the app itself in the list; its promise rejects when all three are empty.
 - `openLinkSettings()` opens the app's "Open by default" settings (Android 12 and later; the app's details before),

@@ -183,6 +183,10 @@
     <string name="download_ask_text">A page of %1$s wants to save this file on the phone. The app cannot tell that you asked for it.\n\n%2$s</string>
     <string name="download_ask_save">Save</string>
     <string name="download_ask_no">Don\'t save</string>
+    <string name="link_ask_title">Open another app?</string>
+    <string name="link_ask_text">A page of %1$s wants to open this link in another app. The app cannot tell that you asked for it.\n\n%2$s</string>
+    <string name="link_ask_open">Open</string>
+    <string name="link_ask_no">Don\'t open</string>
     <string name="download_failed">%1$s was not saved on this phone</string>
     <!-- a call over before its Answer was allowed the camera or the microphone (IncomingCallActivity.kt) -->
     <string name="call_over">The call ended before it was answered.</string>

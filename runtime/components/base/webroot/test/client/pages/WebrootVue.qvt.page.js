@@ -553,7 +553,7 @@ test("a message list notifies once for each item and says whether it did", () =>
     delete moqui.webrootVue;
 });
 
-test("a message info with a link notifies with a button that follows it: an app link in the shell, an external one in a window", () => {
+test("a message info with a link notifies with a button that follows it: an app link in the shell, an external one in a window", async () => {
     const seen = [];
     const history = [];
     const went = [];
@@ -586,8 +586,16 @@ test("a message info with a link notifies with a button that follows it: an app 
         assert.deepEqual(opened.length, 1, JSON.stringify(opened));
         assert.deepEqual(went.length, 3, JSON.stringify(went));
         assert.equal(moqui.followableLink("tel:+15551234"), "tel:+15551234");
+        // an app around the page opens an external link; one it does not open is said, as the person may not see why
+        globalThis.moquiDesktop = { openExternal: (url) => (url === "tel:+15551234" ? Promise.reject(new Error("no")) : Promise.resolve()) };
+        seen.length = 0;
+        moqui.openLink("https://example.com/a");
+        moqui.openLink("tel:+15551234");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.deepEqual(seen.map((o) => o.message), ["The link was not opened."]);
         for (const link of ["java\nscript:alert(1)", "/apps\t/x", "/apps/x\n", "https://example.com/\u0085"]) assert.equal(moqui.followableLink(link), null);
     } finally {
+        delete globalThis.moquiDesktop;
         delete moqui.webrootVue;
         globalThis.open = savedOpen;
     }
