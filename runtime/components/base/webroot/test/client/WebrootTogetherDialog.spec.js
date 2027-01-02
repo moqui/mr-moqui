@@ -4,16 +4,18 @@
 // and the window or bar it opens, can be pressed there, cover no button of the dialog, and go back under when it closes.
 spec({ server: false, timeout: 60 })
 const PAGES = "/files/component/webroot/test/client/pages/"
-function over(width) {
+// foot: the height of the player's bar
+function over(width, foot = 0) {
     const page = browser.newPage({ viewport: { width, height: 800 }, settleAfterAction: false })
     page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
         <link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body></body></html>`)
     for (const script of ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootFloats.js",
         "/js/WebrootWatch.js", "/js/WebrootTogether.js", "/js/WebrootVue.qvt.js", PAGES + "settled.js", PAGES + "WebrootTogether.room.js"]) page.addScript(script)
-    const out = page.evaluate(async () => {
+    const out = page.evaluate(async (foot) => {
+        document.body.style.setProperty("--m-foot", foot + "px")
         const Dialog = Vue.createApp({
             template: `<m-container-dialog ref="dialog" title="Edit the order"><div style="height:1500px">A long form</div>
-                <q-btn id="last">Update</q-btn></m-container-dialog>`
+                <q-btn id="last" class="full-width">Update</q-btn></m-container-dialog>`
         })
         Dialog.use(Quasar, { plugins: moqui.qvt.quasarPlugins(Quasar) })
         Dialog.config.globalProperties.moqui = moqui;
@@ -26,12 +28,13 @@ function over(width) {
         const box = (el) => el.getBoundingClientRect()
         // whether a press in the middle of it is one on it
         const onTop = (el) => { const { left, top, width, height } = box(el); return el.contains(document.elementFromPoint(left + width / 2, top + height / 2)) }
+        const apart = (a, b) => a.bottom <= b.top || b.bottom <= a.top || a.right <= b.left || b.right <= a.left
         dialog.show()
         await until("the dialog", () => $("#last"))
         await until("it has opened", () => !document.querySelector(".q-transition--scale-enter-active, .q-dialog__inner .q-transition--fade-enter-active"))
         $("#last").scrollIntoView({ block: "end" })
         await settle()
-        const found = { chip: onTop(button("people")), last: onTop($("#last")), clear: box($("#last")).bottom <= box(button("people")).top || box($("#last")).right <= box(button("people")).left }
+        const found = { chip: onTop(button("people")), last: onTop($("#last")), clear: apart(box($("#last")), box(button("people"))) }
         await press("people")
         const join = await until("Edit together", () => button("together"))
         await sleep(50)
@@ -50,15 +53,16 @@ function over(width) {
         await settle()
         found.under = !$(".m-watch-chips").classList.contains("m-watch-chips--over")
         return found
-    })
+    }, foot)
     page.close()
     return out
 }
 feature("who else is here is reached over a dialog, and covers none of its buttons", {
     when() {
-        return { wide: over(1080), phone: over(375) }
+        return { wide: over(1080), phone: over(375), playing: over(375, 72) }
     },
-    then({ wide, phone }) {
+    then({ wide, phone, playing }) {
+        playing == phone
         wide.floats === true
         phone.floats === false
         wide.chip === true
