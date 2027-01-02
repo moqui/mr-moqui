@@ -339,6 +339,34 @@ fn text_of(value: Option<&Value>) -> String {
     }
 }
 
+/// `value` percent-encoded as one value of an address.
+fn encoded(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+/// The address `open` with each `{name}` replaced by the row's value of that name, encoded as one value of the address. An
+/// `open` that is one `{name}` alone is the whole address the row gives (a step's `{_open}`), as it is.
+fn row_address(open: &str, row: &Value) -> String {
+    let mut url = open.to_string();
+    for (name, value) in row.as_object().into_iter().flatten() {
+        let (slot, value) = (format!("{{{name}}}"), text_of(Some(value)));
+        if open == slot {
+            return value;
+        }
+        url = url.replace(&slot, &encoded(&value));
+    }
+    url
+}
+
 /// The list under `key` of the data, else of the props, else the data itself when it is a list.
 fn list<'a>(props: &'a Value, state: &'a ComponentState, key: &str) -> Vec<&'a Value> {
     let from = |value: &'a Value| value.get(key).and_then(Value::as_array);

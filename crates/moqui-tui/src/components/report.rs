@@ -1,6 +1,6 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 //! Reporting twins consume the same authorized columnar frames as the browser and exports.
-use super::{fit, prop, source_of, text_of, waiting, Act, Component, ComponentState, Line, Span};
+use super::{encoded, fit, prop, source_of, text_of, waiting, Act, Component, ComponentState, Line, Span};
 use crate::{
     keys::{Key, KeyPress},
     theme::Role,
@@ -855,18 +855,6 @@ impl Component for ReportPanel {
     }
 }
 
-fn encoded(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
-                char::from(byte).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
-}
 fn all_dashboard_entries(data: &Value) -> Vec<(String, &Value)> {
     if let Some(panels) = data["dashboard"]["panels"].as_object() {
         panels.iter().map(|(id, panel)| (id.clone(), panel)).collect()

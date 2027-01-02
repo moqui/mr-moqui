@@ -25,7 +25,10 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::{fit, list, prop, role_of_color, source_of, text_of, waiting, Act, Component, ComponentState, Line, Span};
+use super::{
+    encoded, fit, list, prop, role_of_color, row_address, source_of, text_of, waiting, Act, Component, ComponentState,
+    Line, Span,
+};
 use crate::keys::{Key, KeyPress};
 use crate::theme::Role;
 
@@ -290,14 +293,9 @@ impl Component for Board {
                 if open.is_empty() {
                     return Some(vec![Act::Message(card.title.clone())]);
                 }
-                let mut url = open.replace("{id}", &card.id);
                 // Any other `{name}` is the row's value.
-                if let Some(row) = card.row.as_object() {
-                    for (name, value) in row {
-                        url = url.replace(&format!("{{{name}}}"), &text_of(Some(value)));
-                    }
-                }
-                return Some(vec![Act::Follow(url)]);
+                let url = open.replace("{id}", &encoded(&card.id));
+                return Some(vec![Act::Follow(row_address(&url, card.row))]);
             }
             _ => return None,
         }
@@ -369,6 +367,15 @@ mod tests {
         assert_eq!(
             Board.key(&props(), &mut state, &press(Key::Enter), false),
             Some(vec![Act::Follow("../Detail?id=O3".to_string())])
+        );
+        // An id or a row's value is one value of the address, whatever is in it.
+        let named = serde_json::json!({"groups": [{"id": "a"}], "groupOf": "group", "open": "../Detail?id={id}&name={title}",
+            "rows": [{"id": "A&B=1", "title": "50% off?", "group": "a"}]});
+        assert_eq!(
+            Board.key(&named, &mut ComponentState::default(), &press(Key::Enter), false),
+            Some(vec![Act::Follow(
+                "../Detail?id=A%26B%3D1&name=50%25%20off%3F".to_string()
+            )])
         );
         // Past the last card the key is the screen's.
         state.at = 2;

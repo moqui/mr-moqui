@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::{fit, list, prop, text_of, Act, Component, ComponentState, Line, Span};
+use super::{fit, list, prop, row_address, text_of, Act, Component, ComponentState, Line, Span};
 use crate::keys::{Key, KeyPress};
 use crate::theme::Role;
 
@@ -408,10 +408,7 @@ impl Component for Lanes {
             }
             Key::Enter => {
                 let row = &read.rows[current];
-                let mut url = prop(props, "open", "").to_string();
-                for (name, value) in row.value.as_object().into_iter().flatten() {
-                    url = url.replace(&format!("{{{name}}}"), &text_of(Some(value)));
-                }
+                let url = row_address(prop(props, "open", ""), row.value);
                 if url.is_empty() {
                     return Some(vec![Act::Message(row.title.clone())]);
                 }

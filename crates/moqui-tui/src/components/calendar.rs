@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use jiff::civil::Date;
 use serde_json::Value;
 
-use super::{fit, list, prop, source_of, text_of, waiting, Act, Component, ComponentState, Line, Span};
+use super::{encoded, fit, list, prop, source_of, text_of, waiting, Act, Component, ComponentState, Line, Span};
 use crate::keys::{Key, KeyPress};
 use crate::theme::Role;
 
@@ -238,7 +238,7 @@ impl Component for Calendar {
                 if open.is_empty() {
                     return Some(vec![Act::Message(format!("{} {}", event.start, event.title))]);
                 }
-                return Some(vec![Act::Follow(open.replace("{id}", &event.id))]);
+                return Some(vec![Act::Follow(open.replace("{id}", &encoded(&event.id)))]);
             }
             _ => return None,
         }
@@ -279,6 +279,17 @@ mod tests {
         assert!(lines[0].contains("October 2026"));
         assert_eq!(lines[1], "Fri 02 Oct");
         assert!(lines[2].contains("14:00–15:00") && lines[2].contains("Call Acme") && lines[2].ends_with("call"));
+        let open = serde_json::json!({"source": "events", "open": "../Event?id={id}", "events": [
+            {"id": "a&b", "title": "Call", "start": "2026-10-02 14:00"}]});
+        assert_eq!(
+            Calendar.key(
+                &open,
+                &mut ComponentState::default(),
+                &KeyPress::plain(Key::Enter),
+                false
+            ),
+            Some(vec![Act::Follow("../Event?id=a%26b".to_string())])
+        );
         let grid: Vec<String> = Calendar.lines(&props, &state, 60, true).iter().map(line_text).collect();
         assert!(grid.iter().any(|line| line.contains("2•1")), "{grid:?}");
         let acts = Calendar.key(&props, &mut state, &KeyPress::plain(Key::PageDown), false);
