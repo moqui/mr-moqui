@@ -405,6 +405,16 @@ fn job_base(factory: &ExecutionContextFactory) -> std::path::PathBuf {
     factory.runtime_dir().join("tmp").join("media")
 }
 
+/// The caller's turn for `source`, in the queue and where another request makes what it asks for.
+fn turn_of(settings: &MediaSettings, source: &MediaSource) -> pool::Turn {
+    let wait = source.queue_wait_seconds.unwrap_or(types::QUEUE_WAIT_SECONDS);
+    pool::Turn {
+        wait: Duration::from_secs(wait).min(settings.job_timeout),
+        // the callers with no user, a public page's previews among them, share as one user does
+        who: Some(moqui_core::user::current_user_id().ok().flatten().unwrap_or_default()),
+    }
+}
+
 /// The jobs of `pool` for `source`, with the settings' limits and the caller's queue wait.
 fn jobs_of<'a>(
     pool: &'a Pool,
@@ -412,14 +422,13 @@ fn jobs_of<'a>(
     settings: &MediaSettings,
     source: &MediaSource,
 ) -> jobs::Jobs<'a> {
-    let wait = source.queue_wait_seconds.unwrap_or(types::QUEUE_WAIT_SECONDS);
+    let turn = turn_of(settings, source);
     jobs::Jobs {
         pool,
         base,
         max_input: settings.max_input_bytes(),
-        queue_wait: Duration::from_secs(wait).min(settings.job_timeout),
-        // the callers with no user, a public page's previews among them, share as one user does
-        who: Some(moqui_core::user::current_user_id().ok().flatten().unwrap_or_default()),
+        queue_wait: turn.wait,
+        who: turn.who,
         max_output: None,
         room: 0,
         progress: None,
@@ -456,6 +465,7 @@ pub fn probe(factory: &ExecutionContextFactory, source: &MediaSource) -> Result<
                 &probe_cache::base(&settings.variant_location, &key, &version, probe_cache::WHAT),
                 &store,
                 &probe_cache::scratch(&scratch_dir, "probe"),
+                turn_of(&settings, source),
                 || {
                     let pool = ready_pool(factory, &settings)?;
                     let input = resources::source_of_version(factory, source, &version)?;
@@ -570,9 +580,12 @@ pub fn thumbnail(
     let base = variant_base(&settings.variant_location, &variant_key(&name_key(), &version, &what));
     let store = ResourceStore { factory };
     let mut made_info = None;
-    let (got, location) = media()
-        .variants
-        .get_or_make(&base, &picture_extensions(asked), &store, || {
+    let (got, location) = media().variants.get_or_make(
+        &base,
+        &picture_extensions(asked),
+        &store,
+        turn_of(&settings, source),
+        || {
             let pool = ready_pool(factory, &settings)?;
             if format == ImageFormat::Webp && !encodes_webp(&pool) {
                 return Err(no_webp());
@@ -589,7 +602,8 @@ pub fn thumbnail(
             )?;
             made_info = Some(thumbnailed);
             Ok(extension)
-        })?;
+        },
+    )?;
     Ok(StoredMedia {
         content_type: jobs::content_type_of(extension_of(&location)).to_string(),
         location,
@@ -898,7 +912,8 @@ pub fn variant(
     let (preset, params, base, extensions) = (&plan.preset, &plan.params, &plan.base, &plan.extensions);
     let store = ResourceStore { factory };
     let mut made_info = None;
-    let (got, location) = media().variants.get_or_make(base, extensions, &store, || {
+    let turn = turn_of(&settings, source);
+    let (got, location) = media().variants.get_or_make(base, extensions, &store, turn, || {
         // a file the helper could not read, or a preset it cannot make, is answered so again for a while
         probe_cache::marked(
             &store,
@@ -1093,12 +1108,19 @@ pub fn peaks(factory: &ExecutionContextFactory, source: &MediaSource, count: u32
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));
-    let (peaks, duration_ms, made) = variant::peaks_cached(&media().variants, &base, &store, &scratch, || {
-        let pool = ready_pool(factory, &settings)?;
-        let input = resources::source_of_version(factory, source, &version)?;
-        let job_base = job_base(factory);
-        jobs_of(&pool, &job_base, &settings, source).waveform(input, count)
-    })?;
+    let (peaks, duration_ms, made) = variant::peaks_cached(
+        &media().variants,
+        &base,
+        &store,
+        &scratch,
+        turn_of(&settings, source),
+        || {
+            let pool = ready_pool(factory, &settings)?;
+            let input = resources::source_of_version(factory, source, &version)?;
+            let job_base = job_base(factory);
+            jobs_of(&pool, &job_base, &settings, source).waveform(input, count)
+        },
+    )?;
     Ok(PeaksResult {
         peaks,
         duration_ms,

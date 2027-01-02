@@ -279,7 +279,8 @@ with its settings on the conf's `media` element ([Run-Deploy](../Run-Deploy.md#s
   HMAC-SHA-256, keyed from the server's own secret, of the source's location, its version (the version name, else its
   size and time) and what was made. A caller with authorization disabled may say the content instead (`define#KnownContent`:
   `contentName`, while the source has `contentTag`): then the variant is of that name wherever the file is, equal files share it, and
-  a job first compares what it opened with `quickTag`. A new version gets a new variant; requests for one being made share its job. A
+  a job first compares what it opened with `quickTag`. A new version gets a new variant; requests for one being made share its job: each
+  waits for it at most its `queueWaitSeconds`, 16 of one user's at once, and is `busy` past either. A
   variant is written under a temporary name (`.part-`) in its folder and renamed into place, so a reader never takes a
   half-written one. A WebP thumbnail is refused (`unsupported`) before any job when the helper's encoders have no
   WebP, as the shipped builds have none.

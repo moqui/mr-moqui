@@ -103,7 +103,7 @@ pub(crate) struct PoolConfig {
 
 /// The callers of one user who wait outside the queue at most, each with its request's thread; the next is refused
 /// [`JobError::Busy`].
-const MOST_OUTSIDE_OF_USER: usize = 16;
+pub(crate) const MOST_OUTSIDE_OF_USER: usize = 16;
 
 /// A caller's turn in the queue: how long it waits at most, and whom it is for (a user, or an empty id where no one is
 /// signed in), whose callers together take at most half of the queue, so others are let in beside them: the rest of

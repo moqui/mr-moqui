@@ -389,7 +389,7 @@ impl Making {
         };
         let made = super::media()
             .variants
-            .get_or_make(base, &self.place.extensions, &store, marked);
+            .get_or_make(base, &self.place.extensions, &store, LONGEST, marked);
         made.map(|_| ())
     }
 

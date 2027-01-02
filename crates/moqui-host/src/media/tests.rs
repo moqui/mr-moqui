@@ -33,7 +33,7 @@ use moqui_media::proto::{
 use super::jobdir::{JobDir, JobFiles};
 use super::jobs::{Jobs, SourceInput};
 use super::memory::ResidentMemory;
-use super::pool::{Availability, Held, JobError, Pool, PoolConfig};
+use super::pool::{Availability, Held, JobError, Pool, PoolConfig, Turn, MOST_OUTSIDE_OF_USER};
 use super::services::readiness_of;
 use super::settings::{admin_presets, MediaSettings};
 use super::variant::{variant_base, variant_key, Got, SourceVersion, VariantStore, Variants};
@@ -1126,7 +1126,7 @@ fn peaks_are_made_once_for_a_version_and_its_count_then_kept() {
             &variant_key(b"key", &version, &format!("peaks\n{count}")),
         );
         let local = scratch.path().join(format!("peaks-{count}.json"));
-        super::variant::peaks_cached(&variants, &base, &store, &local, || {
+        super::variant::peaks_cached(&variants, &base, &store, &local, WAIT, || {
             jobs(&pool, &self::base(&scratch)).waveform(input_of(&source), count)
         })
         .unwrap()
@@ -1189,7 +1189,7 @@ fn a_variant_is_made_once_for_a_version_and_a_new_version_gets_a_new_one() {
             "test://variants/",
             &variant_key(b"key", &version, "variant\nweb-video\n{}"),
         );
-        let made = variants.get_or_make(&base, &["webm", "mp4"], &store, || {
+        let made = variants.get_or_make(&base, &["webm", "mp4"], &store, WAIT, || {
             jobs(&pool, &self::base(&scratch))
                 .transcode(
                     input_of(&source),
@@ -1224,7 +1224,7 @@ fn a_variant_is_made_once_for_a_version_and_a_new_version_gets_a_new_one() {
     std::thread::scope(|scope| {
         for _ in 0..2 {
             scope.spawn(|| {
-                let made = shared.get_or_make("test://variants/once", &["webm"], &store, || {
+                let made = shared.get_or_make("test://variants/once", &["webm"], &store, WAIT, || {
                     calls.fetch_add(1, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(200));
                     std::fs::create_dir_all(store.dir.join("variants")).unwrap();
@@ -1245,14 +1245,68 @@ fn a_variant_is_made_once_for_a_version_and_a_new_version_gets_a_new_one() {
         "{outcomes:?}"
     );
     // a failure is answered to each and nothing is kept, so the next request tries again
-    let failed = shared.get_or_make("test://variants/fails", &["webm"], &store, || {
+    let failed = shared.get_or_make("test://variants/fails", &["webm"], &store, WAIT, || {
         Err(JobError::Failed("no".to_string()))
     });
     assert_eq!(failed, Err(JobError::Failed("no".to_string())));
     assert_eq!(
-        shared.get_or_make("test://variants/fails", &["webm"], &store, || Ok("webm".to_string())),
+        shared.get_or_make("test://variants/fails", &["webm"], &store, WAIT, || Ok(
+            "webm".to_string()
+        )),
         Ok((Got::Made, "test://variants/fails.webm".to_string()))
     );
+}
+
+/// A request waits for a variant that another makes as long as its turn says, and so many of one user's at once; the next
+/// of theirs is busy, and another user's waits.
+#[test]
+fn the_waits_for_a_variant_are_limited_by_time_and_by_user() {
+    let scratch = Scratch::new("variant-waits");
+    let store = DirStore {
+        dir: scratch.path().join("variants"),
+        puts: AtomicU32::new(0),
+    };
+    let variants = Variants::default();
+    let base = "test://variants/long";
+    let ask = |who: &str, wait: Duration| {
+        let turn = Turn {
+            wait,
+            who: Some(who.to_string()),
+        };
+        variants.get_or_make(base, &["webm"], &store, turn, || panic!("it is being made"))
+    };
+    let (finish, finished) = std::sync::mpsc::channel::<()>();
+    let (variants, store, ask) = (&variants, &store, &ask);
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let made = variants.get_or_make(base, &["webm"], store, WAIT, || {
+                let _ = finished.recv();
+                Ok("webm".to_string())
+            });
+            assert_eq!(made.unwrap().0, Got::Made);
+        });
+        let until = |what: &dyn Fn() -> bool| {
+            let most = Instant::now() + WAIT;
+            while !what() && Instant::now() < most {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(what());
+        };
+        until(&|| variants.making(base));
+        assert_eq!(ask("one", Duration::from_millis(20)), Err(JobError::Busy));
+        assert_eq!(variants.waiting_of("one"), 0);
+        let wait = |who: &'static str| scope.spawn(move || ask(who, Duration::from_secs(60)).map(|(got, _)| got));
+        let mut waits: Vec<_> = (0..MOST_OUTSIDE_OF_USER).map(|_| wait("one")).collect();
+        until(&|| variants.waiting_of("one") == MOST_OUTSIDE_OF_USER);
+        assert_eq!(ask("one", WAIT), Err(JobError::Busy));
+        waits.push(wait("two"));
+        until(&|| variants.waiting_of("two") == 1);
+        finish.send(()).unwrap();
+        for wait in waits {
+            assert_eq!(wait.join().unwrap(), Ok(Got::Shared));
+        }
+    });
+    assert_eq!(variants.waiting_of("one"), 0);
 }
 
 #[test]

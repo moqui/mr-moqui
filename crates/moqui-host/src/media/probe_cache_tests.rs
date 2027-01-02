@@ -38,6 +38,9 @@ use super::{
     FAILED_FOR,
 };
 
+/// How long a request waits at most.
+const WAIT: Duration = Duration::from_secs(5);
+
 fn input_of(path: &Path) -> SourceInput {
     SourceInput::file(path).unwrap()
 }
@@ -175,6 +178,7 @@ fn a_probe_is_kept_by_version_and_requests_at_once_share_one_job() {
             base,
             &store,
             &scratch.0.join(format!("scratch-{n}.json")),
+            WAIT,
             || {
                 jobs(&pool, &job_base)
                     .probe_told(input_of(&source))
@@ -218,6 +222,7 @@ fn a_probe_is_kept_by_version_and_requests_at_once_share_one_job() {
         "test://variants/cd/other",
         &store,
         &scratch.0.join("s.json"),
+        WAIT,
         || Err(JobError::Busy),
         || true,
     );
@@ -241,6 +246,7 @@ fn a_read_tool_of_an_agent_is_answered_and_keeps_nothing() {
             base,
             &store,
             &scratch.0.join("s.json"),
+            WAIT,
             || Ok((probed(), true)),
             || true,
         )
@@ -288,6 +294,7 @@ fn a_probe_of_an_older_helper_is_made_again_by_a_newer_one() {
             "test://variants/ab/older",
             &store,
             &scratch.0.join("s.json"),
+            WAIT,
             || {
                 jobs(&pool, &job_base)
                     .probe_told(input_of(&source))

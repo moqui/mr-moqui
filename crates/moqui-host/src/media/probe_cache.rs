@@ -60,7 +60,7 @@ mod with_media {
 
     use moqui_core::entity::fence;
 
-    use super::super::pool::JobError;
+    use super::super::pool::{JobError, Turn};
     use super::super::variant::{variant_base, variant_key, Got, SourceVersion, VariantStore, Variants};
     use super::super::ProbeResult;
 
@@ -264,6 +264,7 @@ mod with_media {
         base: &str,
         store: &dyn VariantStore,
         scratch: &Path,
+        turn: impl Into<Turn>,
         probe: impl Fn() -> Result<(ProbeResult, bool), JobError>,
         tells_more: impl FnOnce() -> bool,
     ) -> Result<(ProbeResult, bool), JobError> {
@@ -281,7 +282,7 @@ mod with_media {
             put_bytes(store, &format!("{base}.json"), scratch, &encode(&probed, whole))?;
             Ok(probed)
         };
-        let (got, location) = variants.get_or_make(base, &["json"], store, || {
+        let (got, location) = variants.get_or_make(base, &["json"], store, turn, || {
             made = Some(make()?);
             Ok("json".to_string())
         })?;
