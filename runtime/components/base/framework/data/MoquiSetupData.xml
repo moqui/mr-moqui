@@ -237,7 +237,7 @@ along with this software (see the LICENSE.md file). If not, see
          A database loaded with the old cron 0 0 6 * * ? keeps that row until it is updated; startup does not rewrite it. -->
     <moqui.service.job.ServiceJob jobName="send_NotificationDigests_daily" description="Send each user's notification digest at their hour"
             serviceName="org.moqui.ui.NotificationServices.send#NotificationDigests" cronExpression="0 0 * * * ?" paused="N">
-        <parameters parameterName="hours" parameterValue="24"/>
+        <parameters parameterName="hours" parameterValue="72"/>
     </moqui.service.job.ServiceJob>
     <!-- The mail client (org.moqui.mail.EmailClientServices): scheduled sends and undo-send holds that are due, and
          snoozed mail whose time has come. Each message is on its own; one that fails is logged and the rest go on.

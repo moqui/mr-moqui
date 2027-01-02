@@ -103,6 +103,19 @@ if (first.fromDate == null) first = {fromDate: 5}
 new Date(first.fromDate)
 const shown = {text(member) { return new Date(member.fromDate) }}
 if (member) { new Date(member.fromDate) }
+let sent = ec.entity.find("app.Member").list()
+sent = sent.filter(row => new Date(row.fromDate) > now)
+let more = ec.entity.find("app.Member").list()
+if (cutoff) more = ec.entity.find("app.Member").condition({siteId}).list()
+new Date(more[0].fromDate)
+let late = null
+late = ec.entity.find("app.Member").one()
+new Date(late.fromDate)
+if (cutoff) { more = more.map(one => ({fromDate: 5}))
+    new Date(more[0].fromDate) }
+new Date(more[0].fromDate)
+var again = again || []
+new Date(again.fromDate)
 "#;
     let (findings, _) = lint_text("app/Spec.js", text, Source::Js, &model());
     assert!(findings.iter().all(|one| one.level == Level::Warning), "{findings:?}");
@@ -110,7 +123,7 @@ if (member) { new Date(member.fromDate) }
         .iter()
         .map(|one| format!("{} {}", one.key.replace("app/Spec.js ", ""), one.line))
         .collect();
-    let expected: Vec<String> = [2, 3, 9, 11, 12, 13, 14, 24, 31]
+    let expected: Vec<String> = [2, 3, 9, 11, 12, 13, 14, 24, 29, 31, 33, 36, 39, 42]
         .iter()
         .map(|line| format!("new-date-of-stored-time app.Member fromDate {line}"))
         .collect();

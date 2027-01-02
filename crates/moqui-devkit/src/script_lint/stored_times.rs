@@ -96,8 +96,8 @@ impl Names<'_> {
 
     /// The entity whose rows `bound` is.
     fn rows_of(&self, mut bound: Bound) -> Option<&find_maps::EntityShape> {
-        // each step goes to an earlier name
-        loop {
+        // each step goes to an earlier name, but for `var rows = rows || []`, which names itself
+        for _ in 0..16 {
             match bound {
                 Bound::Rows(index) => return self.rows.get(index).map(|rows| &rows.entity),
                 Bound::Other => return None,
@@ -107,6 +107,7 @@ impl Names<'_> {
                 }
             }
         }
+        None
     }
 }
 
@@ -137,12 +138,7 @@ fn bindings(masked: &[u8], rows: &[Rows]) -> Scoped<Bound> {
         let end = ends.get(&declaration.at).copied().unwrap_or(masked.len());
         match declaration.pattern {
             Pattern::Name(name) => {
-                let bound = value_at(masked, rows, declaration.value)
-                    .filter(|(_, after)| {
-                        let next = lex::skip_trivia(masked, *after);
-                        !matches!(masked.get(next), Some(b'.' | b'?' | b'(' | b'['))
-                    })
-                    .map_or(Bound::Other, |(bound, _)| bound);
+                let bound = bound_of(masked, rows, declaration.value);
                 entries.push((name, declaration.at, end, bound));
             }
             Pattern::Destructured(names) => {
@@ -193,30 +189,50 @@ fn bindings(masked: &[u8], rows: &[Rows]) -> Scoped<Bound> {
             entries.extend(arrow_parameters(masked, rows, at));
         }
     }
-    let assigned: Vec<Entry> = lex::identifiers(masked)
-        .filter(|(name, at)| is_assigned(masked, name, *at))
-        .filter_map(|(name, at)| {
-            // from there to the end of the name's own scope
-            let scopes = entries
-                .iter()
-                .filter(|(entry, from, end, _)| entry == name && *from < at && at < *end);
-            let (_, _, end, _) = scopes.max_by_key(|(_, from, _, _)| *from)?;
-            Some((name.to_string(), at, *end, Bound::Other))
-        })
+    let assigned: Vec<(&str, usize, usize)> = lex::identifiers(masked)
+        .filter_map(|(name, at)| Some((name, at, assigned_value(masked, name, at)?)))
         .collect();
-    entries.extend(assigned);
+    let positions: Vec<usize> = assigned.iter().map(|(_, at, _)| *at).collect();
+    let ends = find_maps::block_ends(masked, &positions);
+    for (name, at, value) in assigned {
+        // what is assigned is read before the name has it
+        let from = find_maps::statement_end(masked, value);
+        // to the end of its block, after which the name may be as it was
+        let end = ends.get(&at).copied().unwrap_or(masked.len());
+        entries.push((name.to_string(), from, end, bound_of(masked, rows, value)));
+    }
     Scoped { entries }
 }
 
-/// Whether the name at `at` is given another value there (`rows = ...`), not where it is declared.
-fn is_assigned(masked: &[u8], name: &str, at: usize) -> bool {
+/// Where the value is that the name at `at` is given by a statement of its own (`rows = ...`): not where it is declared, in
+/// an expression, or under an `if` or a loop with no block, after which the name may be as it was.
+fn assigned_value(masked: &[u8], name: &str, at: usize) -> Option<usize> {
     let equals = lex::skip_trivia(masked, at + name.len());
-    masked.get(equals) == Some(&b'=')
-        && !matches!(masked.get(equals + 1), Some(b'=' | b'>'))
-        && before(masked, at).is_none_or(|last| masked[last] != b'.')
-        && !["const", "let", "var"]
-            .iter()
-            .any(|keyword| find_maps::preceded_by(masked, at, keyword.as_bytes()))
+    if masked.get(equals) != Some(&b'=') || matches!(masked.get(equals + 1), Some(b'=' | b'>')) {
+        return None;
+    }
+    if let Some(last) = before(masked, at) {
+        let word = lex::ident_at(masked, name_start(masked, last)).map(|(word, _)| word);
+        let under = masked[last] == b')'
+            && opens(masked, last)
+                .and_then(|open| before(masked, open))
+                .and_then(|last| lex::ident_at(masked, name_start(masked, last)))
+                .is_some_and(|(word, _)| matches!(word, "if" | "for" | "while"));
+        if under || b".,(&|?:=[".contains(&masked[last]) || matches!(word, Some("const" | "let" | "var" | "else")) {
+            return None;
+        }
+    }
+    Some(lex::skip_trivia(masked, equals + 1))
+}
+
+/// What a name given the value at `value` is bound to.
+fn bound_of(masked: &[u8], rows: &[Rows], value: usize) -> Bound {
+    value_at(masked, rows, value)
+        .filter(|(_, after)| {
+            let next = lex::skip_trivia(masked, *after);
+            !matches!(masked.get(next), Some(b'.' | b'?' | b'(' | b'['))
+        })
+        .map_or(Bound::Other, |(bound, _)| bound)
 }
 
 type Entry = (String, usize, usize, Bound);

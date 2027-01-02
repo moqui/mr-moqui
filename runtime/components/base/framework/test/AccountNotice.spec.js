@@ -179,6 +179,8 @@ spec({
         setMail({template: {fromAddress: "", emailServerId: "SYSTEM", webHostName: ""}})
         remove("moqui.basic.email.EmailMessage", {fromUserId: ANN})
         remove("moqui.agent.AgentMcpOAuthClient", {mcpOAuthClientId: P + "MCP"})
+        // the mails kept of notices that could not be sent
+        for (const userId of PEOPLE) remove("moqui.basic.email.EmailMessage", {toUserId: userId})
         for (const userId of PEOPLE) for (const entity of [NOTICE, MAIL, HISTORY, "moqui.server.Visit", ACCOUNT]) remove(entity, {userId})
         ec.user.internalLoginUser("john.doe")
     }
