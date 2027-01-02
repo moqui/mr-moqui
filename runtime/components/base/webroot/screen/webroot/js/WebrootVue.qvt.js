@@ -4849,12 +4849,15 @@
                 }).finally(() => formSending(this, false));
             },
             submitRefused(err) {
+                const { shownOn } = (err && err.json) || {};
                 moqui.formAnswered(this, { ok: false, json: err && moqui.isPlainObject(err.json) ? err.json : null, status: err && err.status !== undefined ? err.status : 0 });
                 if (err && err.json) err = Object.assign({}, err, { json: moqui.placeFieldErrors(this, err.json) });
                 // it has taken back what it counted itself, and the page may be loading
                 moqui.handleAjaxError(err && err.status !== undefined ? err : { status: 0, error: err, text: "" });
                 if (this.mWizard) this.mWizard.stepRefused(this);
                 this.focusRefused();
+                // refused as somebody was first: the page behind shows that, and the form goes on from there (moqui.watch.sent)
+                if (shownOn) inPlace.shownOn(this.$root, shownOn);
             },
             // After a refusal the cursor goes to the field to be corrected, its text selected: the one with an error, else the
             // focus-field of a form that has one. A submit by Enter leaves the focus on the button (Quasar's own does), where what

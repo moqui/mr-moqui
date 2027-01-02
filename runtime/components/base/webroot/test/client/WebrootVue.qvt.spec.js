@@ -127,6 +127,12 @@ feature("quick-create success links wait for modal hide and refusals keep the dr
             }
             return drawn;
         }), [[true,true],[true,true]])
+        // So is the page behind a form that was refused as somebody was first, once the form has been told of its answer.
+        assert.deepEqual(page.evaluate(() => {
+            const order=[];moqui.inPlace.again=()=>order.push('drawn');moqui.formAnswered=()=>order.push('told');moqui.handleAjaxError=()=>order.push('said');
+            for(const json of [{errors:'Late',shownOn:['/apps/Today']},{errors:'Late'}])vm.$refs.noteForm.submitRefused({status:400,json});
+            return order;
+        }), ['told','said','drawn','told','said'])
     },
 })
 
