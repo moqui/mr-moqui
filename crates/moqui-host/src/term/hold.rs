@@ -158,7 +158,7 @@ pub(crate) fn make_dir(dir: &Path) -> io::Result<()> {
 
 /// Whether the peer of a connection to the socket runs as this holder's own user, from the kernel's credentials: a
 /// second check behind the directory's and the socket's modes, since a connection starts any program (SEC-FIL-66).
-fn peer_is_own_user(stream: &UnixStream) -> bool {
+pub(crate) fn peer_is_own_user(stream: &UnixStream) -> bool {
     stream
         .peer_cred()
         .is_ok_and(|cred| cred.uid() == rustix::process::geteuid().as_raw())

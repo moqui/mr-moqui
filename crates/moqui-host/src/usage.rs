@@ -390,8 +390,9 @@ its shell marks a prompt, its output is quiet for --quiet-ms, or it ends, printi
 2 when --timeout (300 s at most) passes.
 events prints the session's events after number --after: number, kind, status, text.
 
-Inside one of your shells on the server it uses that session's MOQUI_TERMINAL_URL and MOQUI_TERMINAL_TOKEN,
-which reach your command lines and shells from that machine only. Elsewhere, --server URL signs in with the
+Inside one of your shells on the server it uses that session's MOQUI_TERMINAL_TOKEN, by the terminal's own socket
+(MOQUI_TERMINAL_SOCKET), so the server needs no open port, or the server's web address (MOQUI_TERMINAL_URL). The
+token reaches your command lines and shells from that machine only. Elsewhere, --server URL signs in with the
 login key moqui tui --server keeps for that server (or MOQUI_LOGIN_KEY); a command line or a shell from
 another machine also wants --ticket, a ticket of confirm#TerminalUser for a recent sign-in.
 ";

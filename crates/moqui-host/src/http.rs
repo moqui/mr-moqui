@@ -550,6 +550,8 @@ pub(crate) async fn listen(
     let manage = crate::manage_link::start(&link_factory, shutdown_rx.clone(), edge.is_some()).acceptor;
     let in_process =
         crate::in_process::InProcess::new(web.clone(), tokio::runtime::Handle::current(), shutdown_rx.clone());
+    #[cfg(all(feature = "devtools", feature = "tui", unix))]
+    crate::term::socket::install(&link_factory, &in_process);
     // the web listeners' context, then the web pass: each binds and serves (HTTP, HTTPS, also while ACME wants it with
     // no certificate yet, gRPC) and records its startup report row; one that fails to bind is a Failed row, and the
     // start goes on (plans/archive/Runtime-Config.md §6)

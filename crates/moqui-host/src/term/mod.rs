@@ -80,6 +80,8 @@ mod services;
 pub(crate) mod session;
 #[cfg(feature = "devtools")]
 mod share;
+#[cfg(all(feature = "devtools", feature = "axum", unix))]
+pub(crate) mod socket;
 #[cfg(all(feature = "devtools", unix))]
 pub(crate) mod thread;
 #[cfg(feature = "devtools")]
