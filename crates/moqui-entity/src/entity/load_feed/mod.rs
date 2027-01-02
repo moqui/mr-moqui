@@ -94,16 +94,17 @@ pub struct LoadOptions {
     /// Java `restrictSensitiveEntities`: refuse every record, root or nested, whose entity is a
     /// restricted entity ([`is_restricted_entity`]). Here service elements are refused too, a hardening beyond the Java, which ran
     /// them and checked only root and CSV entity names. So is a `UserAccount` record that sets a password field
-    /// (plans/archive/Security-Review-Low.md SEC-DAT-08), and one that changes an identity field (its username, email
-    /// address, external id, disabled flag and the rest) of an account that is there, which only the account services
-    /// change (plans/archive/Security-Review.md SEC-TLS-81); a record of a new account may set them.
+    /// (plans/archive/Security-Review-Low.md SEC-DAT-08) or empties one that the account has, and one that changes an
+    /// identity field (its username, email address, external id, disabled flag and the rest) of an account that is there,
+    /// which only the account services change (plans/archive/Security-Review.md SEC-TLS-81); a record of a new account may
+    /// set the identity fields.
     pub restrict_sensitive_entities: bool,
     /// With `restrict_sensitive_entities`, take a changed identity field of an account that is there after all: a
-    /// replica that follows the accounts of its source.
+    /// replica that follows the accounts of its source. Its password fields stay its own.
     pub take_account_identity: bool,
-    /// With `restrict_sensitive_entities`, an account that is there keeps its identity fields and the record's other
-    /// fields are written, rather than the load refused: a sync whose source signs accounts out and counts their failed
-    /// logins goes on. [`take_kept_accounts`] answers which accounts did.
+    /// With `restrict_sensitive_entities`, an account that is there keeps its identity and password fields and the
+    /// record's other fields are written, rather than the load refused: a sync whose source signs accounts out and counts
+    /// their failed logins goes on. [`take_kept_accounts`] answers which accounts did.
     pub keep_account_identity: bool,
     /// With `restrict_sensitive_entities`, also refuse what a sync partner's data does not write
     /// ([`is_replica_refused`](crate::entity::sensitive::is_replica_refused)), such as a service job (SEC-DAT-08).

@@ -849,6 +849,13 @@ fn a_restricted_load_takes_new_accounts_and_a_replicas_load_follows_its_source()
         emailAddress="replica@spec.invalid" userFullName="Replica"/>"#;
     assert_eq!(load(account, &restricted).unwrap(), 1);
     assert_eq!(stored("emailAddress"), "replica@spec.invalid");
+    // a file with the password columns empty, for an account that has no password and for a new one
+    let columns = account.replace("userFullName", r#"currentPassword="" passwordSalt="" userFullName"#);
+    assert_eq!(load(&columns, &restricted).unwrap(), 1);
+    let another = columns
+        .replace("SEC_REPLICA", "SEC_REPLICA_NEW")
+        .replace("replica\"", "replica.new\"");
+    assert_eq!(load(&another, &restricted).unwrap(), 1);
     let named = account.replace("\"Replica\"", "\"Replica Again\"");
     assert_eq!(load(&named, &restricted).unwrap(), 1);
     assert_eq!(stored("userFullName"), "Replica Again");

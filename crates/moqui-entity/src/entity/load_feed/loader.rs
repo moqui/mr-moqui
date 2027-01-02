@@ -525,7 +525,8 @@ fn refuse_restricted(facade: &EntityFacade, record: &Record, options: &LoadOptio
         )));
     }
     // the password fields are not taken on a generic write: a load would set any user's password hash
-    // (plans/archive/Security-Review-Low.md SEC-DAT-08, through put#EntitySyncData). A check does not compare them
+    // (plans/archive/Security-Review-Low.md SEC-DAT-08, through put#EntitySyncData). An empty one is taken where the
+    // account has none (`refuse_account_identity`). A check does not compare them
     if !super::check::comparing()
         && crate::entity::sensitive::is_user_account_entity(&full_name)
         && crate::entity::sensitive::USER_ACCOUNT_SECRET_FIELDS
@@ -558,25 +559,28 @@ pub fn take_kept_accounts() -> Vec<String> {
     KEPT_ACCOUNTS.with(std::cell::RefCell::take)
 }
 
-/// Refuses a `UserAccount` record that sets an identity field to a value other than the stored one, when the account it
-/// names is there. `fields` are the record's as it is written, its key filled from the records it is in and from the
-/// load's defaults: one that still names no account is a new one, and so is one of which nothing but the key is known
-/// ([`is_unnamed_account`]). With [`LoadOptions::keep_account_identity`] the record loses its identity fields instead, so
-/// the account keeps its own.
+/// Refuses a `UserAccount` record that sets an identity field to a value other than the stored one, or empties a password
+/// field that has one, when the account it names is there. `fields` are the record's as it is written, its key filled from
+/// the records it is in and from the load's defaults: one that still names no account is a new one, and so is one of which nothing but the key is known
+/// ([`is_unnamed_account`]). With [`LoadOptions::keep_account_identity`] the record loses these fields instead, so the
+/// account keeps its own; with [`LoadOptions::take_account_identity`] only the password fields are the account's to keep.
 pub(super) fn refuse_account_identity(
     facade: &EntityFacade,
     options: &LoadOptions,
     full_name: &str,
     fields: &mut FieldMap,
 ) -> Result<(), Error> {
-    if !options.restrict_sensitive_entities
-        || options.take_account_identity
-        || !crate::entity::sensitive::is_user_account_entity(full_name)
-    {
+    use crate::entity::sensitive::{USER_ACCOUNT_IDENTITY_FIELDS, USER_ACCOUNT_SECRET_FIELDS};
+    if !options.restrict_sensitive_entities || !crate::entity::sensitive::is_user_account_entity(full_name) {
         return Ok(());
     }
-    let set: Vec<&'static str> = crate::entity::sensitive::USER_ACCOUNT_IDENTITY_FIELDS
+    let identity = USER_ACCOUNT_IDENTITY_FIELDS
         .iter()
+        .filter(|_| !options.take_account_identity);
+    // a load that only creates writes nothing of an account that is there
+    let secret = USER_ACCOUNT_SECRET_FIELDS.iter().filter(|_| !options.only_create);
+    let set: Vec<&'static str> = identity
+        .chain(secret)
         .copied()
         .filter(|field| fields.contains_key(*field))
         .collect();

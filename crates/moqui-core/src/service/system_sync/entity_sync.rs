@@ -278,7 +278,7 @@ pub(super) fn put_data(
     if !kept.is_empty() {
         tracing::warn!(
             "put#EntitySyncData: {} accounts keep their sign-in fields here, which the source has otherwise \
-             (entity-facade@sync-account-identity is off): {}",
+             (entity-facade@sync-account-identity takes them from the source, all but a password): {}",
             kept.len(),
             named(kept.iter().map(String::as_str))
         );
