@@ -512,15 +512,15 @@ fn new_host(args: &ClientArgs, server: Server, client: reqwest::blocking::Client
     })
 }
 
-/// Run the specs of `components` against `server`, once it answers (within `wait` seconds when given), each line of
-/// the report to `print`. The specs run in the order of `moqui test` ([`run_order_in`]): the components' order and each
-/// one's own, except that a spec runs after the specs its `dependsOn` names, in any of the components.
 /// Whether no spec of the run needs a server.
 fn all_offline(components: &[TestComponent]) -> bool {
     let mut specs = components.iter().flat_map(|component| &component.specs);
     specs.all(|spec| spec_offline(&spec.source))
 }
 
+/// Run the specs of `components` against `server`, once it answers (within `wait` seconds when given), each line of
+/// the report to `print`. The specs run in the order of `moqui test` ([`run_order_in`]): the components' order and each
+/// one's own, except that a spec runs after the specs its `dependsOn` names, in any of the components.
 fn run_against(
     args: &ClientArgs,
     server: Server,
