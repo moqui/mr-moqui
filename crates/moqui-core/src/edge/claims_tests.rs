@@ -319,7 +319,7 @@ fn an_all_in_one_node_reserves_the_domains_of_its_own_receiving_accounts() {
             ("accountKindEnumId", "EakExternal"),
         ],
     );
-    let names = own_host_names(factory);
+    let names = own_host_names(factory).unwrap();
     assert!(names.contains(&"example.com".to_string()), "{names:?}");
     assert!(!names
         .iter()

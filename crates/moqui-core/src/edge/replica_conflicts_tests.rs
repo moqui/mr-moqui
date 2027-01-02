@@ -330,6 +330,33 @@ fn between_two_pairings_the_first_claim_holds() {
     );
     // still held: a recheck applies nothing
     assert_eq!(recheck_conflicts(ctx.factory(), &facade, None).unwrap(), 0);
+    // a batch of the set checked its conflicts a moment ago
+    assert!(!recheck_due(&facade, "local-b", "mailRecipients"));
+    assert!(recheck_due(&facade, "local-b", "voiceTrunks"));
+    // a record held back counts toward the pairing's cap as one applied does: local-b has three
+    let admitted = |max: u64, id: &str| {
+        let settings = crate::edge::EdgeSettings {
+            replica_max_rows: max,
+            ..(*crate::edge::settings(ctx.factory())).clone()
+        };
+        let one = batch(
+            "mailRecipients",
+            2,
+            false,
+            vec![change(
+                ACCOUNT,
+                serde_json::json!({"emailAccountId": id}),
+                Some(
+                    serde_json::json!({"emailAddress": format!("{id}@example.org"), "accountKindEnumId": "EakHosted"}),
+                ),
+            )],
+        );
+        crate::edge::caps::judge_batch(&facade, &settings, "local-b", &one).unwrap()
+    };
+    use crate::edge::caps::Verdict;
+    assert_eq!(admitted(4, "LB3"), Verdict::Take);
+    assert!(matches!(admitted(3, "LB3"), Verdict::OverCap(_)));
+    assert_eq!(admitted(3, "LA1"), Verdict::Take, "the record held back, sent again");
 
     // the first pairing revoked: its claim goes, and the later record is applied
     facade

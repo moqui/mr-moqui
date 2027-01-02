@@ -33,7 +33,7 @@ use moqui_lib::json::canonical_sha256;
 use moqui_lib::object::Value;
 
 use super::queue::{node_cap, number, text, transaction, CONTENT_IN};
-use super::replica::{Batch, VALUE};
+use super::replica::{conflicts::CONFLICT, Batch, VALUE};
 use super::EdgeSettings;
 use crate::context::ExecutionContextFactory;
 use crate::entity::{Condition, EntityFacade};
@@ -291,14 +291,18 @@ fn local_refusing(refusing: bool, reason: &str) {
     }
 }
 
-/// The replicated records kept for `node`, all its sets.
+/// The replicated records kept for `node`, all its sets: those applied, and those held back as conflicts.
 fn held_rows(facade: &EntityFacade, node: &str) -> Result<u64, Error> {
     let count = transaction(facade, TransactionAttribute::UseOrBegin, || {
-        facade
-            .find(VALUE)?
-            .eq("pairedNodeId", Value::string(node))
-            .disable_authz()
-            .count()
+        let mut count = 0;
+        for entity in [VALUE, CONFLICT] {
+            count += facade
+                .find(entity)?
+                .eq("pairedNodeId", Value::string(node))
+                .disable_authz()
+                .count()?;
+        }
+        Ok(count)
     })?;
     Ok(u64::try_from(count).unwrap_or(0))
 }
@@ -321,22 +325,23 @@ fn kept_in_batch(facade: &EntityFacade, node: &str, batch: &Batch) -> Result<(u6
         return Ok((0, 0));
     }
     let hashes: Vec<Value> = changes.iter().map(|(_, hash, _)| Value::string(hash)).collect();
-    let rows = transaction(facade, TransactionAttribute::UseOrBegin, || {
-        facade
-            .find(VALUE)?
-            .eq("pairedNodeId", Value::string(node))
-            .eq("setName", Value::string(&batch.set_name))
-            .condition(Condition::is_in("pkHash", hashes))
-            .select_field("entityName")
-            .select_field("pkHash")
-            .disable_authz()
-            .list()
+    let kept = transaction(facade, TransactionAttribute::UseOrBegin, || {
+        let mut kept = std::collections::BTreeSet::new();
+        for entity in [VALUE, CONFLICT] {
+            let rows = facade
+                .find(entity)?
+                .eq("pairedNodeId", Value::string(node))
+                .eq("setName", Value::string(&batch.set_name))
+                .condition(Condition::is_in("pkHash", hashes.clone()))
+                .select_field("entityName")
+                .select_field("pkHash")
+                .disable_authz()
+                .list()?;
+            let keys = rows.values().iter();
+            kept.extend(keys.map(|row| (text(row, "entityName"), text(row, "pkHash"))));
+        }
+        Ok(kept)
     })?;
-    let kept: std::collections::BTreeSet<(String, String)> = rows
-        .values()
-        .iter()
-        .map(|row| (text(row, "entityName"), text(row, "pkHash")))
-        .collect();
     let mut seen = std::collections::BTreeSet::new();
     let (mut writes, mut deletes) = (0, 0);
     for (entity, hash, write) in changes {

@@ -525,19 +525,25 @@ pub(crate) fn offer(
 const HELD: &str = moqui_core::edge::claims::HELD_BY_ANOTHER;
 /// The text for a name of the edge node's own.
 const OWN: &str = "the edge node answers for this name itself";
+/// The text for a name asked for while the edge node's own could not be read.
+const UNCHECKED: &str = "the edge node could not check this name now: ask for it again";
 
 /// The names no local node's setup may claim, nor their subdomains: the edge node's public names and the server's
 /// own host names (`moqui_core::edge::claims::own_host_names`: its web host, SMTP (MX) host, bounce domain, the host
 /// of its chat address and its mr-pass sites' hosts; on an all-in-one node its XMPP and SIP domains too), and the host of
 /// its own `edge@link-url`, where nodes dial it for their links. A name the
 /// operator gives a node on Edge Clients is not checked against them.
-pub(crate) fn reserved_names(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Vec<String> {
+///
+/// # Errors
+///
+/// The server's own names cannot all be read: no name is taken then.
+pub(crate) fn reserved_names(factory: &ExecutionContextFactory, config: &EdgeConfig) -> Result<Vec<String>, Error> {
     let mut names: Vec<String> = config.public_names.clone();
-    names.extend(moqui_core::edge::claims::own_host_names(factory));
+    names.extend(moqui_core::edge::claims::own_host_names(factory)?);
     // the name this node is dialed at for its links (its edge@link-url): no pairing's host may take them (§4.7)
     names.extend(moqui_core::edge::claims::url_host(&config.link_url));
     names.retain(|name| !name.trim().is_empty());
-    names
+    Ok(names)
 }
 
 /// The item names of a Configure's setup fields, for a refusal.
@@ -696,7 +702,11 @@ pub(crate) fn configure(
     ));
     if checked.set_hosts {
         let all = hosts::list(factory, None)?;
-        let reserved = reserved_names(factory, config);
+        let reserved = reserved_names(factory, config)
+            .inspect_err(|err| {
+                tracing::error!("Edge node: local node {node}'s host names were not checked, so none is taken: {err}");
+            })
+            .ok();
         let mut kept: Vec<String> = Vec::new();
         for host in &checked.hosts {
             let mut result = host_setting(host);
@@ -709,7 +719,12 @@ pub(crate) fn configure(
                 }
             };
             result.host_name = name.clone();
-            if setup::is_reserved(&name, &reserved) {
+            let Some(reserved) = &reserved else {
+                result.error = UNCHECKED.to_string();
+                results.push(result);
+                continue;
+            };
+            if setup::is_reserved(&name, reserved) {
                 tracing::warn!("Edge node: local node {node} asked for {name}, a name of this edge node; refused");
                 result.error = OWN.to_string();
                 results.push(result);

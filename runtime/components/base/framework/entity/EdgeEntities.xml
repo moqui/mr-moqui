@@ -320,16 +320,19 @@ along with this software (see the LICENSE.md file). If not, see
             business entities. pkHash is the SHA-256 (hex) of the canonical key JSON, by which a value is found;
             pkJson and fieldsJson are encrypted at rest. replicaEpoch is the local node's snapshot the value was last
             written under: a full resync writes every value under a new one and then removes those of older
-            ones.</description>
+            ones. mailAddress is the address in lower case of an account's or identity's copy, by which the check that
+            no two paired nodes take one address finds its holder.</description>
         <field name="pairedNodeId" type="id" is-pk="true"/>
         <field name="setName" type="id" is-pk="true"/>
         <field name="entityName" type="text-medium" is-pk="true"/>
         <field name="pkHash" type="id-long" is-pk="true"/>
         <field name="pkJson" type="text-very-long" encrypt="true"/>
         <field name="fieldsJson" type="text-very-long" encrypt="true"/>
+        <field name="mailAddress" type="text-long" encrypt="true" index="blind"/>
         <field name="replicaEpoch" type="text-short"/>
         <field name="updatedDate" type="date-time"/>
         <relationship type="one" related="moqui.edge.EdgeClient"/>
+        <index name="EDGE_REPVAL_MAIL"><index-field name="mailAddress"/></index>
     </entity>
 
     <entity entity-name="EdgeReplicaCursor" package="moqui.edge" runtime="true" use="transactional" cache="never">
@@ -356,9 +359,10 @@ along with this software (see the LICENSE.md file). If not, see
             chat bridge id or a phone number (claimKind: MailAddress, ChatBridge, PhoneNumber; itemKey the item). The
             server's own item wins; ownerText names its holder. Keyed as the EdgeReplicaValue it would have been, with
             the record kept (pkJson and fieldsJson, encrypted at rest, as the value's) so it is applied once the server
-            no longer holds the item (recheck#ReplicaConflicts, and each later batch of the set). A later batch that
+            no longer holds the item (recheck#ReplicaConflicts, and a later batch of the set, at most once a minute). It counts
+            toward the pairing's cap on records as the value would. A later batch that
             deletes the record, or a full send that no longer has it, removes the row. firstDate is when it was first
-            refused, lastDate when last.</description>
+            refused, lastDate when the record last came or its holder last changed.</description>
         <field name="pairedNodeId" type="id" is-pk="true"/>
         <field name="setName" type="id" is-pk="true"/>
         <field name="entityName" type="text-medium" is-pk="true"/>

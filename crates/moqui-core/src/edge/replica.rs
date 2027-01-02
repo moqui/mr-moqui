@@ -822,7 +822,9 @@ fn apply_batch_rows(
         }
         let now = stamp_value(now_millis());
         if let Some((owners, factory)) = owners.as_ref().and_then(|owners| Some((owners, owners.factory()?))) {
-            conflicts::recheck_in(factory, owners, facade, Some(node), Some(&batch.set_name));
+            if conflicts::recheck_due(facade, node, &batch.set_name) {
+                conflicts::recheck_in(factory, owners, facade, Some(node), Some(&batch.set_name));
+            }
         }
         for change in &batch.changes {
             let pk: serde_json::Value = serde_json::from_str(&change.pk_json)
@@ -842,6 +844,13 @@ fn apply_batch_rows(
                 Some(fields) => {
                     row.set("pkJson", Value::string(canonical(&pk)));
                     row.set("fieldsJson", Value::string(fields));
+                    row.set(
+                        super::claims::MAIL_ADDRESS,
+                        super::claims::copy_mail_address(
+                            &change.entity_name,
+                            &serde_json::from_str(fields).unwrap_or_default(),
+                        ),
+                    );
                     row.set("replicaEpoch", Value::string(&batch.epoch));
                     row.set("updatedDate", now.clone());
                     row.create_or_update(facade)?;

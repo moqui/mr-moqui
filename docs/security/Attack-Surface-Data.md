@@ -278,7 +278,7 @@ sealed under the SecretValue data key), or memory only.
   - `AgentEntities.xml`: `AgentPushConfig.token`, `.authenticationJson`, `AgentRemoteA2a.authJson`, `AgentMcpServer.authJson`, `AgentMcpUserToken.tokenJson`, `AgentRemoteEndpoint.token`, `AgentWakeEndpoint.token`.
   - `BasicEntities.xml`: `EmailServer.mailPassword`, `.smtpPassword`, `.oauthRefreshToken`, `EmailServerAccessToken.accessToken`, `EmailOAuthProvider.clientSecret`.
   - `ChatEntities.xml`: `ChatInviteLink.tokenText`, `ChatBridge.configJson`, `ChatAddress.commandKey`. `DatabaseEntities.xml`: `DatabaseConnection.password`.
-  - `EdgeEntities.xml`: `EdgeReplicaValue.pkJson`, `.fieldsJson`, `EdgeReplicaConflict.itemKey`, `.pkJson`, `.fieldsJson`.
+  - `EdgeEntities.xml`: `EdgeReplicaValue.pkJson`, `.fieldsJson`, `.mailAddress` (found by value), `EdgeReplicaConflict.itemKey`, `.pkJson`, `.fieldsJson`.
   - `EntityEntities.xml`: `EntitySync.targetPassword`. `GitCiEntities.xml`: `GitCiSecret.secretValue` (a deploy target's token is an operational vault item since M3, not a field). `LlmEntities.xml`: `LlmEndpoint.apiKey`, `.headersJson`. `MapEntities.xml`: `MapProvider.apiKey`. `MonitorEntities.xml`: `ScrapeTarget.bearerToken`.
   - `ResourceEntities.xml`: `GitRepository.accessToken`, `GitWebhook.secret`, `GitRepositoryMirror.credential`.
   - `ScreenEntities.xml`: `FormResponseAnswer.restrictedText` (the answer to a form's field marked `isRestricted`).

@@ -19,10 +19,10 @@
 //! id, which two pairings may share (the request's host name tells them apart). The record is logged as an error and
 //! kept as a `moqui.edge.EdgeReplicaConflict` row, keyed as its `EdgeReplicaValue` would be, and Edge Clients shows it;
 //! the rest of the batch goes on. A later batch that writes the record again checks it again, one that deletes it (or
-//! a full send without it) removes the row, and [`recheck_conflicts`] (also at the start of each batch of the set)
-//! applies the record once no other owner holds the item. A dedicated edge node with one pairing checks nothing.
+//! a full send without it) removes the row, and [`recheck_conflicts`] (also at the start of a batch of the set, at most
+//! once a minute) applies the record once no other owner holds the item. A dedicated edge node with one pairing checks nothing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use moqui_lib::error::Error;
@@ -39,6 +39,8 @@ use crate::user::{now_millis, stamp_value, value_millis};
 pub const CONFLICT: &str = "moqui.edge.EdgeReplicaConflict";
 /// The most conflict rows one check reads.
 const MAX_CONFLICTS: i64 = 10_000;
+/// How long after the batches of a pairing's set checked its conflicts they check them again ([`recheck_due`]).
+const RECHECK_MILLIS: i64 = 60_000;
 
 /// Who else may hold what a paired node's records claim: the server (on an all-in-one node) and the other active
 /// pairings, read once for a batch or a recheck.
@@ -47,8 +49,6 @@ pub(super) struct Owners {
     all_in_one: bool,
     /// The active pairings, in id order.
     active: Vec<String>,
-    /// The copies' mail addresses, read once for the batch or recheck.
-    mail: claims::MailIndex,
 }
 
 impl Owners {
@@ -93,11 +93,13 @@ fn owners_of(factory: &ExecutionContextFactory, facade: &EntityFacade) -> Option
             Vec::new()
         }
     };
+    if let Err(error) = claims::index_mail_copies(facade) {
+        tracing::error!("Edge replication: the copies' mail addresses were not indexed, so none is taken: {error}");
+    }
     Some(Owners {
         factory: None,
         all_in_one: settings.all_in_one(),
         active,
-        mail: claims::MailIndex::default(),
     })
 }
 
@@ -158,7 +160,7 @@ fn held(
     if kind == ClaimKind::ChatBridge {
         return None;
     }
-    match claims::claim_among_with(facade, kind, key, &owners.others(node), &owners.mail) {
+    match claims::claim_among(facade, kind, key, &owners.others(node)) {
         Ok(holder) => holder.map(|other| format!("paired node {other}")),
         Err(error) => {
             tracing::error!(
@@ -270,9 +272,27 @@ pub(super) fn drop_older(facade: &EntityFacade, node: &str, batch: &Batch) -> Re
     Ok(())
 }
 
+/// When the batches of each pairing's set last checked its conflicts on this member, by pairing and set.
+#[derive(Default)]
+struct Rechecked(BTreeMap<(String, String), i64>);
+
+/// Whether a batch of `node`'s set `set_name` checks the set's conflicts again now: at most once in [`RECHECK_MILLIS`],
+/// noted here. An administrator's Check again ([`recheck_conflicts`]) does not wait.
+pub(super) fn recheck_due(facade: &EntityFacade, node: &str, set_name: &str) -> bool {
+    let now = now_millis();
+    facade.with_slot(Rechecked::default, |checked| {
+        let last = checked.0.entry((node.to_string(), set_name.to_string())).or_insert(0);
+        let due = now.saturating_sub(*last) >= RECHECK_MILLIS;
+        if due {
+            *last = now;
+        }
+        due
+    })
+}
+
 /// Check the conflicts (of `node` and `set_name` when given) again in the caller's transaction: a record whose item
-/// no other owner holds any more is applied as its `EdgeReplicaValue` and its conflict removed; one still held has its
-/// holder and `lastDate` written again. One that fails is logged and the rest go on. The set of each record applied.
+/// no other owner holds any more is applied as its `EdgeReplicaValue` and its conflict removed; one that another holder
+/// has now has that holder and `lastDate` written, and one still held by the same is not written. One that fails is logged and the rest go on. The set of each record applied.
 pub(super) fn recheck_in(
     factory: &ExecutionContextFactory,
     owners: &Owners,
@@ -319,6 +339,7 @@ pub(super) fn recheck_in(
             kind,
             &conflict.item_key,
         ) {
+            Some(holder) if holder == conflict.owner_text => Ok(false),
             Some(holder) => {
                 let mut row = row.clone();
                 row.set("ownerText", Value::string(&holder));
@@ -364,6 +385,11 @@ fn apply_value(facade: &EntityFacade, conflict: &EntityValue, now: &Value) -> Re
     ] {
         value.set(field, conflict.get(field).cloned().unwrap_or(Value::Null));
     }
+    let fields = serde_json::from_str(&text(conflict, "fieldsJson")).unwrap_or_default();
+    value.set(
+        claims::MAIL_ADDRESS,
+        claims::copy_mail_address(&text(conflict, "entityName"), &fields),
+    );
     value.set("updatedDate", now.clone());
     value.create_or_update(facade)?;
     conflict_find(

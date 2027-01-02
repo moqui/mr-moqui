@@ -28,13 +28,14 @@
 //! The server's host names ([`own_host_names`]) are what a dedicated edge node already reserves (§5.7); an all-in-one
 //! node adds its XMPP domain (`xmpp-server@domain` while `xmpp-server@enabled` is true) and `sip-server@domain`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
 use crate::context::ExecutionContextFactory;
 use crate::entity::{Condition, EntityFacade, EntityValue};
+use crate::transaction::TransactionAttribute;
 
 /// What kind of item a claim is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -305,8 +306,16 @@ const EDGE_HOST: &str = "moqui.edge.EdgeHost";
 const EDGE_CLIENT: &str = "moqui.edge.EdgeClient";
 /// The account kinds the SMTP listener delivers to, as moqui-mail's delivery reads them.
 const RECEIVING_KINDS: [&str; 2] = ["EakHosted", "EakShared"];
-/// The most copies a scan of a replicated set reads.
-const SCAN_LIMIT: usize = 100_000;
+/// The field of an `EdgeReplicaValue` that holds the mail address its record claims, as [`mail_key`] gives it, encrypted
+/// and found through its blind index.
+pub(super) const MAIL_ADDRESS: &str = "mailAddress";
+/// What [`MAIL_ADDRESS`] holds for an account or identity with no address. Empty is a copy from before the field
+/// ([`index_mail_copies`]).
+const NO_ADDRESS: &str = "-";
+/// The longest text taken for a mail address: 64 characters, `@` and 255, which no mail server takes more than.
+const MAX_ADDRESS: usize = 320;
+/// How many copies [`index_mail_copies`] gives their address in one transaction.
+const INDEX_PAGE: i64 = 500;
 
 /// The message refusing `key` of `kind` because `holder` has it: "mail address ann@example.com is held by the
 /// server's EmailAccount 100010".
@@ -350,7 +359,11 @@ fn own_xmpp_domain(factory: &ExecutionContextFactory) -> String {
 /// also its `xmpp-server@domain` and `sip-server@domain`, and the domains of its own receiving accounts ([`own_mail_domains`]), so
 /// a paired node cannot take a mail domain's apex or its `mta-sts.` and `autoconfig.` hosts. The edge link adds the
 /// names its Hello gives. A mail domain split by address stays allowed in a setup's `mailDomains`.
-pub fn own_host_names(factory: &ExecutionContextFactory) -> Vec<String> {
+///
+/// # Errors
+///
+/// The server's mail domains cannot be read: the names are then not all known, so the caller takes no claim.
+pub fn own_host_names(factory: &ExecutionContextFactory) -> Result<Vec<String>, Error> {
     let mut names: Vec<String> = [
         "webapp-list/webapp[webroot]@http-host",
         "smtp-server@hostname",
@@ -364,18 +377,14 @@ pub fn own_host_names(factory: &ExecutionContextFactory) -> Vec<String> {
     if super::settings(factory).all_in_one() {
         names.push(own_xmpp_domain(factory));
         names.push(domain_property("sip-server@domain"));
-        match factory.entity() {
-            Some(facade) => match own_mail_domains(&facade) {
-                Ok(domains) => names.extend(domains),
-                Err(error) => tracing::error!("the server's own mail domains could not be read: {error}"),
-            },
-            None => tracing::error!("the server's own mail domains could not be read: no entity facade"),
-        }
+        let unread = |why: String| Error::new(format!("the server's own mail domains could not be read: {why}"));
+        let facade = factory.entity().ok_or_else(|| unread("no entity facade".to_string()))?;
+        names.extend(own_mail_domains(&facade).map_err(|error| unread(error.to_string()).with_source(error))?);
     }
     names.retain(|name| !name.trim().is_empty());
     names.sort();
     names.dedup();
-    names
+    Ok(names)
 }
 
 /// The domains, lower case, of the server's own accounts that receive mail ([`own_mail_address`]'s rule): hosted or
@@ -454,7 +463,7 @@ pub fn own_claim(
     match kind {
         ClaimKind::HostName => {
             let name = key.trim_end_matches('.').to_ascii_lowercase();
-            Ok(own_host_names(factory)
+            Ok(own_host_names(factory)?
                 .into_iter()
                 .find(|own| super::setup::is_reserved(&name, std::slice::from_ref(own)))
                 .map(|own| format!("the server's host name {own}")))
@@ -581,38 +590,26 @@ pub fn pairing_claim(
             .map(|row| text(&row, "pairedNodeId"))
             .filter(|node| Some(node.as_str()) != except));
     }
+    if kind == ClaimKind::MailAddress {
+        index_mail_copies(facade)?;
+    }
     let mut nodes = active_nodes(facade)?;
     nodes.retain(|node| Some(node.as_str()) != except);
     claim_among(facade, kind, key, &nodes)
 }
 
 /// The first of `nodes` (active pairings, in order) whose copies or Configure hold `key` of `kind`; not for a host
-/// name, which [`pairing_claim`] reads from its own row.
+/// name, which [`pairing_claim`] reads from its own row. Of a mail address the caller has run [`index_mail_copies`], before
+/// its transaction.
 ///
 /// # Errors
 ///
-/// Returns the database's error.
+/// Returns the database's error, or that the copies' mail addresses are not all indexed yet.
 pub fn claim_among(
     facade: &EntityFacade,
     kind: ClaimKind,
     key: &str,
     nodes: &[String],
-) -> Result<Option<String>, Error> {
-    claim_among_with(facade, kind, key, nodes, &MailIndex::default())
-}
-
-/// [`claim_among`] with the mail addresses of the copies read once into `index` and kept there for its holder's life
-/// (a batch of replication, in its transaction, so a batch rolled back leaves nothing kept).
-///
-/// # Errors
-///
-/// Returns the database's error.
-pub fn claim_among_with(
-    facade: &EntityFacade,
-    kind: ClaimKind,
-    key: &str,
-    nodes: &[String],
-    index: &MailIndex,
 ) -> Result<Option<String>, Error> {
     let key = key.trim();
     if key.is_empty() || nodes.is_empty() {
@@ -621,11 +618,30 @@ pub fn claim_among_with(
     match kind {
         ClaimKind::HostName => Ok(pairing_claim(facade, kind, key, None)?.filter(|node| nodes.contains(node))),
         ClaimKind::MailAddress => {
-            let holders = index.holders(facade)?;
-            Ok(holders
-                .get(&key.to_ascii_lowercase())
-                .and_then(|held| nodes.iter().find(|node| held.contains(node)))
-                .cloned())
+            if !mail_copies_indexed(facade) {
+                return Err(Error::new(
+                    "the mail addresses of the paired nodes' copies are not all indexed yet",
+                ));
+            }
+            let Some(address) = mail_key(key) else {
+                return Ok(None);
+            };
+            Ok(facade
+                .find(super::replica::VALUE)?
+                .eq("setName", Value::string(MAIL_SET))
+                .eq(MAIL_ADDRESS, Value::string(address))
+                .condition(Condition::is_in(
+                    "pairedNodeId",
+                    nodes.iter().map(Value::string).collect(),
+                ))
+                .select_field("pairedNodeId")
+                .order_by("pairedNodeId", false)
+                .limit(1)
+                .disable_authz()
+                .list()?
+                .values()
+                .first()
+                .map(|row| text(row, "pairedNodeId")))
         }
         ClaimKind::ChatBridge => keyed_copy(facade, nodes, CHAT_SET, BRIDGE, "chatBridgeId", key),
         ClaimKind::PhoneNumber => {
@@ -646,50 +662,78 @@ pub fn claim_among_with(
     }
 }
 
-/// The mail addresses (lower case) of every node's replicated `mailRecipients` accounts and identities, each with the
-/// nodes whose copies have it, read at the first need and kept for the index's life: the copies' fields are encrypted
-/// at rest, so the address cannot be a condition, and a batch checks each of its records. A batch keeps its own
-/// index, so nothing read inside a transaction that rolls back outlives it.
-#[derive(Default)]
-pub struct MailIndex(std::cell::OnceCell<Holders>);
-
-/// The nodes whose copies have each mail address, by the address in lower case.
-type Holders = HashMap<String, Vec<String>>;
-
-impl MailIndex {
-    fn holders(&self, facade: &EntityFacade) -> Result<&Holders, Error> {
-        if let Some(map) = self.0.get() {
-            return Ok(map);
-        }
-        let map = read_holders(facade)?;
-        Ok(self.0.get_or_init(|| map))
-    }
+/// A mail address as the copies are found by it: trimmed, in lower case. None for a text that is no address.
+fn mail_key(address: &str) -> Option<String> {
+    let address = address.trim();
+    (address.contains('@') && address.len() <= MAX_ADDRESS).then(|| address.to_ascii_lowercase())
 }
 
-fn read_holders(facade: &EntityFacade) -> Result<Holders, Error> {
-    let mut map = Holders::new();
-    for entity in [ACCOUNT, IDENTITY] {
-        let copies = super::replica::list_values(facade, None, MAIL_SET, Some(entity), SCAN_LIMIT)?;
-        if copies.len() >= SCAN_LIMIT {
-            tracing::error!(
-                "more than {SCAN_LIMIT} {entity} copies in {MAIL_SET}; the mail addresses past them are not checked"
-            );
-        }
-        for copy in copies {
-            let Some(address) = copy.fields["emailAddress"]
-                .as_str()
-                .map(str::trim)
-                .filter(|a| !a.is_empty())
-            else {
-                continue;
-            };
-            let nodes = map.entry(address.to_ascii_lowercase()).or_default();
-            if !nodes.contains(&copy.paired_node_id) {
-                nodes.push(copy.paired_node_id);
-            }
-        }
+/// The [`MAIL_ADDRESS`] of a copy of `entity_name`'s record with `fields`: null for a record that is no account or identity.
+pub(super) fn copy_mail_address(entity_name: &str, fields: &serde_json::Value) -> Value {
+    if entity_name != ACCOUNT && entity_name != IDENTITY {
+        return Value::Null;
     }
-    Ok(map)
+    let address = fields["emailAddress"].as_str().and_then(mail_key);
+    Value::string(address.unwrap_or_else(|| NO_ADDRESS.to_string()))
+}
+
+/// Whether every copy's [`MAIL_ADDRESS`] is known to be set in this process ([`index_mail_copies`]).
+#[derive(Default)]
+struct MailCopiesIndexed(bool);
+
+fn mail_copies_indexed(facade: &EntityFacade) -> bool {
+    facade.with_slot_read(MailCopiesIndexed::default, |indexed| indexed.0)
+}
+
+/// Give the copies of accounts and identities from before the field their [`MAIL_ADDRESS`], once in this process: after
+/// it a claim looks its address up. In transactions of their own, a page each, so a caller runs it before one that
+/// writes copies.
+///
+/// # Errors
+///
+/// A copy cannot be read or written: no mail address is checked until a later run reads them all.
+pub(super) fn index_mail_copies(facade: &EntityFacade) -> Result<(), Error> {
+    if mail_copies_indexed(facade) {
+        return Ok(());
+    }
+    let value = super::replica::VALUE;
+    let mut given = 0_usize;
+    loop {
+        let page = facade
+            .transactions_for(value)?
+            .run(TransactionAttribute::ForceNew, None, || {
+                let rows = facade
+                    .find(value)?
+                    .eq("setName", Value::string(MAIL_SET))
+                    .condition(Condition::is_in(
+                        "entityName",
+                        vec![Value::string(ACCOUNT), Value::string(IDENTITY)],
+                    ))
+                    .condition(Condition::is_null(MAIL_ADDRESS))
+                    .limit(INDEX_PAGE)
+                    .disable_authz()
+                    .list()?;
+                for row in rows.values() {
+                    let fields = serde_json::from_str(&text(row, "fieldsJson")).unwrap_or_default();
+                    let mut address = facade.make_value(value)?;
+                    for key in ["pairedNodeId", "setName", "entityName", "pkHash"] {
+                        address.set(key, row.get(key).cloned().unwrap_or(Value::Null));
+                    }
+                    address.set(MAIL_ADDRESS, copy_mail_address(&text(row, "entityName"), &fields));
+                    address.update(facade)?;
+                }
+                Ok(rows.values().len())
+            })?;
+        if page == 0 {
+            break;
+        }
+        given += page;
+    }
+    if given > 0 {
+        tracing::info!("Edge replication: {given} copies of mail accounts and identities were given their address");
+    }
+    facade.with_slot(MailCopiesIndexed::default, |indexed| indexed.0 = true);
+    Ok(())
 }
 
 /// The paired nodes that are active (`EdgeClientActive`), in id order.

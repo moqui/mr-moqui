@@ -2706,6 +2706,13 @@ Recovery.
 - An Android app that compiles in `android-libs/moqui-report` gives its issue service's public key itself, in its
   manifest or its `IssueReport.Config`: the library has none any more, and without one it sends no reports and says so
   ([The reporter's key](../android-libs/README.md#the-reporters-key)).
+- A new or changed username has no characters that are not seen (a zero width space, a direction mark). An account that has
+  one signs in as before; System › Home counts those accounts, for an administrator to rename.
+- A system message remote that is `disabled` is not polled over SFTP either: a job that polls one ends with an error
+  until a test of the connection passes or an administrator enables it.
+- On an edge node the first start gives the copies of its paired nodes' mail accounts their new, indexed address
+  (`EdgeReplicaValue.mailAddress`), which takes a while with very many. The records held back as conflicts now count
+  toward `replica-max-rows`.
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
 - An iMessage bridge whose webhook address is http is given no webhook, unless the address is private and the bridge allows
@@ -2807,7 +2814,9 @@ its directory, so a location begins with `components/`.
    `entity_filter.write_map`, `TEXT`, `EntityFilter.writeMap`, `entity_filter.empty_means`, `VARCHAR(40)`,
    `EntityFilter.emptyMeans`, `entity_filter.empty_permission_id`, `VARCHAR(63)`, `EntityFilter.emptyPermissionId`, and
    `entity_filter_set.include_filter_set_id`, `VARCHAR(40)`, `EntityFilterSet.includeFilterSetId`, without any one of which
-   every find of a user with entity filters fails, and `instance_rotation.waits_for`, `TEXT`, `InstanceRotation.waitsFor`,
+   every find of a user with entity filters fails, on an edge node `edge_replica_value.mail_address`, `TEXT`, and
+   `edge_replica_value.mail_address_bidx`, `VARCHAR(255)`, `EdgeReplicaValue.mailAddress`, without which no paired node's
+   records are taken, and `instance_rotation.waits_for`, `TEXT`, `InstanceRotation.waitsFor`,
    without which no managed credential is rotated, `service_job_lock.lease_generation`, `NUMERIC(20,0)` on Postgres and
    `DECIMAL(20,0)` on MySQL, `ServiceJobLock.leaseGeneration`, without which no scheduled job runs, and `status_flow.managed_by`,
    `VARCHAR(63)`, `StatusFlow.managedBy`, without which the seed data of the status flows is not written). These are the columns

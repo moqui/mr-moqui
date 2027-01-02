@@ -54,7 +54,7 @@ pub(super) async fn claim(server: &Arc<EdgeServer>, node: &str, member: &str, ro
     let loading = Arc::clone(server);
     let claimed = server
         .on_pool(move |factory| {
-            let reserved = super::super::offer::reserved_names(factory, &loading.config);
+            let reserved = super::super::offer::reserved_names(factory, &loading.config)?;
             if moqui_core::edge::setup::is_reserved(&host, &reserved) {
                 return Err(moqui_lib::error::Error::new(format!(
                     "{host} is a name of this node's own"
