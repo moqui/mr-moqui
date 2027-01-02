@@ -127,7 +127,10 @@ allows), and a delete ends the user's assignment. One time of a household's chor
 (`ChoreDav.js`): completed is Done and cancelled is Skip, when the to-do says it was pressed, open again is Undo, and a
 delete is "I can't this time". What they refuse is a 409 and leaves nothing of the put when the client sent `If-Match`.
 Without one it is a 204 with no entity tag, for a DELETE too: the to-do gets another tag for this user, and the client
-reads at its next sync what is so (Tasks.org sends no `If-Match`, and an error ends its sync of the whole account). Not
+reads at its next sync what is so (Tasks.org sends no `If-Match`, and an error ends its sync of the whole account). The
+calendars that an app computes (`projected-<id>`, read only: `CalendarProjection`, each answered by its owner's service,
+`define#ProjectionOwner`) are there while the user has them on in their calendar, those of HOME's apps for every household
+the user is in, each with at most 1,000 events. Not
 carried: a to-do's alarms, attendees a client writes, and the instances a client removes from a series. CardDAV
 (`mantle.party.ContactDavServices`): each contact book the user may view, as vCard 3.0 from `export#Contacts`; a personal
 book is written (a new card a personal contact through `import#ContactRow`, a changed card replaces the names, the
