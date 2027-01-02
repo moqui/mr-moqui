@@ -2708,6 +2708,9 @@ Recovery.
   ([The reporter's key](../android-libs/README.md#the-reporters-key)).
 - A dataset's fields and conditions of a data document made before keep no mark that the dataset added them, so the dataset
   no longer changes or removes them: edit those in Tools › Data Document.
+- An iMessage bridge whose webhook address is http is given no webhook, unless the address is private and the bridge allows
+  http there (`lanHttp`); its messages then come with the catch-up alone. Give it an https address
+  ([iMessage](interfaces/iMessage.md)).
 
 #### What an existing installation loads and looks for first
 
