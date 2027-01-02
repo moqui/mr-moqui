@@ -112,7 +112,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="ask" noun="Presenter" type="rust" location="moqui_host::presenter::direct::ask_presenter">
-        <description>A signed-in participant of the call asks the presenter; a host decides it (a director's ask is queued at once).</description>
+        <description>A signed-in participant of the call asks the presenter; a host decides it (a director's ask is queued at once).
+            The text is at most 4,000 characters (badRequest), and five asks of a person wait in a session (tooMany).</description>
         <in-parameters><parameter name="presenterSessionId" required="true"/><parameter name="requestText" required="true"/></in-parameters>
         <out-parameters><parameter name="presenterRequestId"/><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
     </service>
