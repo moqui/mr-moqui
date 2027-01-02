@@ -444,4 +444,34 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.mail.EmailServices.send#EmailTemplate" in-map="context"/>
         </actions>
     </service>
+
+    <!-- hemp: framework:process/NightlyClean -->
+    <service verb="clean" noun="UnsentNotices" authenticate="false" transaction="ignore">
+        <description>
+            Delete the messages that send#EmailTemplate's keepIfFailed kept of a mail that could not be sent and whose text is
+            not stored, last changed more than daysToKeep ago, a chunk of rows at a time, each chunk committed on its own; no
+            chunk begins after maxSeconds. Such a row has no sender, subject, text or mail account, so a stored mail and one of
+            the mail client are never among them. One that may have been sent (uncertain) stays until a person settles or closes
+            it in the mail queue.
+        </description>
+        <in-parameters>
+            <parameter name="daysToKeep" type="Integer" default="30"/>
+            <parameter name="maxSeconds" type="Integer" default="600"/>
+        </in-parameters>
+        <out-parameters><parameter name="messagesRemoved" type="Long"/></out-parameters>
+        <actions><script>
+            const cf = ec.entity.conditionFactory
+            const basisTimestamp = new Date(ec.user.timestampMillis(ec.user.nowTimestamp) - daysToKeep * 86400000).toISOString()
+            const unsent = ec.entity.find("moqui.basic.email.EmailMessage")
+                    .condition("statusId", "in", ["ES_READY", "ES_CANCELLED"]).condition("sendError", "not-equals", null)
+                    .condition("lastUpdatedStamp", "&lt;", basisTimestamp)
+            for (const name of ["emailAccountId", "fromAddress", "subject", "body", "bodyText", "messageId", "sentDate"])
+                unsent.condition(name, "equals", null)
+            // nobody has to act on it any more: not sent for sure, settled, or closed
+            unsent.condition(cf.makeCondition([cf.makeCondition("sendOutcome", "in", ["retryable", "permanent"]),
+                cf.makeCondition("sendSettlement", "not-equals", null), cf.makeCondition("statusId", "equals", "ES_CANCELLED")], "or"))
+            messagesRemoved = unsent.disableAuthz().purge(maxSeconds)
+            ec.logger.log("info", `Removed ${messagesRemoved} notices that could not be mailed more than ${daysToKeep} days ago`)
+        </script></actions>
+    </service>
 </services>

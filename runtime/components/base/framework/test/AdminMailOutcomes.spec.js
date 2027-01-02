@@ -486,3 +486,34 @@ feature("while a registered owner cannot be asked, nothing is retried or settled
         out.answered.retryEligible === true
     }
 })
+
+feature("the nightly job removes the old notices kept without their text, and no message that has one, is a person's or is to be settled", {
+    when() {
+        const old = new Date(Date.now() - 31 * 86400000)
+        // as send#EmailTemplate keeps it (keepIfFailed)
+        const unsent = (name, fields) =>
+            message("SPEC_MQ_OLD_" + name, {fromAddress: null, subject: null, body: null, bodyText: null, lastUpdatedStamp: old, ...fields})
+        unsent("GONE", {})
+        unsent("REFUSED", {sendOutcome: "permanent"})
+        unsent("CLOSED", {statusId: "ES_CANCELLED"})
+        unsent("SETTLED", {sendOutcome: "uncertain", sendSettlement: "delivered"})
+        unsent("NEW", {lastUpdatedStamp: new Date(Date.now() - 29 * 86400000)})
+        unsent("UNCERTAIN", {sendOutcome: "uncertain"})
+        unsent("SUBJECT", {subject})
+        unsent("TEXT", {bodyText: body})
+        unsent("FROM", {fromAddress: "notices@queue.example.test"})
+        unsent("ACCOUNT", {emailAccountId: one(MESSAGE, {emailMessageId: ids.account}).emailAccountId})
+        unsent("SENDING", {sendError: null, sendOutcome: null})
+        const out = invoke("org.moqui.mail.EmailServices.clean#UnsentNotices", {daysToKeep: 30})
+        const left = Array.from(find(MESSAGE).condition("emailMessageId", "like", "SPEC_MQ_OLD_%").orderBy("emailMessageId").list())
+        find(MESSAGE).condition("emailMessageId", "like", "SPEC_MQ_OLD_%").deleteAll()
+        const job = one("moqui.service.job.ServiceJob", {jobName: "clean_UnsentNotices_daily"})
+        return {out, left: left.map(row => row.emailMessageId.slice(12)), job}
+    },
+    then({out, left, job}) {
+        out.error == ""
+        Number(out.messagesRemoved) == 4
+        left == ["ACCOUNT", "FROM", "NEW", "SENDING", "SUBJECT", "TEXT", "UNCERTAIN"]
+        job.paused == "N"
+    }
+})

@@ -103,6 +103,7 @@ deployer who has a period to keep to turns it on in System › Operations › Jo
 | | Private conversations with an agent | `llm-facade/retention@private-days` |
 | | Questions of people from outside | `clean_AgentData_daily`, 13 days after they were asked, which is no setting |
 | | Mail, voicemail | `purge_OldContent_daily` `mailDays` and `voicemailDays`, off; until then whoever has the mailbox deletes |
+| | Notices that could not be mailed: to whom and why not, never the text | `clean_UnsentNotices_daily` `daysToKeep`, 30 days; one that may have been sent stays until someone settles it in the mail queue |
 | **Confidential** | Conversations with agents, self audits | `llm-facade/retention`, `llm-facade/self-audit@days` |
 | | Telemetry, with addresses and user ids | The `retention-days` settings of `telemetry` |
 | | What users do in pages and apps (`telemetry/client@level`, `off` by default): tasks tried, forms, controls and screens by their names in the app, counts of keys and presses, searches by their scope, with the user and visit; never what was typed or searched | `telemetry@span-retention-days` and `telemetry@log-retention-days` (7), or when the user turns it off |
