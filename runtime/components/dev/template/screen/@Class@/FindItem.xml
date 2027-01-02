@@ -16,8 +16,8 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Items" default-menu-index="1" menu-image="sym_o_view_list" menu-image-type="icon">
 
-    <transition name="editItem"><default-response url="../EditItem"/></transition>
-    <transition name="createItem"><service-call name="@package@.@Class@Services.create#Item"/>
+    <transition name="editItem" method="get"><default-response url="../EditItem"/></transition>
+    <transition name="createItem" method="post"><service-call name="@package@.@Class@Services.create#Item"/>
         <default-response url="../EditItem"/></transition>
 
     <actions>

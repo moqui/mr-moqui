@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Contact" default-menu-include="false">
 
-    <transition name="saveContact"><actions><script><![CDATA[
+    <transition name="saveContact" method="post"><actions><script><![CDATA[
         if (!contactName || !String(contactName).trim()) ec.message.addValidationError(null, 'contactName', null, ec.l10n.localize('Enter the name'), null)
         if (emailAddress && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(emailAddress))) ec.message.addValidationError(null, 'emailAddress', null, ec.l10n.localize('Enter an email address'), null)
         if (ec.message.hasError()) return

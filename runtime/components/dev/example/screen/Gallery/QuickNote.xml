@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- The answer stays in the dialog: JSON with the message (messageInfos, as a url response carries them) and no screenUrl,
         so the shell's quick-create dialog closes on it and the page under it stays. -->
-    <transition name="saveNote">
+    <transition name="saveNote" method="post">
         <actions><script><![CDATA[
             const text = 'Gallery: the note would be saved' + (recordId ? ' on ' + recordEntity + ' ' + recordId : '') + '; nothing is written.'
             ec.web.sendJsonResponse({messageInfos: [{message: text, type: 'success'}]})

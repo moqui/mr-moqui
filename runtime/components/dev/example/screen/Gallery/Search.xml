@@ -20,13 +20,13 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Search" default-menu-include="false">
 
-    <transition name="editExample"><default-response url="../EditExample"/></transition>
-    <transition name="createExample"><service-call name="example.ExampleServices.create#GalleryExample"/>
+    <transition name="editExample" method="get"><default-response url="../EditExample"/></transition>
+    <transition name="createExample" method="post"><service-call name="example.ExampleServices.create#GalleryExample"/>
         <default-response url="../EditExample"/></transition>
-    <transition name="addAddress"><actions>
+    <transition name="addAddress" method="post"><actions>
         <message type="success">Address in ${stateProvinceGeoId || ''} ${countryGeoId || ''} added (gallery demo: nothing is written)</message>
     </actions><default-response url="."/></transition>
-    <transition name="getGeoCountryStates"><service-call name="org.moqui.impl.BasicServices.get#GeoRegionsForDropDown"
+    <transition name="getGeoCountryStates" method="get" read-only="true"><service-call name="org.moqui.impl.BasicServices.get#GeoRegionsForDropDown"
             in-map="{geoId:countryGeoId, term:term}" web-send-json-response="resultList"/>
         <default-response type="none"/></transition>
 

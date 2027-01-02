@@ -24,12 +24,12 @@ along with this software (see the LICENSE.md file). If not, see
         density="handheld">
 
     <!-- each answers its message as JSON (the QuickNote pattern), which the background submit shows -->
-    <transition name="scanned"><actions><script><![CDATA[
+    <transition name="scanned" method="post"><actions><script><![CDATA[
         const text = `Scanned ${itemId_type || '?'} ${itemId || ''} from ${itemId_scanText || ''}, operation ${scanId || '-'}` +
             ' (gallery demo: nothing is written)'
         ec.web.sendJsonResponse({messageInfos: [{message: text, type: 'success'}]})
     ]]></script></actions><default-response type="none"/></transition>
-    <transition name="putAway"><actions><script><![CDATA[
+    <transition name="putAway" method="post"><actions><script><![CDATA[
         const text = `Put away to ${binId || ''}, operation ${binScanId || '-'} (gallery demo: nothing is written)`
         ec.web.sendJsonResponse({messageInfos: [{message: text, type: 'success'}]})
     ]]></script></actions><default-response type="none"/></transition>

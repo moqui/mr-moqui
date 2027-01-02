@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Review" default-menu-index="3">
 
-    <transition name="createCustomer"><actions><script><![CDATA[
+    <transition name="createCustomer" method="post"><actions><script><![CDATA[
         const draft = JSON.parse(ec.web.sessionAttributes.get('galleryWizard') || '{}')
         if (!draft.customerName) { ec.message.addError(ec.l10n.localize('Start with the customer')); return }
         if (!draft.countryGeoId) { ec.message.addError(ec.l10n.localize('Choose a country in Options before creating the customer')); return }

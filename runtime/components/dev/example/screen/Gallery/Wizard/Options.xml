@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Options" default-menu-index="2">
 
-    <transition name="saveOptions"><actions><script><![CDATA[
+    <transition name="saveOptions" method="post"><actions><script><![CDATA[
         if (!countryGeoId) ec.message.addValidationError(null, 'countryGeoId', null, ec.l10n.localize('Choose a country'), null)
         if (ec.message.hasError()) return
         const draft = JSON.parse(ec.web.sessionAttributes.get('galleryWizard') || '{}')

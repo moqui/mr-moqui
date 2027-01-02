@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Gallery task" default-menu-include="false" render-modes="qvue,tui">
 
     <!-- JSON with the message and no screenUrl: the quick-create dialog closes on it and the page under it stays -->
-    <transition name="saveTask">
+    <transition name="saveTask" method="post">
         <actions><script><![CDATA[
             const text = 'Gallery: the task "' + (taskName || '') + '" would be saved' + (recordId ? ' on ' + recordEntity + ' ' + recordId : '') + '; nothing is written.'
             ec.web.sendJsonResponse({messageInfos: [{message: text, type: 'success'}]})

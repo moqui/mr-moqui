@@ -19,13 +19,13 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Dialog" default-menu-index="11" menu-image="sym_o_open_in_full" menu-image-type="icon">
 
-    <transition name="createEnum"><actions>
+    <transition name="createEnum" method="post"><actions>
         <message type="success">Enumeration ${enumId || ''} created (gallery demo: nothing is written)</message>
     </actions><default-response type="none"/></transition>
-    <transition name="updateEnum"><actions>
+    <transition name="updateEnum" method="post"><actions>
         <message type="success">Enumeration ${enumId || ''} updated (gallery demo: nothing is written)</message>
     </actions><default-response url="."/></transition>
-    <transition name="viewDetail"><default-response url="../Detail"/></transition>
+    <transition name="viewDetail" method="get"><default-response url="../Detail"/></transition>
 
     <actions>
         <entity-find entity-name="moqui.basic.Enumeration" list="enumList">
