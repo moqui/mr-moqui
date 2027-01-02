@@ -24,6 +24,7 @@ const ids = {
     outside: "SPEC_MQ_OUTSIDE",
     claimed: "SPEC_MQ_CLAIMED",
     reset: "SPEC_MQ_RESET",
+    noText: "SPEC_MQ_NO_TEXT",
     draft: "SPEC_MQ_DRAFT"
 }
 const subject = "Spec queue private subject"
@@ -236,6 +237,8 @@ feature(
         when() {
             // settled below, then sent by another caller of the mail service (as BasicComms' resend); of no list here
             message(ids.outside, {emailServerId: "SPEC_MQ_NOWHERE", sendOutcome: "uncertain"})
+            // a notice whose topic stores no mail, kept as it could not be sent; of no list here
+            message(ids.noText, {emailServerId: "SPEC_MQ_NOWHERE", subject: null, body: null, bodyText: null})
             // a bounced message whose retry is under way (claimed): held as a Ready one is, not settled meanwhile
             message(ids.claimed, {statusId: "ES_BOUNCED", sendOutcome: "uncertain", sendClaimDate: ec.user.nowTimestamp})
             const out = {before: count()}
@@ -249,6 +252,7 @@ feature(
                 out.accountSettle = reconcile(ids.account, "delivered")
                 out.resetRow = row(ids.reset)
                 out.reset = retry(ids.reset)
+                out.noText = retry(ids.noText)
                 out.refusedSends = capture.count()
                 out.retried = retry(ids.retry, {operationKey: "spec-mq-1"})
                 out.sends = capture.count()
@@ -348,6 +352,7 @@ feature(
             out.resetRow.retryEligible === false
             out.resetRow.abandonEligible === true
             out.reset.reasonCode === "SIGN_IN_MAIL"
+            out.noText.reasonCode === "NO_TEXT"
             out.refusedSends === 0
             out.retried.applied === true
             out.retried.sent === true

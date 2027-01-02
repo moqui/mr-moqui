@@ -1415,7 +1415,7 @@ A notification to users, by topic. Each setter returns the builder.
 | `type(type)` | `info`, `success`, `warning` or `danger` |
 | `showAlert(flag)`, `alertNoAutoHide(flag)` | Whether the client shows an alert, and one that stays |
 | `persistOnSend(flag)` | Whether the send saves the notification |
-| `emailTemplateId(id)`, `emailMessageSave(flag)` | An email of the notification, and whether the email is saved |
+| `emailTemplateId(id)`, `emailMessageSave(flag)` | An email of the notification, and whether the email is saved; one that is not and could not be sent is kept without its subject and text |
 | `reason(reason)`, `reasonEnumId(enumId)` | A `NotificationReason` enumeration id, or the short name of a seeded one (`mention`, `assignment`, `approval`, `dateAlert`, `reminder`, `comment`, `system`) |
 | `record(entityName, recordId)`, `recordEntityName(name)`, `recordId(id)` | The record the notification is about |
 | `actorUserId(userId)` | Who did what the notification tells of; the current user when not set |

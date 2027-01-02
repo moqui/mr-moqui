@@ -1171,7 +1171,8 @@ along with this software (see the LICENSE.md file). If not, see
             NotificationTopicUser.pushNotifications value then use this as the default. Empty: Y for a topic in the
             NinNotifications inbox (or with no inbox), N for NinUpdates. A notification goes out by Web Push only when it is
             persisted (so it is in the user's notification list) and the user has a WebPushSubscription.</description></field>
-        <field name="emailMessageSave" type="text-indicator"/>
+        <field name="emailMessageSave" type="text-indicator"><description>If Y each mail of the topic is stored as an EmailMessage.
+            Else only one that could not be sent is, without its subject and text, for the mail queue.</description></field>
         <field name="approveServiceName" type="text-medium"><description>A notification on this topic asks its recipients for a
             decision: org.moqui.ui.NotificationServices.approve#NotificationMessage calls this service with recordEntityName,
             recordId, message (the messageJson as a Map) and notificationMessageId. An unviewed message of such a topic is an

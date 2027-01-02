@@ -1060,6 +1060,7 @@ fn send_emails(
         params.insert("bodyParameters".to_string(), Value::Map(wrapped.clone()));
         params.insert("toUserId".to_string(), Value::string(user_id));
         params.insert("createEmailMessage".to_string(), Value::Bool(save));
+        params.insert("keepIfFailed".to_string(), Value::Bool(true));
         // A caller's error, or an earlier recipient's, must not suppress another independent send.
         let out = match crate::service::call::sync_with(
             EMAIL_SERVICE,
