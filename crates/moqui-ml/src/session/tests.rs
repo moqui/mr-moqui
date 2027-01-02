@@ -1804,6 +1804,49 @@ fn a_batched_deadline_reaches_polls_within_one_step() {
     assert_eq!(info_of(&session), serde_json::json!({"poll": false, "sent": false}));
 }
 
+/// A call's time counts its wait for the calls before it: one that waits past its deadline is answered so then, and not
+/// started, while the call that runs goes on to its end.
+#[test]
+fn a_waiting_calls_deadline_counts_its_wait() {
+    let scratch = Scratch::new("batch-wait-deadline");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = batching(&scratch);
+    model.settings = serde_json::json!({"batches": true, "contexts": 1});
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("opens");
+    let running = session.send(steps(40));
+    let began = Instant::now();
+    let waiting = session.send_within(steps(1), Duration::from_millis(200));
+    let late = waiting.wait().expect_err("past its deadline");
+    assert!(matches!(late.kind, ErrorKind::Interrupted(_)), "{late}");
+    assert!(began.elapsed() >= Duration::from_millis(200));
+    assert!(matches!(running.wait(), Ok(Response::Generated { tokens: 40, .. })));
+    assert_eq!(info_of(&session)["started"], 1);
+}
+
+/// Of a shared model's three places one caller holds two at most: its next open waits, and another caller has the third.
+#[test]
+fn a_shared_model_keeps_a_place_for_another_caller() {
+    let scratch = Scratch::new("places-share");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = batching(&scratch);
+    model.settings = serde_json::json!({"batches": true, "contexts": 3});
+    let open = |caller: &str| {
+        let bounds = OpenBounds {
+            wait: Some(Duration::from_millis(100)),
+            ..OpenBounds::default()
+        };
+        engine.open_bounded(&model, caller, serde_json::json!({}), bounds)
+    };
+    let first = open("a").expect("a place");
+    let second = open("a").expect("a second");
+    let refused = open("a").expect_err("the last is kept");
+    assert!(matches!(refused.kind, ErrorKind::Busy(_)), "{refused}");
+    let other = open("b").expect("the last, for another");
+    drop(first);
+    let again = open("a").expect("its second again");
+    drop((second, other, again));
+}
+
 /// A shared model whose settings set no `contexts` is shared among as many sessions as its loaded model says (Qwen4's
 /// plan's number, `contexts` on its model): one until it has loaded, then three here; a fourth waits for a place. A
 /// number written `2.0` reads as 2.

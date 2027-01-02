@@ -18,7 +18,7 @@
 //! each step is `step(model, jobs)` over every running call's job, which streams each call's tokens through its own
 //! `onToken` and answers, aligned with the jobs, a finished call's result or `null` for one that goes on; a result of
 //! `{error}` alone fails that call and no other, where a step that throws fails them all. Calls past
-//! `batch` running wait for one to finish; other requests (`info`) run between steps.
+//! `batch` running wait for one to finish, their wait counted in their time; other requests (`info`) run between steps.
 //!
 //! A call's stop or deadline reaches it alone: its `onToken` answers `false` and the script ends it at the next step
 //! (its reply answered as stopped, or past its deadline as interrupted); the script is interrupted only when a step
@@ -77,8 +77,8 @@ struct Job {
     reply: Reply,
     /// The script's job.
     job: Value,
-    /// Shared with onToken so each poll within a long step sees the call's own deadline.
-    deadline: Rc<Cell<Instant>>,
+    /// Its `onToken` has it too, so each poll within a long step sees it.
+    deadline: Instant,
     tokens: Rc<Cell<usize>>,
     stopped: Rc<Cell<bool>>,
     /// The callback's way to the caller, taken away when the call is answered.
@@ -90,7 +90,8 @@ struct Waiting {
     seq: u64,
     request: Request,
     options: serde_json::Value,
-    timeout: Duration,
+    /// Counted from when it was put in the list: its wait is part of its time.
+    deadline: Instant,
     reply: Reply,
 }
 
@@ -203,7 +204,7 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                     seq,
                     request,
                     options,
-                    timeout,
+                    deadline: Instant::now() + timeout,
                     reply,
                 }),
                 ToWorker::Call {
@@ -256,7 +257,17 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                 return end(&mut active, &mut waiting, control, &fail, closed());
             }
         }
-        // Calls started while there is room.
+        // A waiting call past its deadline is answered now, whether or not there is room for it.
+        let now = Instant::now();
+        waiting.retain(|w| {
+            let waits = now < w.deadline;
+            if !waits {
+                let text = "the call's deadline passed before it started".to_string();
+                answer(&w.reply, w.seq, Err(ErrorKind::Interrupted(text)));
+            }
+            waits
+        });
+        // Calls started while there is room, each with the time it has left.
         while active.len() < start.batch {
             let Some(w) = waiting.pop_front() else { break };
             if control.closed() {
@@ -268,7 +279,7 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                 answer(&w.reply, w.seq, Err(ErrorKind::Interrupted(text)));
                 continue;
             }
-            control.start(w.seq, w.timeout);
+            control.start(w.seq, w.deadline.saturating_duration_since(Instant::now()));
             let begun = catch_unwind(AssertUnwindSafe(|| begin(&mut session, control, &w)));
             control.finish();
             match begun {
@@ -292,7 +303,7 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
         // A prompt lets the speech on its GPUs end first; one that is to end goes on to its end.
         let prompting: Vec<bool> = active.iter().map(|job| is_prompting(&session, job)).collect();
         let held: Vec<bool> = if prompting.contains(&true) && start.speech.running(&gpus) {
-            let ends = |job: &Job| now >= job.deadline.get() || control.closed() || control.stopped_seq(job.seq);
+            let ends = |job: &Job| now >= job.deadline || control.closed() || control.stopped_seq(job.seq);
             let waits = |(job, prompting): (&mut Job, &bool)| {
                 let waits = *prompting && !ends(job) && !job.waits.left(now).is_zero();
                 if waits {
@@ -311,7 +322,7 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
         }
         let limit = active
             .iter()
-            .map(|j| j.deadline.get().saturating_duration_since(now))
+            .map(|j| j.deadline.saturating_duration_since(now))
             .max()
             .unwrap_or_default()
             .max(start.load_timeout.min(Duration::from_secs(60)));
@@ -351,7 +362,7 @@ pub(super) fn run(mut session: Loaded, start: &Start, control: &Arc<Control>, in
                         None => going.push(job),
                         Some(result) => {
                             job.channel.borrow_mut().take();
-                            let response = if finished >= job.deadline.get() {
+                            let response = if finished >= job.deadline {
                                 Err(ErrorKind::Interrupted("the call's deadline passed".to_string()))
                             } else if let Some(error) = failed_alone(&result) {
                                 Err(ErrorKind::Script(error))
@@ -421,25 +432,23 @@ fn begin(session: &mut Loaded, control: &Arc<Control>, w: &Waiting) -> Result<Jo
     let mut cx = session.context.clone();
     let contract = |text: String| ErrorKind::Contract(text);
     let callable = function(&mut cx, &session.script, "start").map_err(contract)?;
-    let (model, time) = (session.model.clone(), Some(w.timeout));
+    let left = w.deadline.saturating_duration_since(Instant::now());
+    let (model, time) = (session.model.clone(), Some(left));
     let mut args = arguments(&mut cx, &session.script, &w.request, &w.options, model, time).map_err(contract)?;
     let tokens = Rc::new(Cell::new(0usize));
     let stopped = Rc::new(Cell::new(false));
-    let deadline = Rc::new(Cell::new(Instant::now() + w.timeout));
     let channel = Rc::new(RefCell::new(Some(w.reply.clone())));
-    args.push(job_callback(&mut cx, w.seq, &channel, control, &tokens, &stopped, &deadline).map_err(contract)?);
+    args.push(job_callback(&mut cx, w.seq, &channel, control, &tokens, &stopped, w.deadline).map_err(contract)?);
     let value = cx
         .call(&callable, Value::Object(session.script.clone()), &args)
         .and_then(|v| settle(&session.runtime, &mut cx, v))
         .map_err(|e| script_error(&mut cx, control, e))?;
-    // As before, start has its own timeout and the steps get a fresh one.
-    deadline.set(Instant::now() + w.timeout);
     Ok(Job {
         waits: Waits::default(),
         seq: w.seq,
         reply: w.reply.clone(),
         job: value,
-        deadline,
+        deadline: w.deadline,
         tokens,
         stopped,
         channel,
@@ -503,18 +512,17 @@ fn job_callback(
     control: &Arc<Control>,
     tokens: &Rc<Cell<usize>>,
     stopped: &Rc<Cell<bool>>,
-    deadline: &Rc<Cell<Instant>>,
+    deadline: Instant,
 ) -> Result<Value, String> {
     let channel = Rc::clone(channel);
     let tokens = Rc::clone(tokens);
     let stopped = Rc::clone(stopped);
-    let deadline = Rc::clone(deadline);
     let control = Arc::clone(control);
     let callback = cx
         .new_function(
             FunctionOptions::new("onToken").length(1),
             move |scope: &mut Scope<'_>| {
-                if channel.borrow().is_none() || Instant::now() >= deadline.get() {
+                if channel.borrow().is_none() || Instant::now() >= deadline {
                     return Ok(Value::Bool(false));
                 }
                 if stopped.get() || control.stopped_seq(seq) || control.closed() {

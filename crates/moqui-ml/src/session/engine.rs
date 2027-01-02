@@ -22,7 +22,8 @@
 //!   thread or memory is wanted for another model.
 //! - **Shared models.** A model whose settings say `batches` (Qwen4, whose script steps its calls together) is held by
 //!   up to its `contexts` sessions at once on one thread: a caller joins its slot without a thread of its own, and past
-//!   them waits for a place (the queue's timeout) rather than loading another copy. A session's stops reach its own
+//!   them waits for a place (the queue's timeout) rather than loading another copy. With three places or more one caller
+//!   holds all but one of them at most. A session's stops reach its own
 //!   calls alone, and the model is given a fresh state when the last session leaves (`session/batched.rs`).
 //! - **Queues.** When every thread is busy, or the caller holds its share of them (`caller_session_share`), a caller
 //!   waits in its mode's queue, of at most `queue_depth`, holding at most `caller_queue_share` places in it; past
@@ -264,6 +265,9 @@ const AFFINITY_WAIT: Duration = Duration::from_secs(2);
 /// The affinities a session remembers, the most recent kept (a chat script keeps at most 16 conversations' caches).
 const AFFINITIES_KEPT: usize = 64;
 
+/// The places of a shared model from which on the last one is kept for other callers ([`Slot::has_place_for`]).
+const PLACES_SHARED: usize = 3;
+
 /// How often a waiting caller's [`OpenBounds::give_up`] is asked.
 const GIVE_UP_POLL: Duration = Duration::from_millis(25);
 
@@ -486,8 +490,8 @@ struct Slot {
     /// The sessions that may hold it at once where another caller joins or waits for it ([`places_of`]); 0 for one that
     /// is loaded again for another caller.
     capacity: usize,
-    /// The sessions holding it.
-    holders: usize,
+    /// The caller of each session holding it.
+    holders: Vec<String>,
 }
 
 impl Slot {
@@ -498,6 +502,13 @@ impl Slot {
     /// A slot of `key` that sessions share, alive and not giving its model a fresh state.
     fn shared(&self, key: &str) -> bool {
         self.capacity > 0 && self.key == key && !self.releasing && !self.control.dead() && !self.control.closed()
+    }
+
+    /// Whether `caller` may hold one more of its places: one is free, and with three or more the last is kept for others
+    /// while the caller holds all the rest. Of two a caller may hold both, its conversation and its chat say.
+    fn has_place_for(&self, caller: &str) -> bool {
+        let mine = self.holders.iter().filter(|holder| *holder == caller).count();
+        self.holders.len() < self.capacity && (self.capacity < PLACES_SHARED || mine + 1 < self.capacity)
     }
 
     fn serves(&self, affinity: &str) -> bool {
@@ -1090,12 +1101,10 @@ impl Engine {
                         .any(|s| s.capacity > 0 && s.key == key && s.releasing && !s.control.dead());
                     match busy_one {
                         // the loaded model's own capacity: its script's, where its plan chose it
-                        Some(index)
-                            if st.slots[index].tx.is_some() && st.slots[index].holders < st.slots[index].capacity =>
-                        {
+                        Some(index) if st.slots[index].tx.is_some() && st.slots[index].has_place_for(caller) => {
                             st.take(caller);
                             let slot = &mut st.slots[index];
-                            slot.holders += 1;
+                            slot.holders.push(caller.to_string());
                             slot.caller = Some(caller.to_string());
                             let (id, tx, control) =
                                 (slot.id, slot.tx.clone().expect("loaded"), Arc::clone(&slot.control));
@@ -1161,7 +1170,7 @@ impl Engine {
                     st.serve(index, bounds.affinity);
                     let slot = &mut st.slots[index];
                     slot.busy = true;
-                    slot.holders = 1;
+                    slot.holders = vec![caller.to_string()];
                     slot.caller = Some(caller.to_string());
                     let (id, tx, control) = (slot.id, slot.tx.clone().expect("reusable"), Arc::clone(&slot.control));
                     return Ok(self.session(id, tx, control, spec, caller, options));
@@ -1255,7 +1264,7 @@ impl Engine {
                     tx: None,
                     affinities: VecDeque::new(),
                     capacity,
-                    holders: 1,
+                    holders: vec![caller.to_string()],
                 });
                 let index = st.slots.len() - 1;
                 st.serve(index, bounds.affinity);
@@ -2824,13 +2833,15 @@ impl Inner {
         st.give_back(caller);
         if let Some(index) = st.slots.iter().position(|s| s.id == slot) {
             let s = &mut st.slots[index];
-            if s.holders > 1 {
+            if s.holders.len() > 1 {
                 // another session still holds the shared model: it goes on, and a waiting session may join
-                s.holders -= 1;
+                if let Some(at) = s.holders.iter().position(|holder| holder == caller) {
+                    s.holders.swap_remove(at);
+                }
                 self.changed.notify_all();
                 return;
             }
-            s.holders = 0;
+            s.holders.clear();
             s.caller = None;
             let alive = !s.control.dead() && s.tx.as_ref().is_some_and(|tx| tx.send(ToWorker::Release).is_ok());
             if alive {

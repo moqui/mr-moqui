@@ -1068,7 +1068,9 @@ environment name, `moqui_conf__ml__download=auto`):
   (with none set, as many as its loaded model says, its `contexts`: Qwen4's plan chooses them at its load; one until
   it has loaded),
   which hold it at once on one thread: a caller joins its slot without a thread of its own (past `max_concurrent`),
-  and past `contexts` waits for a place (the queue's timeout) rather than loading another copy. Its calls are stepped
+  and past `contexts` waits for a place (the queue's timeout) rather than loading another copy. With `contexts` of 3 or
+  more one caller (a user) holds all but one of them at most, so that another has a place. A call's time limit counts from when it is
+  sent, its wait for the calls before it in it. Its calls are stepped
   together by the script, and its `reset` runs when the last session leaves. Measured (2026-12-12,
   `serves_sessions_together_on_gpu`, 160 greedy tokens a reply with two drafts a step): one after another about 105
   tokens a second in all; together 127 for 2 callers, 178 for 4, 200 for 6, 208 for 8. That is plain text. A reply held to a

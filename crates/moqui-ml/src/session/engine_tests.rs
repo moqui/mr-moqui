@@ -155,7 +155,7 @@ fn slot(id: u64, model: &str, gpu: Option<&str>, need: Need, loading: bool) -> S
         tx: None,
         affinities: VecDeque::new(),
         capacity: 0,
-        holders: 0,
+        holders: Vec::new(),
     }
 }
 
