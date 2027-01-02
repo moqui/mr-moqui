@@ -346,7 +346,8 @@ backup, Save backup key…, and the last backup's time. The folder and whether t
 - **Back up now:** a `pg_dump` of the live database (`moqui save-db --recipient`), named
   `moqui-<stamp>-manual.dump.age`, outside the nightly rotation, with the content database's
   `moqui_content-<stamp>-manual.dump.age` beside it.
-- **Restore:** backs up the current data (`-before-restore`, and does not go on if that fails), stops the node, runs
+- **Restore:** asks first, and says to restore only a backup that you made or whose maker you trust, since it replaces
+  the accounts and settings too; backs up the current data (`-before-restore`, and does not go on if that fails), stops the node, runs
   `moqui load-save` on the chosen `moqui-` dump (which restores the content database from the dump beside it; another
   database's dump is refused), and starts it again. A sealed dump is opened with the key from the store, or a key file
   the user picks when that is not the key it was sealed to, checked before anything stops; the key goes to `moqui

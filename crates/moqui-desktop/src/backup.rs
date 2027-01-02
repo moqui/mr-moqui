@@ -836,8 +836,9 @@ fn pick_key(app: &AppHandle, dump: PathBuf, name: String) {
 /// Confirm the restore of `dump`, opened with `key` when it is sealed, then [`restore`].
 fn confirm_restore(app: &AppHandle, dump: PathBuf, name: String, key: Option<String>) {
     let description = format!(
-        "All data in MR Moqui is replaced with the backup {name}. A backup of the data now is taken first. The node \
-         stops while it restores."
+        "All data in MR Moqui is replaced with the backup {name}, its accounts and settings too. Restore only a backup \
+         that you made, or whose maker you trust. A backup of the data now is taken first. The node stops while it \
+         restores."
     );
     let confirm_app = app.clone();
     pick(
