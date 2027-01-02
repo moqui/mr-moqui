@@ -139,8 +139,12 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Stop a share of the current user's own at once: its latest position is deleted, its audience and
             the owner's other devices are told on locationShare:shareId, and a device still sending gets 410. A kept
             trail stays for its trailKeepDays, or until delete#Trail. A share already ended is left as it is. Refused:
-            SHARE_NOT_FOUND (not the caller's).</description>
-        <in-parameters><parameter name="shareId" required="true"/></in-parameters>
+            SHARE_NOT_FOUND (not the caller's), OTHER_DEVICE (onlySentHere, and another device or a page sends it now).</description>
+        <in-parameters>
+            <parameter name="shareId" required="true"/>
+            <parameter name="onlySentHere" type="Boolean"><description>Stop it only while this request's device sends it: a
+                phone's own stop (its location permission gone), not one its owner asked for</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="reasonCode"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('stop', context))</script></actions>
     </service>

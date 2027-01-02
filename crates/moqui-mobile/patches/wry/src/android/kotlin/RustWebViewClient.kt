@@ -139,6 +139,12 @@ class RustWebViewClient(webView: RustWebView, context: Context): WebViewClient()
         }
     }
 
+    // MR Moqui patch: nothing of the page before is drawn from the next frame on; not for a page another has replaced
+    override fun onPageCommitVisible(view: WebView, url: String) {
+        super.onPageCommitVisible(view, url)
+        if (url == currentUrl) (view.context as? WryActivity)?.onPageVisible(view)
+    }
+
     override fun onPageFinished(view: WebView, url: String) {
         // the replaced page can still finish before the reload starts; it never reported onPageLoading
         if (url == replacedPageUrl) return

@@ -57,8 +57,9 @@ built it gave it a key for that ([Reports of crashes and use](#reports-of-crashe
   it (the notification, Maps, another device taking it over: the notification's Stop also tells your server, again
   until it hears or the share's end has passed), and when you sign out (the app tells your server while it still can;
   with no network your server stops the share when it hears of the sign-out, and otherwise at its end). Taking the
-  location permission away ends the app's process: nothing more is sent, and the share goes stale (its audience sees
-  how old the last position is) until its end or until you stop it. For an approximate share the app asks only for
+  location permission away ends the app's process: nothing more is sent, and the app stops the share on your server the
+  next time Android runs it, at once or within about 15 minutes, longer while the phone sleeps or has no network; until
+  then its audience sees how old the last position is. For an approximate share the app asks only for
   approximate location; if you allowed precise location, the Android service rounds an approximate fix to about 1 km
   and a minute before queuing it. Your phone keeps only the latest unsent point unless you choose a trail. With a
   trail it can queue up to 100,000 points for up to seven days. The queue is encrypted on disk. Stop, sign-out and

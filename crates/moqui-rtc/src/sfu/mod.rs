@@ -1377,9 +1377,14 @@ impl Sfu {
                 Propagated::MediaData(_, data, track) if pid != origin => {
                     p.handle_media_data_out(config, track, data, now)
                 }
-                Propagated::KeyframeRequest { to, mid, rid, kind, .. } if pid == *to => {
-                    p.request_keyframe(*mid, *rid, *kind, now)
-                }
+                Propagated::KeyframeRequest {
+                    to,
+                    mid,
+                    rid,
+                    kind,
+                    opening,
+                    ..
+                } if pid == *to => p.request_keyframe(*mid, *rid, *kind, *opening, now),
                 _ => continue,
             }
             self.pending.insert(pid);

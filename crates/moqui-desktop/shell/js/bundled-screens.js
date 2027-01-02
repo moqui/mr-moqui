@@ -12260,9 +12260,12 @@ const chatRoom = {
         },
         toggleRoomScreen() {
             if (needsConnection()) return;
-            const on = !(this.member && this.member.screenSecure === 'Y');
-            this.post('roomScreenSecure', { chatRoomId: this.roomId, on: on ? 'true' : 'false' }).then((json) => {
-                if (this.member) this.member = Object.assign({}, this.member, { screenSecure: json.screenSecure ? 'Y' : null });
+            const roomId = this.roomId, on = !(this.member && this.member.screenSecure === 'Y');
+            this.post('roomScreenSecure', { chatRoomId: roomId, on: on ? 'true' : 'false' }).then((json) => {
+                if (this.roomId !== roomId || !this.member || !this.room || this.room.chatRoomId !== roomId) return;
+                this.member = Object.assign({}, this.member, { screenSecure: json.screenSecure ? 'Y' : null });
+                this.settingSaved('screenSecure');
+                this.reloadMeta();
             }, () => {});
         },
         otpLine(item) { return moqui.chat.otp.line(item.event); },
@@ -12491,13 +12494,17 @@ const chatRoom = {
             const saved = previous.then(() => this.post('setNotification', { chatRoomId: roomId, [key]: String(value) })).then((json) => {
                 if (this.room && this.room.chatRoomId === roomId && this.roomId === roomId && this.member && json[field] !== undefined) {
                     this.member[field] = json[field];
-                    const versions = this.settingVersions || {};
-                    this.settingVersions = { ...versions, [field]: (versions[field] || 0) + 1 };
+                    this.settingSaved(field);
                 }
                 this.$emit('changed');
             }, () => {});
             writes.set(id, saved);
             return saved.finally(() => { if (writes.get(id) === saved) writes.delete(id); });
+        },
+        // a read of the room that began before this keeps the field as it is now (applyMeta)
+        settingSaved(field) {
+            const versions = this.settingVersions || {};
+            this.settingVersions = { ...versions, [field]: (versions[field] || 0) + 1 };
         },
         setLevel(level) { return this.setMemberSetting('notificationLevelEnumId', level); },
         toggleMute() { return this.setMemberSetting('isMuted', !(this.member && this.member.isMuted)); },

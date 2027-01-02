@@ -1192,6 +1192,9 @@ accepted invite:
   notification socket while it shows it: a position moves the marker, a new end is taken, and `ended` (or `revoked`, to
   a viewer) takes the share off and lets go of its topic. A position's age is kept from when it was first read or
   pushed (Browse stamps each read once), so a configuration drawn again never makes an old position fresh.
+  Positions are pushed to the audience, not to the owner: a page that sends a share shows the server's answer, and in
+  the Android app, whose service sends it, Browse reads the shares again each minute while it shows, and after seconds
+  while one has no position yet.
 - **The Live location panel.** *Shared with me*: each person's label, the age of the position, the end, Show on map,
   and Directions (in the Android app a `geo:` link its `openExternal` hands to the phone's maps app; elsewhere Open in
   OpenStreetMap, the place at openstreetmap.org in a new window, offered only while `maps@external-requests` is on,
@@ -1316,7 +1319,8 @@ deleted is kept, with them, for the next run.
   `report_location` to `/qapps/reportClientLocation` with the account's device key, a transition of the webroot's
   `qapps` that every signed-in user reaches (Browse's own are `MAPS_APP`'s, while every signed-in user may own a share),
   which calls `report#Position` and answers its outcome as `statusCode`, as `reportPosition` does; its Stop, and
-  notifications turned off, stop the share on the server too (`/qapps/stopClientLocation`). A share the service could
+  notifications turned off or the location permission taken away, stop the share on the server too
+  (`/qapps/stopClientLocation`; the last two with `onlySentHere`, which leaves a share another device sends by now). A share the service could
   not start (notifications off, the app not in front) is sent by the page while it is open, as a browser does. The
   app's notification check lists the location permission and the shares the phone sends.
 - **The desktop app** shares as a browser does: the page sends while its window is open (`watchPosition`). A server's

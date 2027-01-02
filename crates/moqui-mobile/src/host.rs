@@ -383,12 +383,24 @@ pub(crate) struct MobileHost {
     /// went ([`Self::navigate`]): a `joined` checked against a page that is going is told before the page's end, which
     /// then ends it, never after.
     pub(crate) calls: Mutex<()>,
-    /// The legs the shell's page has in its calls, left for it when its renderer goes ([`crate::native::leave_lost`]).
-    pub(crate) legs: Mutex<crate::calls::Legs>,
+    /// The legs the shell's page has in its calls, left for it when its renderer goes, or at the next start when the
+    /// process does ([`crate::native::leave_lost`]). Through [`Self::legs`].
+    legs: Mutex<crate::calls::Legs>,
 }
 
 impl MobileHost {
+    /// `change` on the legs the page has in its calls, and what it leaves of them kept for the next process.
+    pub(crate) fn legs<T>(&self, change: impl FnOnce(&mut crate::calls::Legs) -> T) -> T {
+        let mut legs = moqui_lib::sync::lock(&self.legs);
+        let changed = change(&mut legs);
+        if let Err(err) = legs.keep(&self.dir) {
+            log::warn!("Calls: the legs to leave are not kept: {err}");
+        }
+        changed
+    }
+
     pub(crate) fn new(app: AppHandle, network: bool, dir: PathBuf) -> Self {
+        let legs = crate::calls::Legs::of_last_process(&dir);
         Self {
             app,
             client: Mutex::new(None),
@@ -401,7 +413,7 @@ impl MobileHost {
             answer: Mutex::new(None),
             dial: Mutex::new(None),
             calls: Mutex::new(()),
-            legs: Mutex::default(),
+            legs: Mutex::new(legs),
         }
     }
 
@@ -784,7 +796,7 @@ impl MobileHost {
         if let Some(to) = navigating {
             self.page.navigating(Some(to));
         }
-        moqui_lib::sync::lock(&self.legs).page_gone();
+        self.legs(crate::calls::Legs::page_gone);
         crate::download::page_gone();
         #[cfg(target_os = "android")]
         if let Err(err) = crate::android::calls_page_gone() {
@@ -798,6 +810,13 @@ impl MobileHost {
         #[cfg(target_os = "android")]
         if let Err(err) = crate::android::chat_room_shown("", "") {
             log::warn!("The chat notifications were not told the page went: {err}");
+        }
+        // a room or a photo whose screenshots it blocked: they stay blocked until the next page is drawn
+        #[cfg(target_os = "android")]
+        if navigating.is_none() {
+            if let Err(err) = crate::android::screen_security_page_gone() {
+                log::warn!("The screen security was not told the page went: {err}");
+            }
         }
     }
 
@@ -917,7 +936,7 @@ impl ClientHost for MobileHost {
     fn socket_event(&self, page: &str, id: u64, event: &Value) {
         if page == MAIN {
             if let Some((leg, generation)) = event["text"].as_str().and_then(crate::calls::joined_frame) {
-                moqui_lib::sync::lock(&self.legs).bound(leg, generation);
+                self.legs(|legs| legs.bound(leg, generation));
             }
             self.eval(&format!(
                 "window.__moquiSocketEvent && window.__moquiSocketEvent({id}, {event})"
@@ -1072,7 +1091,7 @@ impl ShellHost for MobileHost {
             #[cfg(target_os = "android")]
             let waiting = crate::android::location_pending_stops(&account.id).unwrap_or_default();
             #[cfg(not(target_os = "android"))]
-            let waiting: Vec<String> = Vec::new();
+            let waiting = std::collections::HashMap::new();
             let stopped = crate::location::stop_account_on_server(
                 &account.id,
                 &waiting,
