@@ -190,16 +190,19 @@ feature("the privacy settings are the user's, and Block screenshots here is the 
         const bad = as(A, PRIV + "store#ChatPrivacyPrefs", {screenSecurity: "sometimes"})
         const on = as(B, PRIV + "set#RoomScreenSecure", {chatRoomId: shared.team, on: true})
         const member = row("moqui.chat.ChatRoomMember", {chatRoomId: shared.team, userId: B})
+        // what the room's page reads as it opens, which the app's block of screenshots goes by
+        const opened = as(B, "org.moqui.chat.ChatServices.get#RoomAccess", {chatRoomId: shared.team, userId: B})
         const stranger = as(C, PRIV + "set#RoomScreenSecure", {chatRoomId: shared.team, on: true})
-        return {saved, prefs, bad, on, member, stranger}
+        return {saved, prefs, bad, on, member, opened, stranger}
     },
-    then({saved, prefs, bad, on, member, stranger}) {
+    then({saved, prefs, bad, on, member, opened, stranger}) {
         saved.errors == ""
         prefs.screenSecurity == "encrypted"
         prefs.otpDelete == false
         bad.errors.includes("Choose off")
         on.screenSecure == true
         member.screenSecure == "Y"
+        opened.member.screenSecure == "Y"
         stranger.reasonCode == "notFound"
     }
 })
