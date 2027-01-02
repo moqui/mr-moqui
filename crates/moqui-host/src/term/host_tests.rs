@@ -95,6 +95,7 @@ fn the_environment_leaves_out_the_confs_names_and_sets_the_terminals() {
     let server = vec![
         ("PATH".to_string(), "/usr/bin".to_string()),
         ("MOQUI_CONF".to_string(), "conf/x.xml".to_string()),
+        ("MOQUI_RUNTIME".to_string(), "/srv/runtime".to_string()),
         (
             "moqui_conf__entity_facade__crypt_pass".to_string(),
             "secret".to_string(),
@@ -109,7 +110,6 @@ fn the_environment_leaves_out_the_confs_names_and_sets_the_terminals() {
     let env = environment(&EnvFor {
         server,
         session_id: "s1",
-        runtime: Path::new("/srv/runtime"),
         username: "john.doe",
         profile: &profile,
         drive: Some(("token".to_string(), "http://127.0.0.1:8080".to_string())),
@@ -117,6 +117,8 @@ fn the_environment_leaves_out_the_confs_names_and_sets_the_terminals() {
     let get = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
     assert_eq!(get("PATH"), Some("/usr/bin"));
     assert_eq!(get("MOQUI_CONF"), None);
+    // moq in another checkout's directory works on that checkout's runtime, not on the server's
+    assert_eq!(get("MOQUI_RUNTIME"), None);
     assert_eq!(get("moqui_conf__entity_facade__crypt_pass"), None);
     assert_eq!(get("MOQUI_CONF__SSH_SERVER__HOST_KEY"), None);
     assert_eq!(get("TERM"), Some("xterm-256color"));

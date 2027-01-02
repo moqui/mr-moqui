@@ -18879,7 +18879,9 @@
         if (shell.render) options.render = shell.render;
         else options.template = shell.template;
         const app = root.Vue.createApp(options);
-        const quasarOptions = { config: Object.assign({ brand: { info: "#1e7b8e" }, notify: { progress: true, closeBtn: "X", position: "top-right" }, loadingBar: { color: "primary", size: "3px", position: "top" } }, config.quasar),
+        const quasarOptions = { config: Object.assign({ brand: { info: "#1e7b8e" }, notify: { progress: true, closeBtn: "X", position: "top-right" }, loadingBar: { color: "primary", size: "3px", position: "top" } }, config.quasar,
+            // the user's mode from the start: the mount waits for the catalog, and Quasar would make the page light until then
+            { dark: config.darkMode === "auto" ? "auto" : !!config.darkMode }),
             plugins: qvt.quasarPlugins(root.Quasar) };
         const langKey = String(config.quasarLang || "enUS").replace(/-([a-zA-Z])/g, (m, ch) => ch.toUpperCase()).replace("-", "");
         if (root.Quasar.Lang && root.Quasar.Lang[langKey]) quasarOptions.lang = root.Quasar.Lang[langKey];

@@ -53,6 +53,22 @@ fn the_keys_of_the_tabs_are_a_browser_s() {
         assert_eq!(action(&key(code, shift, true, true)), None, "with Alt: {code}");
         assert_eq!(action(&key(code, shift, false, false)), None, "its release: {code}");
     }
+    // Control+Shift with a number on every OS, left to a website first
+    for (code, wanted) in [
+        (49, Some(Action::At(0))),
+        (56, Some(Action::At(7))),
+        (57, Some(Action::Last)),
+        (48, None),
+    ] {
+        let shifted = WebKey {
+            control: true,
+            command: false,
+            ..key(code, true, false, true)
+        };
+        assert_eq!(action(&shifted), wanted, "Ctrl+Shift, {code}");
+        assert_eq!(page_first(&shifted), wanted.is_some(), "Ctrl+Shift, {code}");
+        assert!(!page_first(&key(code, false, false, true)), "{code}");
+    }
     let typed = WebKey {
         control: false,
         command: false,

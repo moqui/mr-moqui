@@ -150,8 +150,9 @@ pub(crate) struct SiteState(pub(crate) Mutex<Asks>);
 
 /// The runtime's hooks for web tab `label`.
 pub(crate) fn hooks(app: &AppHandle, label: &str) -> WebContentHooks {
-    let (keys, finds, permissions, auths) = (app.clone(), app.clone(), app.clone(), app.clone());
-    let (key_label, find_label, permission_label, auth_label) = (
+    let (keys, left, finds, permissions, auths) = (app.clone(), app.clone(), app.clone(), app.clone(), app.clone());
+    let (key_label, left_label, find_label, permission_label, auth_label) = (
+        label.to_string(),
         label.to_string(),
         label.to_string(),
         label.to_string(),
@@ -159,6 +160,9 @@ pub(crate) fn hooks(app: &AppHandle, label: &str) -> WebContentHooks {
     );
     WebContentHooks {
         key: Some(Arc::new(move |key| tab_key(&keys, &key_label, key))),
+        key_left: Some(Arc::new(move |key| {
+            super::keys::page_first(key) && super::keys::pressed(&left, &left_label, key)
+        })),
         find_result: Some(Arc::new(move |result| found(&finds, &find_label, result))),
         permission: Some(Arc::new(move |ask| {
             permission_asked(&permissions, &permission_label, ask)
@@ -615,7 +619,7 @@ pub(crate) fn key_action(key: &WebKey) -> Option<&'static str> {
 /// A key of tab `label`: the chrome's when it names one of its actions (or Escape while a find is open), else the
 /// page's.
 fn tab_key(app: &AppHandle, label: &str, key: &WebKey) -> bool {
-    if super::keys::pressed(app, label, key) {
+    if !super::keys::page_first(key) && super::keys::pressed(app, label, key) {
         return true;
     }
     let Some(tab) = super::tab_of(app, label) else {

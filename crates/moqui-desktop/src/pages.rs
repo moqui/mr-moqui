@@ -29,7 +29,7 @@
 
 use tauri::ipc::CapabilityBuilder;
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
-use tauri::window::WindowBuilder;
+use tauri::window::{Color, WindowBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewBuilder, WebviewUrl};
 use tauri_runtime_cef::{FrameEvent, FrameEventKind, WebContentHooks, WebviewBuilderCefExt};
 
@@ -245,11 +245,24 @@ fn node_page(app: &AppHandle, label: &str, url: &Url) -> WebviewBuilder<tauri::D
         .on_new_window(move |url, features| new_window(&opening, &opening_label, &url, features.size()))
 }
 
+/// What a tab shows until its page draws: a grey halfway between the page's dark and its light, as which of them the user has is
+/// known only to the page. White would flash in dark mode.
+const STARTING: Color = Color(0x77, 0x77, 0x77, 0xff);
+
+/// A document that sets no background (a print page, a text file) would keep [`STARTING`]: it gets the one a browser gives it.
+const BACKGROUND: &str = r#"document.addEventListener("DOMContentLoaded", () => {
+    const clear = (el) => { const s = getComputedStyle(el); return s.backgroundImage === "none" && /^(transparent|rgba\(.*, 0\))$/.test(s.backgroundColor); };
+    const html = document.documentElement;
+    if (clear(html) && (!document.body || clear(document.body))) html.style.backgroundColor = "Canvas";
+});"#;
+
 /// What every page of the app in a tab has, a node's or a client's server's: its downloads, its permissions, its keys,
 /// its title and state in the strip, and its end.
 pub(crate) fn page(app: &AppHandle, label: &str, url: &Url) -> WebviewBuilder<tauri::DynRuntime> {
     let (titles, frames, frame_label) = (app.clone(), app.clone(), label.to_string());
     WebviewBuilder::new(label, WebviewUrl::External(url.clone()))
+        .background_color(STARTING)
+        .initialization_script(BACKGROUND)
         .on_download(on_download)
         .on_permission_request(crate::bridge::on_permission)
         .on_page_load(|webview, payload| {

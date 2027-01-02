@@ -404,6 +404,11 @@ module.exports = {
             const next = tab && this.tree().neighbor(tab.root, tab.focus, forward);
             if (next) this.focusPane(next.id);
         },
+        // the next or previous tab, around the ends; its pane takes the keys (watch active)
+        moveTab(forward) {
+            const at = this.tabs.findIndex((tab) => tab.id === this.active);
+            if (at >= 0) this.active = this.tabs[(at + (forward ? 1 : this.tabs.length - 1)) % this.tabs.length].id;
+        },
         // ---- the side list ----
         showHere(id) {
             for (const tab of this.tabs) {
@@ -443,8 +448,13 @@ module.exports = {
         },
         cycleNotify(id) { this.store().cycleNotify(id).catch((err) => this.notify(err)); },
         // the terminal's own keys (§9.5): Ctrl+Shift chords, which xterm.js passes over, rebindable as moqui.keymap actions;
-        // none of them is a key a browser keeps for itself (Ctrl+Shift+N, T, W and Tab are)
+        // none of them is a key a browser keeps for itself (Ctrl+Shift+N, T, W and Tab are). Ctrl+PgUp and PgDn are a browser's
+        // for its own tabs, so they are this screen's tabs' in the desktop app alone, which leaves a page the keys it takes.
         keyBindings() {
+            const tabKeys = window.moquiDesktop && !this.solo ? [
+                { keys: "Ctrl+PageDown", action: "terminalNextTab", label: localize("Next terminal tab"), run: () => this.moveTab(true) },
+                { keys: "Ctrl+PageUp", action: "terminalPreviousTab", label: localize("Previous terminal tab"), run: () => this.moveTab(false) }
+            ] : [];
             return [
                 { keys: "Ctrl+Shift+Enter", action: "terminalNew", label: localize("New terminal session"), run: () => this.openFirst() },
                 { keys: "Ctrl+Shift+D", action: "terminalSplitRight", label: localize("Split right"), run: () => this.splitPane(this.focusedPane, "row") },
@@ -458,7 +468,7 @@ module.exports = {
                 { keys: "Ctrl+Shift+ArrowDown", action: "terminalNextPrompt", label: localize("Next prompt"), run: () => { const key = this.focusedSession(); if (key) this.store().jumpPrompt(key, false); } },
                 { keys: "Ctrl+Shift+End", action: "terminalEnd", label: localize("Jump to the end of the output"), run: () => { const key = this.focusedSession(); if (key) this.store().jumpToEnd(key); } },
                 { keys: "Ctrl+Shift+G", action: "terminalLeave", label: localize("Leave the terminal"), run: () => { const canvas = document.getElementById("m-canvas"); if (canvas) { canvas.setAttribute("tabindex", "-1"); canvas.focus(); } } }
-            ];
+            ].concat(tabKeys);
         }
     }
 };
