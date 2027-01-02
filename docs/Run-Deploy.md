@@ -2895,7 +2895,8 @@ its directory, so a location begins with `components/`.
    ```
 
    On MySQL, the same with `MODIFY COLUMN fetch_token_hash VARCHAR(255)`, and `business_dataset`'s `field_seq_ids` and
-   `condition_seq_ids` to `TEXT` (Postgres keeps every text field as `TEXT` already).
+   `condition_seq_ids` and, on an edge node, `edge_replica_conflict`'s `item_key` to `TEXT` (Postgres keeps every text field as
+   `TEXT` already).
 
    The two terminal tables are made again at the next start, keyed by the user's id; name the OS accounts again
    ([Terminal](ui/Terminal.md#os-accounts)).

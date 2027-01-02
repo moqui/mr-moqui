@@ -368,7 +368,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="entityName" type="text-medium" is-pk="true"/>
         <field name="pkHash" type="id-long" is-pk="true"/>
         <field name="claimKind" type="id"/>
-        <field name="itemKey" type="text-medium" encrypt="true"/>
+        <field name="itemKey" type="text-intermediate" encrypt="true"/>
         <field name="ownerText" type="text-medium"/>
         <field name="pkJson" type="text-very-long" encrypt="true"/>
         <field name="fieldsJson" type="text-very-long" encrypt="true"/>
