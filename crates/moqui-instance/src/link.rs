@@ -784,11 +784,25 @@ pub fn bundle_ready(instance_id: &str) -> bool {
     lock(&BUNDLES).get(instance_id).is_some_and(|held| held.until > now)
 }
 
+/// A bundle taken for its instance, with the time it is held until ([`put_back_bundle`]).
+pub struct TakenBundle {
+    pub values: BundleValues,
+    until: i64,
+}
+
 /// The bundle held for `instance_id`, once: none when there is none or its time passed.
 #[must_use]
-pub fn take_bundle(instance_id: &str) -> Option<BundleValues> {
-    let held = lock(&BUNDLES).remove(instance_id)?;
-    (held.until > moqui_core::user::now_millis()).then_some(held.values)
+pub fn take_bundle(instance_id: &str) -> Option<TakenBundle> {
+    let Held { values, until } = lock(&BUNDLES).remove(instance_id)?;
+    (until > moqui_core::user::now_millis()).then_some(TakenBundle { values, until })
+}
+
+/// Hold `taken` again, until the time it had: it did not reach `instance_id`. One held for it meanwhile stays.
+pub fn put_back_bundle(instance_id: &str, taken: TakenBundle) {
+    lock(&BUNDLES).entry(instance_id.to_string()).or_insert(Held {
+        values: taken.values,
+        until: taken.until,
+    });
 }
 
 /// Forget the bundle held for `instance_id` (its provision was undone, or its link revoked).
