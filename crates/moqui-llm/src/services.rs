@@ -1368,12 +1368,24 @@ fn get_prompt_preview(parameters: &Parameters, facade: &EntityFacade) -> Out {
         Vec::new()
     };
     let tools = prompt::offered_tools(surface, variant);
+    // and so are another user's personal skills, whose names and descriptions the catalog lists: AgentAudit's, the read logged
+    let reason = format!("prompt preview of user {user_id} in System › LLM");
+    let skills_shown = memory_shown
+        || (!user_id.is_empty()
+            && super::assist::audit::may_read(
+                facade,
+                Some(&user_id),
+                None,
+                None,
+                super::assist::audit::Reason::of(&reason),
+            )?
+            .shown());
     // the catalog a conversation started on the sample page would list
     let index = super::skills::SkillIndex::for_audience(
         &factory,
         facade,
         &super::skills::Audience {
-            user_id: Some(&user_id).filter(|id| !id.is_empty()).map(String::as_str),
+            user_id: skills_shown.then_some(user_id.as_str()),
             agent_id: Some(&agent_id),
             surface: Some(surface),
         },
@@ -1515,6 +1527,7 @@ fn get_prompt_preview(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("totals", totals),
         ("requestJson", opt(request_json)),
         ("memoryShown", Value::Bool(memory_shown)),
+        ("skillsShown", Value::Bool(skills_shown)),
     ]))
 }
 

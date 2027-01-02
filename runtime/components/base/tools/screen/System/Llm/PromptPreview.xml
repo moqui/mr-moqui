@@ -64,6 +64,7 @@ along with this software (see the LICENSE.md file). If not, see
             <label text="Total: ${totals.totalChars ?? 0} characters, about ${totals.totalTokens ?? 0} tokens (${totals.charsPerToken ?? ''} characters per token) of a budget of ${totals.budget ?? 0} in a window of ${totals.contextWindow ?? 0}; compaction starts at ${totals.highWatermark ?? 0}." type="p"/>
             <label text="Tools: ${totals.toolCount ?? 0}, ${totals.toolsChars ?? 0} characters of schema. Tools hash ${preview?.toolsHash ?? ''}." type="p"/>
             <label text="The user's memory is shown only for your own user." type="p" condition="!preview?.memoryShown"/>
+            <label text="Another user's personal skills are left out: they need the AgentAudit permission." type="p" condition="preview?.skillsShown === false"/>
         </box-body></container-box>
 
         <container-box><box-header title="Sections"/><box-body>

@@ -33,6 +33,16 @@ feature("an AgentAdmin gets another user's personal skill without its text, and 
   retrieval.error.includes('AgentAudit');audited.skillText.includes('passphrase');auditedRetrieval.error==''
   logs.length==2;logs.every(l=>l.targetUserId=='SKILL_T_OWNER')},
 })
+feature("a prompt preview for another user lists their personal skills only to AgentAudit, with the read logged, and works without",{
+ when(){assert.ok(ec.user.internalLoginUser("john.doe"));ec.artifactExecution.disableAuthz()
+  const preview=userId=>{const out=call(S+'get#PromptPreview',{userId})||{};ec.message.clearAll();return{text:String(out.systemText||''),skillsShown:out.skillsShown}}
+  const admin=preview('SKILL_T_OWNER'),before=list('moqui.agent.AgentAuditLog',{auditorUserId:'SKILL_T_AUDITOR'}).length
+  login('skill.auditor');ec.artifactExecution.disableAuthz();let audited
+  try{audited=preview('SKILL_T_OWNER')}finally{assert.ok(ec.user.internalLoginUser("john.doe"));ec.artifactExecution.disableAuthz()}
+  return{admin,audited,logged:list('moqui.agent.AgentAuditLog',{auditorUserId:'SKILL_T_AUDITOR'}).length-before}},
+ then({admin,audited,logged}){admin.text.length>0;admin.skillsShown==false
+  audited.text.length>0;audited.skillsShown==true;logged==1},
+})
 // the screens, with authorization on: SkillDetail shows another user's personal skill's text only to an auditor, and
 // writes the read; SkillList takes no find on a skill's text, so it tells nothing of what a personal skill says
 feature("Skills screens hide a personal skill's text, log the auditor's read, and find nothing by text",{

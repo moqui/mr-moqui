@@ -210,7 +210,8 @@ along with this software (see the LICENSE.md file). If not, see
             characters, calibrated tokens, cap and share of the model's budget, the tools with their schema sizes, the
             system text, the tail, and the request as the model's protocol would send it with a sample message
             (requestJson, "copy as sent"). The model is modelId, else the agent's feature or tier. The user's memory is
-            shown only for the viewer's own user. Nothing is stored.</description>
+            shown only for the viewer's own user. Another user's personal skills are in the catalog only for a holder of
+            AgentAudit, with the read logged (skillsShown). Nothing is stored.</description>
         <in-parameters>
             <parameter name="agentId" default-value="assist"/>
             <parameter name="surface"><description>drawer, chat, a2a, mcp, job or tui</description></parameter>
@@ -235,6 +236,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="totals" type="Map"/>
             <parameter name="requestJson"/>
             <parameter name="memoryShown" type="Boolean"/>
+            <parameter name="skillsShown" type="Boolean"/>
         </out-parameters>
     </service>
 
