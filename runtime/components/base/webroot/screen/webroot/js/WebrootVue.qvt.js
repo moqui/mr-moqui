@@ -4284,19 +4284,23 @@
         moqui.formAnswerListeners.push(fn);
         return () => { const index = moqui.formAnswerListeners.indexOf(fn); if (index >= 0) moqui.formAnswerListeners.splice(index, 1); };
     };
-    // The forms whose submit has no answer yet. moqui.onFormSent(fn): fn(form, sending) as one is sent, and once it was answered or failed.
-    moqui.formsSending = new Set();
+    // The forms with a submit that has no answer yet, and how many of each. moqui.onFormSent(fn): fn(form, sending) as one is sent, and once
+    // all it sent was answered or failed.
+    moqui.formsSending = new Map();
     moqui.formSentListeners = [];
     moqui.onFormSent = (fn) => { moqui.formSentListeners.push(fn); };
     const formSending = (vm, sending) => {
-        if (sending) moqui.formsSending.add(vm);
+        const out = moqui.formsSending.get(vm) || 0;
+        if (sending) moqui.formsSending.set(vm, out + 1);
+        else if (out > 1) { moqui.formsSending.set(vm, out - 1); return; }
         else if (!moqui.formsSending.delete(vm)) return;
         moqui.formSentListeners.forEach((fn) => { try { fn(vm, sending); } catch (err) { console.error("form listener failed", err); } });
     };
-    moqui.formAnswered = (vm, info) => {
+    // going: the submit it answers (what m-form's takes gave). A form may be sent again before its first answer.
+    moqui.formAnswered = (vm, info, going) => {
         // once per submit: an answer whose handling failed is not told again as refused
-        if (!vm || vm.answerTold) return;
-        vm.answerTold = true;
+        if (!vm || (going && going.told)) return;
+        if (going) going.told = true;
         const answer = Object.assign({ form: vm }, info);
         if (moqui.watch && moqui.watch.sent) moqui.watch.sent(answer);
         moqui.formAnswerListeners.slice().forEach((fn) => {
@@ -4765,7 +4769,7 @@
                 question.finally(() => { this.asking = false; }).then(() => {
                     const changed = this.sentFor(going.by) !== going.is || (going.by && !going.by.isConnected);
                     if (!changed && !this.heldBack()) { this.send(going, reauthed); return; }
-                    if (reauthed) moqui.formAnswered(this, { ok: false, json: null, status: 0 });
+                    if (reauthed) moqui.formAnswered(this, { ok: false, json: null, status: 0 }, going);
                     if (!changed) return;
                     changedSince();
                     if (this.mWizard) this.mWizard.stepRefused(this);
@@ -4809,7 +4813,6 @@
             send(going, reauthed) {
                 const { button, formData, sent, method, acknowledgeDraft } = going;
                 this.fieldErrors = {};
-                this.answerTold = false;
                 if (button) disableButton(button);
                 // the token of now: a confirmed sign-in may have another
                 formData.set("moquiSessionToken", this.$root.moquiSessionToken);
@@ -4857,7 +4860,7 @@
                         if (acknowledgeDraft) acknowledgeDraft(answer);
                         if (shared) shared(!moqui.responseHasErrors(answer));
                         if (button && (moqui.responseHasErrors(answer) || this.staysAfter(answer))) enableButton(button);
-                        this.handleResponse(answer, sent);
+                        this.handleResponse(answer, sent, going);
                     });
                 }).catch((err) => {
                     if (!arrived) root_.loading = Math.max(0, root_.loading - 1);
@@ -4869,17 +4872,17 @@
                     if (err && err.reauth && !reauthed && moqui.reauth) {
                         this.sendOnce(moqui.reauth.confirm(), going, true, (no) => {
                             // the page was left at the question: there is nobody to show the refusal to
-                            if (no && no.left) moqui.formAnswered(this, { ok: false, json: null, status: 0 });
-                            else this.submitRefused(err);
+                            if (no && no.left) moqui.formAnswered(this, { ok: false, json: null, status: 0 }, going);
+                            else this.submitRefused(err, going);
                         });
                         return;
                     }
-                    this.submitRefused(err);
+                    this.submitRefused(err, going);
                 }).finally(() => formSending(this, false));
             },
-            submitRefused(err) {
+            submitRefused(err, going) {
                 const { shownOn } = (err && err.json) || {};
-                moqui.formAnswered(this, { ok: false, json: err && moqui.isPlainObject(err.json) ? err.json : null, status: err && err.status !== undefined ? err.status : 0 });
+                moqui.formAnswered(this, { ok: false, json: err && moqui.isPlainObject(err.json) ? err.json : null, status: err && err.status !== undefined ? err.status : 0 }, going);
                 if (err && err.json) err = Object.assign({}, err, { json: moqui.placeFieldErrors(this, err.json) });
                 // it has taken back what it counted itself, and the page may be loading
                 moqui.handleAjaxError(err && err.status !== undefined ? err : { status: 0, error: err, text: "" });
@@ -4937,8 +4940,8 @@
                     formFocus.quiet(this, target);
                 }
             },
-            // sent: the values the form was submitted with
-            handleResponse(resp, sent) {
+            // sent: the values the form was submitted with; going: the submit (takes)
+            handleResponse(resp, sent, going) {
                 let rest = null;
                 // the step form of a wizard: the wizard goes where the answer says (docs/ui/Qvt-Client.md, Wizard and stack panels)
                 const wizard = this.mWizard && this.mWizard.isStepForm(this) ? this.mWizard : null;
@@ -4993,7 +4996,7 @@
                 if (good && hidden && resp && resp.shownOn) Promise.resolve(hidden).then(() => inPlace.shownOn(this.$root, resp.shownOn));
                 if (wizard) wizard.stepAnswered(this, resp);
                 if (!moqui.responseHasErrors(resp)) this.$emit("submitted", resp);
-                moqui.formAnswered(this, { ok: !moqui.responseHasErrors(resp), json: moqui.isPlainObject(resp) ? resp : null, status: 200 });
+                moqui.formAnswered(this, { ok: !moqui.responseHasErrors(resp), json: moqui.isPlainObject(resp) ? resp : null, status: 200 }, going);
                 if (moqui.responseHasErrors(resp)) this.focusRefused();
             }
         },
@@ -12924,7 +12927,7 @@
         const savedNow = () => { due = behind = true; around = pageMade(); };
         // whether the page is wanted for a form that does not load with the list
         const whole = () => !!wanted && host.apart(wanted);
-        const formsOut = () => Array.from(moqui.formsSending).some((form) => moqui.screenForms.includes(form) && inPage(form));
+        const formsOut = () => Array.from(moqui.formsSending.keys()).some((form) => moqui.screenForms.includes(form) && inPage(form));
         // the open dialogs a form is in
         const dialogsOf = (form) => {
             const out = [];

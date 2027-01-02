@@ -580,7 +580,8 @@ feature("the preview of a Markdown text area stands in place of its text, its li
 
 // A service refuses with CODE[field]: words. The page's answer has the words in errors, and each of a field in fieldRefusals too.
 // Every refusal is told once: at its field where the form shows one there, else as a notification. The code is in neither.
-feature("a refusal that names a field is shown at it, and as a message where the form does not show the field", {
+// A form that is sent again before its first answer (Enter in a form without a submit button) tells of each.
+feature("a refusal that names a field is shown at it, and as a message where the form does not show the field; a form sent twice tells of each refusal", {
     expect() {
         const page = browser.newPage({settleAfterAction: false})
         page.allowProblems(/warning|request failed|status of 400/)
@@ -593,7 +594,7 @@ feature("a refusal that names a field is shown at it, and as a message where the
                 <m-text-area id="note" name="note" label="Note" v-model="form.fields.note"></m-text-area>
             </m-form></div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            window.told=[];window.waiting=[];
+            window.told=[];window.waiting=[];window.answers=[];window.sentTold=[];
             window.fetch=()=>new Promise(resolve=>waiting.push((body,status)=>resolve(new Response(JSON.stringify(body),
                 {status:status||400,headers:{'Content-Type':'application/json'}}))));
             const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0};},
@@ -601,6 +602,8 @@ feature("a refusal that names a field is shown at it, and as a message where the
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line','m-text-area','m-check','m-field'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
+            moqui.onFormAnswer(({ok,json})=>answers.push([ok,json&&json.errors||null]));
+            moqui.onFormSent((form,sending)=>sentTold.push(sending));
             </script></body></html>`)
         page.waitFor(() => window.vm && document.querySelector("#title"))
         const texts = {
@@ -637,5 +640,17 @@ feature("a refusal that names a field is shown at it, and as a message where the
             return true
         }, validation)
         assert.deepEqual(page.evaluate(() => told), ["Cannot be empty (for field Hidden Reason)"])
+
+        page.evaluate(() => { answers.length = 0; sentTold.length = 0; vm.$refs.edit.submitForm(); return true })
+        page.waitFor(() => waiting.length === 1)
+        page.evaluate(() => { vm.$refs.edit.submitForm(); return true })
+        page.waitFor(() => waiting.length === 2)
+        page.evaluate(() => { waiting[0]({errors: "First"}); return true })
+        page.waitFor(() => answers.length === 1)
+        assert.equal(page.evaluate(() => moqui.formsSending.size), 1, "the second has no answer yet")
+        page.evaluate(() => { waiting[1]({errors: "Second"}); return true })
+        page.waitFor(() => answers.length === 2 && !moqui.formsSending.size)
+        assert.deepEqual(page.evaluate(() => answers), [[false, "First"], [false, "Second"]])
+        assert.deepEqual(page.evaluate(() => sentTold), [true, true, false])
     },
 })

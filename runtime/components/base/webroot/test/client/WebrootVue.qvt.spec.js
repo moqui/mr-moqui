@@ -104,7 +104,7 @@ feature("quick-create success links wait for modal hide and refusals keep the dr
         // The negative notification below is the expected response to this submission.
         page.allowProblems(/^notification: warning Save refused at https:\/\/moqui\.test\/$/)
         page.evaluate(() => {
-            vm.quickCreateShow=true;closeFrame.isShown=true;vm.$refs.noteForm.answerTold=false;
+            vm.quickCreateShow=true;closeFrame.isShown=true;
             vm.$refs.noteForm.handleResponse({errors:['Save refused']});return true;
         })
         page.waitFor(() => Array.from(document.querySelectorAll('.q-notification')).some(node => node.textContent.includes('Save refused')))
@@ -123,7 +123,7 @@ feature("quick-create success links wait for modal hide and refusals keep the dr
             const drawn=[];moqui.inPlace.again=(root,done,alone,unasked)=>drawn.push([root===vm,unasked]);
             vm.currentLinkUrl='/qapps/Today/Home?view=mine';vm.getLinkPath=url=>url.replace(/^\/apps\//,'/qapps/');
             for(const shownOn of [['/apps/Chores/MyChores','/apps/Today/Home'],['/apps/Today'],['/apps/Tod'],['/apps/Chores/MyChores'],null]){
-                vm.$refs.noteForm.answerTold=false;vm.$refs.noteForm.handleResponse({shownOn});await new Promise(done=>setTimeout(done));
+                vm.$refs.noteForm.handleResponse({shownOn});await new Promise(done=>setTimeout(done));
             }
             return drawn;
         }), [[true,true],[true,true]])
