@@ -6569,22 +6569,25 @@
         }
     });
 
-    // A text area. editor-type html is the Quasar editor (QEditor); md is a text area with a preview drawn by Marked (and
-    // sanitized by DOMPurify), both lazy. The html editor simplifies markup it does not understand. rich and rich-light are the
-    // Tiptap editor m-rich-text (full and light), its mentions over mention-url and its record links over record-url. code is the
-    // CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it (also when a text area becomes one, as the name of a new
-    // file changes); until it loads, and when it cannot, a text area. Its language is `language`, else that of `file-name`.
-    // Its default-transition's text goes in an area that is empty or still has the text it gave before, never over what was typed.
+    // A text area. editor-type html is the Quasar editor (QEditor); md is a text area with a button over it that shows a
+    // preview in its place, an m-markdown (resolve-link and wiki-links are its, and its link is emitted). With highlight, for a
+    // long text, md is the CodeMirror editor, its keys those of the code editor (Mod-S emits save: the shell's keys do not see
+    // it), and a text area until it loads; focusText puts the caret in either. The html editor simplifies markup it does not
+    // understand. rich and rich-light are the Tiptap editor m-rich-text (full and light), its mentions over mention-url and its
+    // record links over record-url. code is the CodeMirror editor m-code-editor of js/WebrootCode.js, loaded with it (also when
+    // a text area becomes one, as the name of a new file changes); until it loads, and when it cannot, a text area. Its
+    // language is `language`, else that of `file-name`. Its default-transition's text goes in an area that is empty or still
+    // has the text it gave before, never over what was typed.
     component("m-text-area", {
         name: "mTextArea",
         mixins: [fieldMixin, localValueMixin, defaultValueMixin],
         props: { modelValue: String, name: String, id: String, label: String, editorType: String, rows: { type: String, default: "3" }, cols: String,
             readonly: Boolean, autogrow: Boolean, maxlength: String, disable: Boolean, form: String, tooltip: String, mentionUrl: String,
             mentionParameters: Object, recordUrl: String, recordParameters: Object, language: String, fileName: String, required: Boolean,
-            requiredMessage: { type: String, default: "Required" } },
-        emits: ["update:modelValue"],
+            requiredMessage: { type: String, default: "Required" }, highlight: Boolean, resolveLink: Function, wikiLinks: Boolean },
+        emits: ["update:modelValue", "save", "link"],
         data() {
-            return { givenText: null, preview: false, previewHtml: "", codeReady: !!(moqui.codeEditor && moqui.codeEditor.components), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
+            return { givenText: null, preview: false, codeReady: !!(moqui.codeEditor && moqui.codeEditor.components) && (this.editorType === "code" || !!root.CodeMirror), toolbar: [["bold", "italic", "strike", "underline"], ["unordered", "ordered", "outdent", "indent"],
                 ["quote", "link"], ["left", "center", "right", "justify"], ["undo", "redo"], ["viewsource"]] };
         },
         template:
@@ -6602,29 +6605,70 @@
                 '<input type="hidden" :name="name" :value="local" :form="form">' +
             '</div>' +
             '<div v-else-if="editorType === \'md\'" class="m-text-area-editor">' +
-                '<q-input type="textarea" dense outlined stack-label hide-bottom-space :label="label" :model-value="local" @update:model-value="onInput" :name="name" :for="id" :rows="rows"' +
-                    ' :readonly="readonly" :disable="disable" :form="form" :bg-color="bg" autogrow :rules="requiredRules" v-bind="errorAttrs">' +
-                    '<template v-slot:after><q-btn flat round dense size="sm" :icon="preview ? \'edit\' : \'visibility\'" :aria-label="preview ? \'Edit\' : \'Preview\'" :aria-pressed="preview ? \'true\' : \'false\'" @click="togglePreview"><q-tooltip>{{preview ? \'Edit\' : \'Preview\'}}</q-tooltip></q-btn></template>' +
-                '</q-input>' +
-                '<div v-if="preview" class="q-pa-sm markdown-preview" v-html="previewHtml"></div>' +
+                '<div class="row items-center no-wrap"><div class="col text-caption text-grey-7">{{preview || highlighted ? label : \'\'}}</div>' +
+                    '<q-btn flat round dense size="sm" :icon="preview ? \'edit\' : \'visibility\'" :disable="!preview && !local" :aria-label="preview ? \'Edit\' : \'Preview\'" :aria-pressed="preview ? \'true\' : \'false\'" @click="togglePreview"><q-tooltip>{{preview ? \'Edit\' : \'Preview\'}}</q-tooltip></q-btn>' +
+                '</div>' +
+                '<div v-if="highlighted" v-show="!preview">' +
+                    '<component :is="highlighted" ref="code" :model-value="local" @update:model-value="onInput" language="markdown" :read-only="readonly || disable" :name="name" :form="form"' +
+                        ' :aria-label="label || undefined" :line-numbers="false" wrap :extensions="textExtensions" max-height="70vh" @save="$emit(\'save\')" @ready="codeShown"></component>' +
+                    '<div v-if="errorAttrs.error" class="text-caption text-negative" role="alert">{{errorAttrs.errorMessage}}</div>' +
+                '</div>' +
+                '<q-input v-else v-show="!preview" type="textarea" dense outlined stack-label hide-bottom-space :label="label" :model-value="local" @update:model-value="onInput" :name="name" :for="id" :rows="rows"' +
+                    ' :readonly="readonly" :disable="disable" :form="form" :bg-color="bg" autogrow :rules="requiredRules" v-bind="errorAttrs"></q-input>' +
+                '<m-markdown v-if="preview" class="q-pa-sm markdown-preview" heading-prefix="preview-" :text="local" :resolve-link="resolveLink" :wiki-links="wikiLinks" @link="$emit(\'link\', $event)"></m-markdown>' +
             '</div>' +
             '<q-input v-else type="textarea" dense outlined stack-label hide-bottom-space no-error-icon :label="label" :model-value="local" @update:model-value="onInput" :name="name" :for="id" :rows="rows"' +
                 ' :cols="cols" :readonly="readonly" :autogrow="autogrow" :maxlength="maxlength" :disable="disable" :form="form" :bg-color="bg" :rules="requiredRules" v-bind="errorAttrs">' +
                 '<q-tooltip v-if="tooltip">{{tooltip}}</q-tooltip>' +
             '</q-input>',
         computed: {
+            // the editor of a Markdown text with highlight, once it is here. The component itself: its name was resolved before
+            // js/WebrootCode.js loaded
+            highlighted() { return this.editorType === "md" && this.highlight && this.codeReady ? moqui.codeEditor.components["m-code-editor"] : null; },
             // of the two plain editors; an empty formatted text or code is refused by the server
             requiredRules() {
                 return this.required ? [(val) => (val !== null && val !== undefined && String(val).length > 0) || this.requiredMessage] : [];
             }
         },
-        watch: { editorType() { this.loadCode(); } },
+        // the server's error for the field is shown at its text
+        watch: { editorType() { this.loadCode(); }, errorAttrs(attrs) { if (attrs.error) this.preview = false; } },
         created() { this.loadCode(); },
         methods: {
             loadCode() {
-                if (this.editorType !== "code" || this.codeReady) return;
+                const markdown = this.editorType === "md" && this.highlight;
+                if (!(markdown || this.editorType === "code") || this.codeReady) return;
                 moqui.loadScript("/js/WebrootCode.js", null, () => !!(moqui.codeEditor && moqui.codeEditor.components))
-                    .then(() => { this.codeReady = true; }, (err) => console.error("The code editor could not load; editing as plain text", err));
+                    // the text area of a Markdown text stays until the whole editor is here, and the caret goes over to it
+                    .then(() => markdown ? moqui.codeEditor.load() : null)
+                    .then(() => {
+                        const area = markdown && root.document.activeElement;
+                        if (area && area.tagName === "TEXTAREA" && this.$el.contains(area)) this.caret_ = area.selectionStart;
+                        this.codeReady = true;
+                    }, (err) => console.error("The code editor could not load; editing as plain text", err));
+            },
+            // what a text to read has and code has not: the field's id, spelling, and the height of its rows
+            textExtensions(CM) {
+                return [CM.EditorView.contentAttributes.of(Object.assign({ spellcheck: "true", autocorrect: "on", autocapitalize: "on" }, this.id ? { id: this.id } : {})),
+                    CM.EditorView.theme({ ".cm-content": { minHeight: (Number(this.rows) || 3) * 1.5 + "em" } })];
+            },
+            codeShown(view) {
+                if (this.caret_ == null) return;
+                view.dispatch({ selection: { anchor: Math.min(this.caret_, view.state.doc.length) }, scrollIntoView: this.caret_ > 0 });
+                this.caret_ = null;
+                view.focus();
+            },
+            // The caret at the start of a Markdown or plain text, or at its end, with the page where it is.
+            focusText(atEnd) {
+                const at = atEnd ? String(this.local || "").length : 0;
+                if (this.highlighted) {
+                    this.caret_ = at;
+                    if (this.$refs.code && this.$refs.code.view) this.codeShown(this.$refs.code.view);
+                    return;
+                }
+                const area = this.$el.querySelector && this.$el.querySelector("textarea");
+                if (!area) return;
+                area.setSelectionRange(at, at);
+                area.focus({ preventScroll: true });
             },
             takeDefault(text, others) {
                 if (others) { this.givenText = text; return; }
@@ -6632,15 +6676,7 @@
                 this.givenText = text;
                 if ((this.local || "") !== text) this.onInput(text);
             },
-            togglePreview() {
-                this.preview = !this.preview;
-                if (!this.preview) return;
-                // as m-markdown shows the saved text
-                loadMarkdown().then(() => {
-                    const md = moqui.markdown;
-                    this.previewHtml = md.sanitize(root.DOMPurify, md.render(root.marked, this.local, { mermaid: false }).html);
-                }, (err) => console.error(err));
-            }
+            togglePreview() { this.preview = !this.preview; }
         }
     });
 
@@ -13875,6 +13911,43 @@
             const found = /^(?:\.\/)?_attachments\/([^/?#]+)$/.exec(String(src || "").trim());
             if (!found) return null;
             try { return decodeURIComponent(found[1]); } catch (err) { return found[1]; }
+        },
+        // The wiki page a link of a page's text goes to, {wikiSpaceId, pagePath, found}, or null for a URL: what
+        // index#WikiPageLinks found for it (page.links), else read as that does, found then unset: wiki:SPACE/path (a SPACE of
+        // spaceIds) or wiki:path, or a path from the page's parent (a folder page's own path: its text is the README.md in its
+        // folder; in a space kept in a folder a folder's README.md is the folder's page).
+        pageTarget(href, page, spaceIds) {
+            const decode = (part) => { try { return decodeURIComponent(String(part).replace(/\+/g, " ")); } catch (err) { return part; } };
+            const normal = (parts) => {
+                const out = [];
+                for (const part of parts) {
+                    if (!part || part === ".") continue;
+                    if (part === "..") { if (!out.length) return null; out.pop(); continue; }
+                    out.push(part);
+                }
+                return out;
+            };
+            const known = (page.links || []).find((link) => decode(link.linkTarget || "") === decode(href));
+            if (known) return { wikiSpaceId: known.toWikiSpaceId, pagePath: known.toPagePath || "", found: !!known.found };
+            const target = String(href || "").replace(/[?#].*$/, "");
+            if (!target) return null;
+            let spaceId = page.wikiSpaceId;
+            let parts;
+            if (/^wiki:/i.test(target)) {
+                parts = target.substring(5).split("/").map(decode).filter((part) => part);
+                // without the spaces the first part may be one or a page: not known
+                if (parts.length > 1 && !spaceIds) return null;
+                if (parts.length > 1 && spaceIds.includes(parts[0])) spaceId = parts.shift();
+                parts = normal(parts);
+            } else {
+                if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("/") || target.startsWith("\\")) return null;
+                const from = page.folderPage ? page.pagePath : page.parentPath;
+                parts = normal((from ? from.split("/") : []).concat(target.split("/").map(decode)));
+            }
+            if (parts == null) return null;
+            if (parts.length) parts[parts.length - 1] = parts[parts.length - 1].replace(/\.(md|markdown|html?|txt)$/i, "");
+            if (page.folderSpace && spaceId === page.wikiSpaceId && parts.length && parts[parts.length - 1].toLowerCase() === "readme") parts.pop();
+            return { wikiSpaceId: spaceId, pagePath: parts.join("/") };
         },
         // what a link is: anchor (#id), mail (mailto:, tel:), wiki (wiki:), external (another scheme or host), path (/...), relative, or none
         linkKind(href) {

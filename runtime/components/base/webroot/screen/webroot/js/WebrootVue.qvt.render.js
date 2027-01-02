@@ -18742,8 +18742,8 @@
               ], 40, ["onFocusin"]))
             }
         } },
-        "m-text-area": { hash: "17b4e17f", make: function (Vue) {
-            const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementBlock: _createElementBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, mergeProps: _mergeProps } = Vue
+        "m-text-area": { hash: "807d9282", make: function (Vue) {
+            const { resolveComponent: _resolveComponent, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, toDisplayString: _toDisplayString, createElementBlock: _createElementBlock, createVNode: _createVNode, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, withCtx: _withCtx, resolveDynamicComponent: _resolveDynamicComponent, vShow: _vShow, withDirectives: _withDirectives, mergeProps: _mergeProps } = Vue
 
             return function render(_ctx, _cache) {
               const _component_m_rich_text = _resolveComponent("m-rich-text")
@@ -18752,6 +18752,7 @@
               const _component_q_tooltip = _resolveComponent("q-tooltip")
               const _component_q_btn = _resolveComponent("q-btn")
               const _component_q_input = _resolveComponent("q-input")
+              const _component_m_markdown = _resolveComponent("m-markdown")
 
               return (_ctx.editorType === 'rich' || _ctx.editorType === 'rich-light')
                 ? (_openBlock(), _createBlock(_component_m_rich_text, {
@@ -18828,55 +18829,90 @@
                           key: 3,
                           class: "m-text-area-editor"
                         }, [
-                          _createVNode(_component_q_input, _mergeProps({
-                            type: "textarea",
-                            dense: "",
-                            outlined: "",
-                            "stack-label": "",
-                            "hide-bottom-space": "",
-                            label: _ctx.label,
-                            "model-value": _ctx.local,
-                            "onUpdate:modelValue": _ctx.onInput,
-                            name: _ctx.name,
-                            for: _ctx.id,
-                            rows: _ctx.rows,
-                            readonly: _ctx.readonly,
-                            disable: _ctx.disable,
-                            form: _ctx.form,
-                            "bg-color": _ctx.bg,
-                            autogrow: "",
-                            rules: _ctx.requiredRules
-                          }, _ctx.errorAttrs), {
-                            after: _withCtx(() => [
-                              _createVNode(_component_q_btn, {
-                                flat: "",
-                                round: "",
+                          _createElementVNode("div", { class: "row items-center no-wrap" }, [
+                            _createElementVNode("div", { class: "col text-caption text-grey-7" }, _toDisplayString(_ctx.preview || _ctx.highlighted ? _ctx.label : ''), 1),
+                            _createVNode(_component_q_btn, {
+                              flat: "",
+                              round: "",
+                              dense: "",
+                              size: "sm",
+                              icon: _ctx.preview ? 'edit' : 'visibility',
+                              disable: !_ctx.preview && !_ctx.local,
+                              "aria-label": _ctx.preview ? 'Edit' : 'Preview',
+                              "aria-pressed": _ctx.preview ? 'true' : 'false',
+                              onClick: _ctx.togglePreview
+                            }, {
+                              default: _withCtx(() => [
+                                _createVNode(_component_q_tooltip, null, {
+                                  default: _withCtx(() => [
+                                    _createTextVNode(_toDisplayString(_ctx.preview ? 'Edit' : 'Preview'), 1)
+                                  ]),
+                                  _: 1
+                                })
+                              ]),
+                              _: 1
+                            }, 8, ["icon", "disable", "aria-label", "aria-pressed", "onClick"])
+                          ]),
+                          (_ctx.highlighted)
+                            ? _withDirectives((_openBlock(), _createElementBlock("div", { key: 0 }, [
+                                (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.highlighted), {
+                                  ref: "code",
+                                  "model-value": _ctx.local,
+                                  "onUpdate:modelValue": _ctx.onInput,
+                                  language: "markdown",
+                                  "read-only": _ctx.readonly || _ctx.disable,
+                                  name: _ctx.name,
+                                  form: _ctx.form,
+                                  "aria-label": _ctx.label || undefined,
+                                  "line-numbers": false,
+                                  wrap: "",
+                                  extensions: _ctx.textExtensions,
+                                  "max-height": "70vh",
+                                  onSave: $event => (_ctx.$emit('save')),
+                                  onReady: _ctx.codeShown
+                                }, null, 40, ["model-value", "onUpdate:modelValue", "read-only", "name", "form", "aria-label", "extensions", "onSave", "onReady"])),
+                                (_ctx.errorAttrs.error)
+                                  ? (_openBlock(), _createElementBlock("div", {
+                                      key: 0,
+                                      class: "text-caption text-negative",
+                                      role: "alert"
+                                    }, _toDisplayString(_ctx.errorAttrs.errorMessage), 1))
+                                  : _createCommentVNode("", true)
+                              ], 512)), [
+                                [_vShow, !_ctx.preview]
+                              ])
+                            : _withDirectives((_openBlock(), _createBlock(_component_q_input, _mergeProps({
+                                key: 1,
+                                type: "textarea",
                                 dense: "",
-                                size: "sm",
-                                icon: _ctx.preview ? 'edit' : 'visibility',
-                                "aria-label": _ctx.preview ? 'Edit' : 'Preview',
-                                "aria-pressed": _ctx.preview ? 'true' : 'false',
-                                onClick: _ctx.togglePreview
-                              }, {
-                                default: _withCtx(() => [
-                                  _createVNode(_component_q_tooltip, null, {
-                                    default: _withCtx(() => [
-                                      _createTextVNode(_toDisplayString(_ctx.preview ? 'Edit' : 'Preview'), 1)
-                                    ]),
-                                    _: 1
-                                  })
-                                ]),
-                                _: 1
-                              }, 8, ["icon", "aria-label", "aria-pressed", "onClick"])
-                            ]),
-                            _: 1
-                          }, 16, ["label", "model-value", "onUpdate:modelValue", "name", "for", "rows", "readonly", "disable", "form", "bg-color", "rules"]),
+                                outlined: "",
+                                "stack-label": "",
+                                "hide-bottom-space": "",
+                                label: _ctx.label,
+                                "model-value": _ctx.local,
+                                "onUpdate:modelValue": _ctx.onInput,
+                                name: _ctx.name,
+                                for: _ctx.id,
+                                rows: _ctx.rows,
+                                readonly: _ctx.readonly,
+                                disable: _ctx.disable,
+                                form: _ctx.form,
+                                "bg-color": _ctx.bg,
+                                autogrow: "",
+                                rules: _ctx.requiredRules
+                              }, _ctx.errorAttrs), null, 16, ["label", "model-value", "onUpdate:modelValue", "name", "for", "rows", "readonly", "disable", "form", "bg-color", "rules"])), [
+                                [_vShow, !_ctx.preview]
+                              ]),
                           (_ctx.preview)
-                            ? (_openBlock(), _createElementBlock("div", {
-                                key: 0,
+                            ? (_openBlock(), _createBlock(_component_m_markdown, {
+                                key: 2,
                                 class: "q-pa-sm markdown-preview",
-                                innerHTML: _ctx.previewHtml
-                              }, null, 8, ["innerHTML"]))
+                                "heading-prefix": "preview-",
+                                text: _ctx.local,
+                                "resolve-link": _ctx.resolveLink,
+                                "wiki-links": _ctx.wikiLinks,
+                                onLink: $event => (_ctx.$emit('link', $event))
+                              }, null, 8, ["text", "resolve-link", "wiki-links", "onLink"]))
                             : _createCommentVNode("", true)
                         ]))
                       : (_openBlock(), _createBlock(_component_q_input, _mergeProps({

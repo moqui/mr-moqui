@@ -534,3 +534,46 @@ feature("Enter in a list row's one-line text area that grows saves the row, Shif
         assert.deepEqual(page.evaluate(() => requests.map((sent) => sent.replace(/\r/g, ''))), ['/row Pack\nx'])
     },
 })
+
+feature("the preview of a Markdown text area stands in place of its text, its links those of the page; the server's error brings the text back", {
+    expect() {
+        const page = browser.newPage({settleAfterAction: false})
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <m-text-area id="body" name="body" label="Body" editor-type="md" rows="20" v-model="text" wiki-links :resolve-link="resolve" @link="follow"></m-text-area>
+            <m-text-area ref="long" id="long" name="long" label="Long" editor-type="md" highlight rows="5" v-model="long" @save="saves++"></m-text-area>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.form=Vue.reactive({fieldErrors:{},fieldChanged:()=>false});
+            // the code editor is held until the spec lets it load
+            const load=moqui.loadScript,held=new Promise(resolve=>{window.release=resolve;});
+            moqui.loadScript=(src,...more)=>src==='/js/WebrootCode.js'?held.then(()=>load(src,...more)):load(src,...more);
+            const app=Vue.createApp({provide:{mForm:form},data(){return {text:'',long:'one\\ntwo',saves:0,followed:[]};},methods:{
+                resolve:(href)=>'/page?at='+href,follow(link){link.preventDefault();this.followed.push(link.href);}}});
+            app.use(Quasar);['m-text-area','m-markdown','m-diagram-zoom'].forEach(name=>app.component(name,moqui.qvt.components[name]));window.vm=app.mount('#app');
+            </script></body></html>`)
+        const now = () => page.evaluate(() => {
+            const area = document.getElementById('body'), shown = document.querySelector('.markdown-preview .m-markdown-body'), button = document.querySelector('.q-btn')
+            return {text: area.offsetParent !== null, preview: shown ? shown.innerHTML.trim() : null, off: button.disabled, name: button.getAttribute('aria-label')}
+        })
+        page.waitFor(() => !!(window.vm && document.getElementById('body')))
+        assert.deepEqual(now(), {text: true, preview: null, off: true, name: 'Preview'})
+        page.evaluate(async () => {vm.text = 'Some **bold** [[Page]]';await Vue.nextTick();return true})
+        page.locator('.q-btn').click()
+        page.waitFor(() => !!document.querySelector('.markdown-preview a'))
+        const shown = now()
+        assert.deepEqual([shown.text, shown.off, shown.name, shown.preview.includes('<strong>bold</strong>')], [false, false, 'Edit', true])
+        page.locator('.markdown-preview a').click()
+        assert.equal(page.evaluate(() => vm.followed.join()), '/page?at=wiki:Page')
+        page.evaluate(async () => {form.fieldErrors = {body: 'Too short'};await Vue.nextTick();return true})
+        assert.deepEqual(now(), {text: true, preview: null, off: false, name: 'Preview'})
+        // with highlight: a text area first; the caret and what is typed go over to the code editor, whose Mod-S is a save
+        page.evaluate(() => {const area = document.getElementById('long');area.focus();area.setSelectionRange(3, 3);release();return area.tagName})
+        page.waitFor(() => document.activeElement.classList.contains('cm-content'))
+        page.press('x')
+        page.press('Control+s')
+        assert.deepEqual(page.evaluate(() => [vm.long, vm.saves, document.activeElement.id, document.querySelector('input[name=long]').value]), ['onex\ntwo', 1, 'long', 'onex\ntwo'])
+        page.evaluate(() => {document.activeElement.blur();vm.$refs.long.focusText(true);return true})
+        page.press('y')
+        assert.equal(page.evaluate(() => vm.long), 'onex\ntwoy')
+    },
+})

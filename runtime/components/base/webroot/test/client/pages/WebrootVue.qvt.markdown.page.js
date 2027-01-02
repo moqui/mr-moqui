@@ -79,6 +79,19 @@ test("a resolver decides a link: a new href, a missing page in the negative colo
     assert.match(safe.html, /<a href="\/p\/b" data-md-link>a<\/a>/);
 });
 
+test("a link of a wiki page goes to the page found for it, else to the one its words name", () => {
+    const page = { wikiSpaceId: "S", pagePath: "Guide/Start", parentPath: "Guide", links: [{ linkTarget: "Old%20name.md", toWikiSpaceId: "T", toPagePath: "New", found: true }] };
+    const at = (href, more) => { const to = md.pageTarget(href, Object.assign({}, page, more), ["S", "T"]); return to && [to.wikiSpaceId, to.pagePath, to.found]; };
+    assert.deepEqual(at("Old name.md"), ["T", "New", true]);
+    assert.deepEqual(at("next.md#part"), ["S", "Guide/next", undefined]);
+    assert.deepEqual(at("../Home"), ["S", "Home", undefined]);
+    assert.deepEqual(at("sub/README.md", { folderPage: true, folderSpace: true }), ["S", "Guide/Start/sub", undefined]);
+    assert.deepEqual(at("wiki:T/A/B"), ["T", "A/B", undefined]);
+    assert.deepEqual(at("wiki:A/B"), ["S", "A/B", undefined]);
+    for (const href of ["https://example.com/a", "/qapps/x", "#part", "../../out"]) assert.equal(at(href), null, href);
+    assert.equal(md.pageTarget("wiki:T/A", page), null, "a space or a page: not known without the spaces");
+});
+
 test("a table is in a scrolling q-table container and code keeps its language, and they stay when cleaned", () => {
     const out = md.render(marked, "| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nlet x = 1 < 2\n```", {});
     assert.match(out.html, /<div class="m-md-table q-table__container q-table--flat q-table--bordered q-table--dense"><table class="q-table">/);
