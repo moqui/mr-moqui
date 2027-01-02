@@ -714,7 +714,7 @@ Load into… call.
 - **Runs** (`Etl/Runs.xml`, `get#EtlRuns`): the latest runs, newest first. These are the user's own, or everyone's with
   `DATABASE_ADMIN`; with `mappingId`, one mapping's.
 - **Run** (`Etl/Run.xml`, `get#EtlRun`): the status and counts as the run goes, the first errors, and the error file
-  of every failed row as a download. Rerun (`rerun#EtlRun`, from `nextStartRow`; see below) is offered only when
+  of the failed rows as a download. Rerun (`rerun#EtlRun`, from `nextStartRow`; see below) is offered only when
   `canRerun` says it would be taken.
 - **Value Maps** (`Etl/ValueMaps.xml`): the value maps, each changed or deleted by its owner or a `DATABASE_ADMIN`
   holder.
@@ -742,7 +742,8 @@ Load into… call.
   - **The `EtlRun` row** has the counts, written every 1,000 rows: `extractCount` rows read, `loadCount` rows committed,
     `errorCount` rows with an error. The first 1,000 errors are `EtlRunError` rows.
   - **The error file** is `dbresource://moqui/etl-run/<userId>/<runId>/errors.csv`. It is read through `get#EtlRun`
-    with `includeErrorFile`, by the run's user or a `DATABASE_ADMIN` holder.
+    with `includeErrorFile`, by the run's user or a `DATABASE_ADMIN` holder. It has a line for each error up to 32 MB;
+    its last line then says how many are left out.
 - **Batches and `nextStartRow`:**
   - With no batch size the run is one transaction: any error rolls it back. Every extract and transform error is
     reported, and the first database error ends the loading.

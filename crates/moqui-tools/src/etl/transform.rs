@@ -33,8 +33,11 @@ use moqui_core::entity::EntityFacade;
 
 use super::mapping::{Mapping, MappingField, TargetKind};
 
-/// The most error rows a run keeps in `EtlRunError`; the error file has every one.
+/// The most error rows a run keeps in `EtlRunError`; the error file has more, up to [`MAX_ERROR_FILE_BYTES`].
 pub const MAX_ERROR_ROWS: usize = 1000;
+
+/// The most bytes of errors in a run's error file, which is built in memory; its last line then counts those left out.
+const MAX_ERROR_FILE_BYTES: usize = 32 * 1024 * 1024;
 
 /// One error of a row.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,9 +51,9 @@ pub struct RowError {
     pub row: BTreeMap<String, Value>,
 }
 
-/// The errors of a run: the first [`MAX_ERROR_ROWS`] kept whole, every one counted, and every failed row in CSV for
-/// the error file.
-#[derive(Debug, Default)]
+/// The errors of a run: the first [`MAX_ERROR_ROWS`] kept whole, every one counted, and the failed rows in CSV for the
+/// error file, up to [`MAX_ERROR_FILE_BYTES`].
+#[derive(Debug)]
 pub struct ErrorLog {
     pub kept: Vec<RowError>,
     /// The errors, one per field (a row may have several).
@@ -59,34 +62,72 @@ pub struct ErrorLog {
     pub rows: u64,
     /// The row of the error added last; rows come in order, so a new row number is a new row.
     last_row: Option<i64>,
-    /// Rows of the error file: the row number, the field, the message and the source row as JSON.
-    pub csv_lines: Vec<String>,
+    /// The error file: a header and a line for each error, the row number, the field, the message and the source row as
+    /// JSON.
+    csv: String,
+    max_csv_bytes: usize,
+    /// The errors that did not fit the error file.
+    csv_left_out: u64,
+}
+
+impl Default for ErrorLog {
+    fn default() -> Self {
+        Self::with_max_csv(MAX_ERROR_FILE_BYTES)
+    }
 }
 
 impl ErrorLog {
+    fn with_max_csv(max_csv_bytes: usize) -> Self {
+        Self {
+            kept: Vec::new(),
+            count: 0,
+            rows: 0,
+            last_row: None,
+            csv: csv_line(&["rowNumber", "field", "message", "row"]),
+            max_csv_bytes,
+            csv_left_out: 0,
+        }
+    }
+
     pub fn add(&mut self, error: RowError) {
         self.count += 1;
         if self.last_row != Some(error.row_number) {
             self.rows += 1;
             self.last_row = Some(error.row_number);
         }
-        self.csv_lines.push(csv_line(&[
-            &error.row_number.to_string(),
-            &error.field,
-            &error.message,
-            &row_json(&error.row),
-        ]));
+        self.add_csv(&error);
         if self.kept.len() < MAX_ERROR_ROWS {
             self.kept.push(error);
         }
     }
 
-    /// The error file's text: a header and each error.
+    /// The error's line of the error file, unless it or one before it did not fit.
+    fn add_csv(&mut self, error: &RowError) {
+        if self.csv_left_out == 0 {
+            let line = csv_line(&[
+                &error.row_number.to_string(),
+                &error.field,
+                &error.message,
+                &row_json(&error.row),
+            ]);
+            if self.csv.len() + line.len() <= self.max_csv_bytes {
+                self.csv.push_str(&line);
+                return;
+            }
+        }
+        self.csv_left_out += 1;
+    }
+
+    /// Take the error file's text: a header, the errors, and how many are left out when not all fit.
     #[must_use]
-    pub fn csv_text(&self) -> String {
-        let mut text = csv_line(&["rowNumber", "field", "message", "row"]);
-        for line in &self.csv_lines {
-            text.push_str(line);
+    pub fn take_csv(&mut self) -> String {
+        let mut text = std::mem::take(&mut self.csv);
+        if self.csv_left_out > 0 {
+            let note = format!(
+                "{} more errors are left out: the file is at its largest size",
+                self.csv_left_out
+            );
+            text.push_str(&csv_line(&["", "", &note, ""]));
         }
         text
     }
@@ -532,5 +573,33 @@ impl Transformer for MappingTransformer {
                 Err(Error::new(format!("row {row_number}: {summary}")))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_file_ends_with_how_many_errors_did_not_fit() {
+        let error = |row_number: i64| RowError {
+            row_number,
+            field: "name".to_string(),
+            message: "required".to_string(),
+            row: BTreeMap::new(),
+        };
+        let mut log = ErrorLog::with_max_csv(70);
+        for row in 1..=4 {
+            log.add(error(row));
+        }
+        assert_eq!((log.count, log.rows, log.kept.len()), (4, 4, 4));
+        assert_eq!(
+            log.take_csv(),
+            "rowNumber,field,message,row\n1,name,required,{}\n2,name,required,{}\n\
+             ,,2 more errors are left out: the file is at its largest size,\n"
+        );
+        let mut all = ErrorLog::default();
+        all.add(error(7));
+        assert_eq!(all.take_csv(), "rowNumber,field,message,row\n7,name,required,{}\n");
     }
 }

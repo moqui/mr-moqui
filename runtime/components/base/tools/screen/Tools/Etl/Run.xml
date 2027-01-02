@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- One ETL run (get#EtlRun): its status and counts as it goes, the first errors, the error file of every failed row as
+<!-- One ETL run (get#EtlRun): its status and counts as it goes, the first errors, the error file of the failed rows as
     a download, and a rerun (rerun#EtlRun: the saved mapping from the run's nextStartRow, reading the location that run
     read), offered only when get#EtlRun says canRerun. Only the run's user or a DATABASE_ADMIN holder sees it. -->
 <!-- hemp: tools:outline/EtlMappings -->
@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="runId" required="true"/>
 
-    <!-- the error file (every failed row) as CSV -->
+    <!-- the error file (the failed rows) as CSV -->
     <transition name="errorFile" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.dev.EtlServices.get#EtlRun').parameters({runId: String(context.runId || ''), includeErrorFile: true}).call() || {}
@@ -104,7 +104,7 @@ along with this software (see the LICENSE.md file). If not, see
             </container-box>
             <container-box><box-header title="Errors"/><box-body>
                 <label text="No errors." type="p" style="m-muted" condition="!errorList.length"/>
-                <label text="The first 1,000 errors; the error file has every failed row." type="p" style="m-muted" condition="errorList.length &gt;= 1000"/>
+                <label text="The first 1,000 errors; the error file has the others too, up to 32 MB." type="p" style="m-muted" condition="errorList.length &gt;= 1000"/>
                 <!-- hemp: tools:outline/EtlMappings#e5yha -->
                 <form-list name="ErrorList" list="errorList" skip-form="true" paginate="false">
                     <field name="rowNumber"><default-field title="Row"><display/></default-field></field>

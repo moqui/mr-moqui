@@ -204,15 +204,15 @@ impl Extractor for SheetExtractor {
 struct RowsExtractor {
     rows: Vec<BTreeMap<String, Value>>,
     start_row: usize,
+    max_rows: Option<usize>,
 }
 
 impl Extractor for RowsExtractor {
     fn extract(&mut self, etl: &mut SimpleEtl) -> Result<(), Error> {
-        for (index, mut values) in std::mem::take(&mut self.rows).into_iter().enumerate() {
+        let skipped = self.start_row.saturating_sub(1);
+        let rows = std::mem::take(&mut self.rows).into_iter().enumerate();
+        for (index, mut values) in rows.skip(skipped).take(self.max_rows.unwrap_or(usize::MAX)) {
             let number = index + 1;
-            if number < self.start_row {
-                continue;
-            }
             values.insert(ROW_NUMBER_KEY.to_string(), Value::I64(number as i64));
             if etl.process_entry(SimpleEntry::new(String::new(), values)).is_err() {
                 return Ok(());
@@ -306,6 +306,7 @@ pub fn open(facade: &EntityFacade, mapping: &Mapping, options: &SourceOptions) -
                     extractor: Box::new(RowsExtractor {
                         rows,
                         start_row: options.start_row,
+                        max_rows: options.max_rows,
                     }),
                     headers,
                     resolved: location,
@@ -422,6 +423,7 @@ pub fn open(facade: &EntityFacade, mapping: &Mapping, options: &SourceOptions) -
                 extractor: Box::new(RowsExtractor {
                     rows,
                     start_row: options.start_row,
+                    max_rows: options.max_rows,
                 }),
                 headers,
                 resolved: format!("{db_text} SQL"),
