@@ -179,6 +179,14 @@ pub(crate) fn without_secrets(text: &str, extra_keys: &[String]) -> String {
         .join("\n")
 }
 
+/// The conf's `redact-keys`, of the server of this thread's context.
+pub(crate) fn redact_keys() -> Vec<String> {
+    moqui_core::context::ExecutionContext::with_current(|ec| {
+        crate::facade(ec.factory()).conf().content_log.redact_keys.clone()
+    })
+    .unwrap_or_default()
+}
+
 /// The most words of a label ([`Labels`]).
 const LABEL_WORDS: usize = 4;
 
@@ -294,10 +302,7 @@ pub fn file_as_read(path: &str, text: &str) -> String {
         "yml",
         "zsh",
     ];
-    let keys = moqui_core::context::ExecutionContext::with_current(|ec| {
-        crate::facade(ec.factory()).conf().content_log.redact_keys.clone()
-    })
-    .unwrap_or_default();
+    let keys = redact_keys();
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
     let settings = name.starts_with(".env")
         || name

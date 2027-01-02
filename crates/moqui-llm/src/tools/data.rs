@@ -1289,6 +1289,99 @@ pub fn secret_name(name: &str) -> bool {
         || lower.ends_with("key")
 }
 
+/// Before `tokens`: a count of them.
+const COUNTS_TOKENS: [&str; 15] = [
+    "attachment",
+    "cap",
+    "daily",
+    "estimated",
+    "input",
+    "max",
+    "min",
+    "monthly",
+    "output",
+    "prompt",
+    "reasoning",
+    "total",
+    "used",
+    "weekly",
+    "write",
+];
+
+/// The last word of a name that is a count, a time or a kind: `tokenValidDays`, `secretKindEnumId`.
+const MEASURES: [&str; 8] = ["count", "date", "days", "hours", "limit", "minutes", "ms", "seconds"];
+
+/// Before `key`: what identifies a record or a call, and opens nothing.
+const IDENTIFIES: [&str; 23] = [
+    "action",
+    "business",
+    "date",
+    "document",
+    "feature",
+    "field",
+    "foreign",
+    "form",
+    "group",
+    "idempotency",
+    "line",
+    "menu",
+    "operation",
+    "page",
+    "panel",
+    "parent",
+    "preference",
+    "primary",
+    "record",
+    "row",
+    "setting",
+    "settings",
+    "template",
+];
+
+/// The words of a field's name or label in lower case: `dailyTokens`, `Daily tokens` and `daily_tokens` have the same.
+fn name_words(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut words = vec![String::new()];
+    for (at, ch) in chars.iter().enumerate() {
+        let before = at.checked_sub(1).map(|at| chars[at]);
+        let starts = ch.is_uppercase()
+            && (before.is_some_and(|before| !before.is_uppercase())
+                || chars.get(at + 1).is_some_and(|next| next.is_lowercase()));
+        if (starts || !ch.is_alphanumeric()) && words.last().is_some_and(|word| !word.is_empty()) {
+            words.push(String::new());
+        }
+        if let (true, Some(word)) = (ch.is_alphanumeric(), words.last_mut()) {
+            word.extend(ch.to_lowercase());
+        }
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// Whether the value under a field's name or label is a credential, which neither the card of an approval, what is said
+/// of a conflict nor the audit shows: one that [`secret_name`] or the conf's `redact-keys` (`extra`) names. A name that is
+/// plainly a count (`dailyTokens`, `tokenValidDays`) or an identifier (`preferenceKey`, `operationKey`) is none, as a
+/// person must see what they approve; one in doubt is.
+pub fn credential_name(name: &str, extra: &[String]) -> bool {
+    let words = name_words(name);
+    if extra.iter().any(|key| name_words(key).concat() == words.concat()) {
+        return true;
+    }
+    if !secret_name(name) && !secret_name(&words.join(" ")) {
+        return false;
+    }
+    let Some((last, rest)) = words.split_last() else {
+        return true;
+    };
+    let before = rest.last().map(String::as_str).unwrap_or_default();
+    // a name, as a label of several words may say more than what its value is
+    let is_name = name.chars().all(|ch| ch.is_alphanumeric() || ch == '_');
+    let is_count = (last == "tokens" && COUNTS_TOKENS.contains(&before))
+        || (is_name && (MEASURES.contains(&last.as_str()) || (last == "id" && before == "enum")));
+    let is_identifier = last == "key" && IDENTIFIES.contains(&before) && !rest.iter().any(|word| secret_name(word));
+    !is_count && !is_identifier
+}
+
 /// `url` with the query value that is `id` written `<name>`: `…?userId=<userId>`.
 fn link_template(url: &str, id: &str) -> Option<String> {
     let (path, query) = url.split_once('?')?;
@@ -1500,6 +1593,52 @@ mod tests {
         }
         for name in ["enumId", "description", "keyword", "statusId"] {
             assert!(!secret_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_credential_is_told_from_a_count_and_an_identifier() {
+        let extra = ["taxId".to_string(), "templateKey".to_string()];
+        for name in [
+            "password",
+            "New Password",
+            "apiToken",
+            "API Token",
+            "API_TOKEN",
+            "accessTokens",
+            "clientSecret",
+            "apiKey",
+            "API Key:",
+            "Signing Key",
+            "privateKey",
+            "secretGroupKey",
+            // in doubt
+            "key",
+            "tokens",
+            "itemKey",
+            "Password (valid 30 days)",
+            // the conf's
+            "Tax ID",
+            "templateKey",
+        ] {
+            assert!(credential_name(name, &extra), "{name}");
+        }
+        for name in [
+            "dailyTokens",
+            "Daily tokens",
+            "maxTokens",
+            "sessionCapMaxTokens",
+            "tokenValidDays",
+            "passwordSetDate",
+            "secretKindEnumId",
+            "preferenceKey",
+            "Preference Key",
+            "settingKey",
+            "pageOperationKey",
+            "description",
+            "Has alternative",
+        ] {
+            assert!(!credential_name(name, &extra), "{name}");
         }
     }
 

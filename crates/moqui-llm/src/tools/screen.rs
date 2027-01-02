@@ -551,7 +551,7 @@ const AS_IT_WAS_ROWS: usize = 40;
 /// under Details. A secret's value is hidden.
 fn posted_rows(write: &PendingWrite, redact_keys: &[String]) -> Vec<ChangeRow> {
     let row = |posted: &PostedValue| {
-        let secret = crate::assist::state::secret_field(&posted.field, redact_keys);
+        let secret = super::data::credential_name(&posted.field, redact_keys);
         let proposed = match posted.origin {
             PostedOrigin::Password => "set".to_string(),
             _ if secret => HIDDEN.to_string(),
@@ -597,7 +597,7 @@ fn posted_rows(write: &PendingWrite, redact_keys: &[String]) -> Vec<ChangeRow> {
 /// A change as its card shows it: both values with the secrets in them taken out, and of a field that is a secret only
 /// whether there is a value and that another is set, as of a password.
 fn change_row(change: &FieldChange, redact_keys: &[String]) -> ChangeRow {
-    let (current, proposed) = if crate::assist::state::secret_field(&change.field, redact_keys) {
+    let (current, proposed) = if super::data::credential_name(&change.field, redact_keys) {
         let proposed = match (change.original.is_empty(), change.proposed.is_empty()) {
             (_, true) => "",
             (true, false) => "set",
@@ -694,7 +694,7 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
             // the values as the card showed them: a secret's are neither told nor kept
             let redact_keys = crate::facade(factory).conf().content_log.redact_keys.clone();
             for conflict in &mut conflicts {
-                let secret = crate::assist::state::secret_field(&conflict.field, &redact_keys);
+                let secret = super::data::credential_name(&conflict.field, &redact_keys);
                 for value in [&mut conflict.original, &mut conflict.current, &mut conflict.proposed] {
                     if secret && !value.is_empty() {
                         *value = HIDDEN.to_string();
@@ -1305,6 +1305,26 @@ mod tests {
             (HIDDEN, "set to another value")
         );
         assert_eq!(held["proposed"], "second-2");
+        // a count and an identifier are seen, whatever word is in their names
+        let change = |field: &str, original: &str, proposed: &str| crate::screen::FieldChange {
+            field: field.to_string(),
+            label: field.to_string(),
+            original: original.to_string(),
+            proposed: proposed.to_string(),
+        };
+        let ordinary = PendingWrite {
+            changes: vec![
+                change("dailyTokens", "1000", "50000"),
+                change("preferenceKey", "", "theme"),
+            ],
+            posted: vec![value("settingKey", "locale", PostedOrigin::Hidden)],
+            ..write.clone()
+        };
+        let request = approval_request(&answer, &ordinary, &[]);
+        let told: Vec<_> = (request.changes.iter())
+            .map(|row| (row.current.as_str(), row.proposed.as_str()))
+            .collect();
+        assert_eq!(told, [("1000", "50000"), ("", "theme"), ("", "locale")]);
         // a button's own parameters are all its card can say, so they are not folded
         let pressed = PendingWrite {
             changes: Vec::new(),

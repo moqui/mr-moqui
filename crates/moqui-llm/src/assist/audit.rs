@@ -25,9 +25,9 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value, ValueMap};
 use serde_json::Value as Json;
 
-use crate::assist::state::secret_field;
 use crate::run::{self, quietly};
 use crate::text_of;
+use crate::tools::data::credential_name;
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::llm_hooks::RustServiceFn;
@@ -269,7 +269,7 @@ fn message_line(facade: &EntityFacade, message: &EntityValue, extra: &[String]) 
                 lines.push(format!(
                     "→ {}({})",
                     data.get("name").and_then(Json::as_str).unwrap_or_default(),
-                    crate::usage::redact(&arguments, extra)
+                    as_audited(&arguments, extra)
                 ));
             }
             Some("AgpkToolResult") => {
@@ -279,7 +279,7 @@ fn message_line(facade: &EntityFacade, message: &EntityValue, extra: &[String]) 
                 lines.push(format!(
                     "← {}: {}",
                     meta.get("name").and_then(Json::as_str).unwrap_or_default(),
-                    crate::usage::redact(&text_of(part, "textValue").unwrap_or_default(), extra)
+                    as_audited(&text_of(part, "textValue").unwrap_or_default(), extra)
                 ));
             }
             Some("AgpkFile") => lines.push(crate::assist::files::attached_line(&data.unwrap_or(Json::Null))),
@@ -518,11 +518,12 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: Reason<'_>, extra: &[St
 }
 
 /// A stored text, JSON mostly, as an auditor reads it: the values of secret keys and the token-shaped words replaced
-/// ([`crate::usage::redact`]), and those of a screen write's secret fields, which its rows name in `field` and its request
-/// has in maps by their names.
+/// ([`crate::usage::redact`]), and those of a screen write's credentials ([`credential_name`]), which its rows name in
+/// `field`, its request has in maps by their names, and the call that proposed it by their labels. Of other text, such as
+/// a screen's, the values that it names.
 fn as_audited(text: &str, extra: &[String]) -> String {
     let Ok(mut json) = serde_json::from_str::<Json>(text) else {
-        return crate::usage::redact(text, extra);
+        return crate::tools::title::without_secrets(text, extra);
     };
     let kept = json.clone();
     hide_fields(&mut json, extra);
@@ -536,8 +537,12 @@ fn as_audited(text: &str, extra: &[String]) -> String {
 /// What a row of a screen write says of its field: of a change, a posted value, a conflict and a fill.
 const ROW_VALUES: [&str; 6] = ["original", "current", "proposed", "value", "shown", "was"];
 
-/// The maps of a screen write and of its save whose keys are names of fields.
+/// The maps of a screen write, of its save and of the calls of tools whose keys are names of fields.
 const FIELD_MAPS: [&str; 3] = ["fields", "parameters", "values"];
+
+/// The map of a `screen` call whose keys are the labels or ids of elements, or their numbers (`#12`), which say nothing of
+/// what the value is.
+const ELEMENT_MAP: &str = "set";
 
 fn hide_fields(json: &mut Json, extra: &[String]) {
     let hide = |value: &mut Json| {
@@ -548,14 +553,19 @@ fn hide_fields(json: &mut Json, extra: &[String]) {
     match json {
         Json::Array(items) => items.iter_mut().for_each(|item| hide_fields(item, extra)),
         Json::Object(map) => {
-            let secret = (map.get("field").and_then(Json::as_str)).is_some_and(|name| secret_field(name, extra));
+            let secret = (map.get("field").and_then(Json::as_str)).is_some_and(|name| credential_name(name, extra));
             for (key, value) in map.iter_mut() {
                 if secret && ROW_VALUES.contains(&key.as_str()) {
                     hide(value);
-                } else if let (true, Json::Object(fields)) = (FIELD_MAPS.contains(&key.as_str()), &mut *value) {
-                    let named = fields.iter_mut().filter(|(name, _)| secret_field(name, extra));
+                } else if let (true, Json::Object(fields)) =
+                    (key == ELEMENT_MAP || FIELD_MAPS.contains(&key.as_str()), &mut *value)
+                {
+                    let in_doubt = |name: &str| key == ELEMENT_MAP && name.starts_with('#');
+                    let named = fields
+                        .iter_mut()
+                        .filter(|(name, _)| in_doubt(name) || credential_name(name, extra));
                     named.for_each(|(_, value)| hide(value));
-                } else if let ("url", Json::String(url)) = (key.as_str(), &mut *value) {
+                } else if let ("url" | "go", Json::String(url)) = (key.as_str(), &mut *value) {
                     *url = crate::tools::title::without_secrets(url, extra);
                 }
                 hide_fields(value, extra);
@@ -647,8 +657,7 @@ fn approval_view(facade: &EntityFacade, approval_id: &str, reason: Reason<'_>, e
 /// anyone else `shown` is false and only the metadata lists come back.
 fn get_audit_view(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let extra = ExecutionContext::with_current(|ec| crate::facade(ec.factory()).conf().content_log.redact_keys.clone())
-        .unwrap_or_default();
+    let extra = crate::tools::title::redact_keys();
     let stated = text(parameters, "reason");
     let reason = Reason {
         stated: stated.as_deref(),
@@ -699,6 +708,24 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// The call that proposed a write is audited by the same rule, and so is what the screen answered: a count is there.
+    #[test]
+    fn a_screen_call_is_audited_without_the_values_of_its_secrets() {
+        let call = json!({"go": "/apps/x?page=2", "do": "Save",
+            "set": {"API Token": "v-2", "Daily tokens": "5000", "Name": "Shop", "#7": "v-3"}});
+        let hidden = crate::usage::REDACTED;
+        let read: Json = serde_json::from_str(&as_audited(&call.to_string(), &[])).unwrap();
+        assert_eq!(
+            read,
+            json!({"go": "/apps/x?page=2", "do": "Save",
+                "set": {"API Token": hidden, "Daily tokens": "5000", "Name": "Shop", "#7": hidden}})
+        );
+        assert_eq!(
+            as_audited("Name: Shop\nAPI Token: v-2", &[]),
+            format!("Name: Shop\nAPI Token: {hidden}")
+        );
+    }
 
     /// A held write as an auditor reads it has the names of its secret fields and not their values, wherever the write keeps
     /// them, and all else as it is.

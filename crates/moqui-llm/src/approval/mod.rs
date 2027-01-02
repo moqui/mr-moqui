@@ -270,12 +270,13 @@ impl ChangeRow {
     /// The rows of a call whose arguments go out as they are: each value whole, as the user decides on all of it, and one
     /// whose name is a secret's named with its value hidden.
     pub(crate) fn of_arguments(args: &Json) -> Vec<Self> {
+        let redact_keys = crate::tools::title::redact_keys();
         let named = args.as_object().into_iter().flatten();
         named
             .map(|(name, value)| Self {
                 field: name.clone(),
                 label: name.clone(),
-                proposed: if crate::tools::data::secret_name(name) {
+                proposed: if crate::tools::data::credential_name(name, &redact_keys) {
                     crate::tools::screen_tool::HIDDEN.to_string()
                 } else {
                     crate::tools::lazy::plain(value)

@@ -738,15 +738,20 @@ pub fn entity_record(
     entity: &str,
     parameters: &std::collections::BTreeMap<String, Value>,
 ) -> Result<Option<EntityRecord>, moqui_lib::error::Error> {
-    let (pk, hidden) = facade.with_entity(entity, |definition, _, _| {
+    let (pk, hidden, hidden_by_name) = facade.with_entity(entity, |definition, _, _| {
         let pk: Vec<String> = definition.pk_field_names().into_iter().map(str::to_string).collect();
-        let hidden: Vec<String> = definition
-            .fields
-            .iter()
-            .filter(|field| field.encrypt || field.ai_opt_out || super::data::secret_name(&field.name))
-            .map(|field| field.name.clone())
-            .collect();
-        Ok((pk, hidden))
+        let (mut hidden, mut by_name) = (Vec::new(), Vec::new());
+        for field in &definition.fields {
+            let kept_back = field.encrypt || field.ai_opt_out;
+            let named = super::data::secret_name(&field.name);
+            if kept_back || named {
+                hidden.push(field.name.clone());
+            }
+            if named && !kept_back {
+                by_name.push(field.name.clone());
+            }
+        }
+        Ok((pk, hidden, by_name))
     })?;
     let mut find = facade.find(entity)?;
     let mut key = serde_json::Map::new();
@@ -782,6 +787,7 @@ pub fn entity_record(
         fields: Json::Object(fields),
         stamp,
         hidden,
+        hidden_by_name,
     }))
 }
 
@@ -805,6 +811,8 @@ pub struct EntityRecord {
     pub stamp: Option<String>,
     /// Field names never shown (encrypted, `ai-opt-out`, or named like secrets).
     pub hidden: Vec<String>,
+    /// Those of them that are so for their name alone.
+    pub hidden_by_name: Vec<String>,
 }
 
 impl EntityRecord {

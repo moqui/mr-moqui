@@ -628,9 +628,11 @@ fn a_card_names_an_argument_whose_value_is_hidden() {
         key: json!({"accountId": "1"}),
         fields: json!({"name": "Old", "kind": "Same"}),
         stamp: None,
-        hidden: vec!["accountNumber".to_string()],
+        hidden: vec!["accountNumber".to_string(), "dailyTokens".to_string()],
+        hidden_by_name: vec!["dailyTokens".to_string()],
     };
-    let args = json!({"accountId": "1", "name": "New", "kind": "Same", "accountNumber": "12345", "password": "words"});
+    let args = json!({"accountId": "1", "name": "New", "kind": "Same", "accountNumber": "12345", "password": "words",
+        "dailyTokens": 5000});
     let mut rows: Vec<_> = changed_rows(&args, &record)
         .into_iter()
         .map(|row| [row.field, row.current, row.proposed].join("|"))
@@ -640,6 +642,7 @@ fn a_card_names_an_argument_whose_value_is_hidden() {
         rows,
         [
             "accountNumber|(hidden)|(hidden)",
+            "dailyTokens|(hidden)|5000",
             "name|Old|New",
             "password|(hidden)|(hidden)"
         ]

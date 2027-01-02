@@ -544,8 +544,12 @@ from `PendingWrite.posted`, which `llm/screens.rs` fills) lists all of it, each 
   fields ("as the page had it"), 40 of them and how many more there are. With no changed field, as when a button is pressed, what is
   posted with it is not folded.
 
-A value whose name is a secret's is `(hidden)`, and a changed one shows only that it is set or set to another value; the
-held write keeps the values, as it runs from them, and the audit screens show them redacted. What looks like a secret within
+A value whose name is a credential's (a password, token, secret, salt or key, and the conf's `redact-keys`) is `(hidden)`, and a changed
+one shows only that it is set or set to another value. A name that is plainly a count (`dailyTokens`, `tokenValidDays`) or an
+identifier (`preferenceKey`, `operationKey`) is no credential's, so its value is shown; a name in doubt is hidden
+(`tools/data.rs` `credential_name`). What is said of a conflict, the preview and the audit screens go by the same rule. The
+held write keeps the values, as it runs from them; the audit screens show them redacted, in the call that proposed the write too,
+where a field given by its number (`#7`) is always redacted. What looks like a secret within
 another value is redacted. Any other is whole: a long one scrolls in the card, and the terminal shows its
 beginning with how much more there is, and all of it under Details. So on every card. Otherwise the terminal shows the same. A room's card folds nothing, so it counts the fields that
 stay as they were. An Edit in screen fills only the agent's changes.
@@ -1523,7 +1527,7 @@ click while the agent has not made the call makes no second one.
 
 `approvalId`. The effects of a pending approval run in the sim overlay as the user (slower: "Preview effects"), kept on
 the approval: `{"approvalId", "preview": {"ok", "rows": [{"entity", "action", "key", "fields": [{"field", "before",
-"after"}]}], …}}` (an encrypted or secret-named field shows `(hidden)`). 409 when the server cannot preview
+"after"}]}], …}}` (an encrypted field and a [credential's](#what-a-screen-writes-card-lists) show `(hidden)`). 409 when the server cannot preview
 (`bootstrap.features.preview` false) or the approval is not pending; 404 for another user's.
 
 ### `GET grants`, `POST grants`

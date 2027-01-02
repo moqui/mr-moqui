@@ -407,13 +407,15 @@ pub(super) fn compared_to(
     if change.values.is_none() && production.is_none() {
         return json!({"entity": change.entity, "action": "unavailable", "error": "deleted row is not visible to the user"});
     }
-    // an encrypted or secret-named field is shown changed, never its value
+    // an encrypted field and a credential's are shown changed, never their values
+    let redact_keys = crate::tools::title::redact_keys();
+    let named = |name: &str| crate::tools::data::credential_name(name, &redact_keys);
     let hidden: Vec<String> = facade
         .with_entity(&change.entity, |definition, _, _| {
             Ok(definition
                 .fields
                 .iter()
-                .filter(|field| field.encrypt || crate::tools::data::secret_name(&field.name))
+                .filter(|field| field.encrypt || named(&field.name))
                 .map(|field| field.name.clone())
                 .collect())
         })
@@ -421,7 +423,7 @@ pub(super) fn compared_to(
     let custom = CustomFieldLimits::of(facade, &change.entity);
     let is_hidden = |field: &str| match JsonKey::split(field) {
         Some(_) if custom.hides(field) => true,
-        Some((field, key)) => hidden.iter().any(|name| name == field) || crate::tools::data::secret_name(key),
+        Some((field, key)) => hidden.iter().any(|name| name == field) || named(key),
         None => hidden.iter().any(|name| name == field),
     };
     let shown = |field: &str, value: Option<String>| {

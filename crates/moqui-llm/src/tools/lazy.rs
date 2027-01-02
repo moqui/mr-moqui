@@ -1227,14 +1227,21 @@ fn approval_request(
 }
 
 /// The rows of the arguments that change `record`, each with the value that is there. One that is not told of the record
-/// is named with neither value, and also when it would stay as it is, which would tell it.
+/// is named with neither value, and also when it would stay as it is, which would tell it; one that is not told for its
+/// name alone, and is no credential ([`super::data::credential_name`]), with the value proposed.
 pub(super) fn changed_rows(args: &Json, record: &catalog::EntityRecord) -> Vec<ChangeRow> {
+    let redact_keys = super::title::redact_keys();
     let given = args.as_object().into_iter().flatten();
     given
         .filter(|(name, _)| record.key.get(name.as_str()).is_none())
         .filter_map(|(name, value)| {
-            let (current, proposed) = if record.hidden.contains(name) || super::data::secret_name(name) {
+            let hidden = record.hidden.contains(name);
+            let (current, proposed) = if super::data::credential_name(name, &redact_keys)
+                || (hidden && !record.hidden_by_name.contains(name))
+            {
                 (HIDDEN.to_string(), HIDDEN.to_string())
+            } else if hidden {
+                (HIDDEN.to_string(), plain(value))
             } else {
                 let current = record.fields.get(name).map(plain).unwrap_or_default();
                 let proposed = plain(value);
