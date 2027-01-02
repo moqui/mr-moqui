@@ -315,6 +315,26 @@ fn a_transition_that_answers_nothing_stays_on_the_screen() {
 }
 
 #[test]
+fn a_refusal_of_a_field_keeps_its_line_and_names_its_field() {
+    let refused = outcome_from(&RenderOutput {
+        status: 400,
+        headers: Vec::new(),
+        body:
+            br#"{"errors":"Write a title\nIt is closed","fieldRefusals":[{"field":"title","message":"Write a title"}]}"#
+                .to_vec(),
+    })
+    .unwrap();
+    assert_eq!(refused.messages.errors, ["Write a title\nIt is closed"]);
+    let named: Vec<(&str, &str)> = refused
+        .messages
+        .field_refusals
+        .iter()
+        .map(|one| (one.field.as_str(), one.message.as_str()))
+        .collect();
+    assert_eq!(named, [("title", "Write a title")]);
+}
+
+#[test]
 fn a_failed_transition_is_never_a_navigation_and_keeps_its_errors() {
     let output = |status: u16, body: &str| RenderOutput {
         status,

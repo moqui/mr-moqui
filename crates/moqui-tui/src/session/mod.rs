@@ -293,6 +293,9 @@ struct Submitted {
     background_hide_id: String,
     background_reload_id: String,
     then: Option<Then>,
+    /// The focus it was sent from, with the text there: a refusal selects the text to be corrected where the user is
+    /// still there.
+    sent_from: (String, String),
 }
 
 /// A push topic the session joined: the component that wants it, and the frames that joined it and leave it.
@@ -2227,6 +2230,7 @@ impl Session {
                 background_hide_id: String::new(),
                 background_reload_id: String::new(),
                 then: None,
+                sent_from: Default::default(),
             });
             self.lanes.push(
                 Purpose::Transition,

@@ -860,6 +860,7 @@ impl Session {
             background_hide_id: String::new(),
             background_reload_id: String::new(),
             then: None,
+            sent_from: Default::default(),
         });
         self.lanes.push(
             Purpose::Transition,

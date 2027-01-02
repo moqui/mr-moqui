@@ -264,6 +264,10 @@ pub struct Messages {
     pub errors: Vec<String>,
     #[serde(default)]
     pub validation_errors: Vec<ValidationError>,
+    /// The refusals of a transition's answer whose codes name a field (docs/logic/Services.md, A refusal's code in an answer).
+    /// Each is a line of `errors` too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_refusals: Vec<ValidationError>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

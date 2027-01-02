@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use super::{Intent, Overlay, Session, Submitted};
-use crate::forms::{self, Scope};
+use crate::forms::{self, FocusKind, Scope};
 use crate::link::{LinkCall, LinkError, TransitionOutcome};
 use crate::model::{Choice, Widget};
 use crate::nav::Location;
@@ -160,6 +160,7 @@ impl Session {
             background_hide_id: form.background_hide_id.clone(),
             background_reload_id: form.background_reload_id.clone(),
             then,
+            sent_from: self.cursor_text(),
         });
         self.lanes.push(
             Purpose::Transition,
@@ -234,15 +235,19 @@ impl Session {
             .as_ref()
             .map(|submitted| self.together_saved(&submitted.form, done))
             .unwrap_or_default();
-        let outcome = match result {
+        let mut outcome = match result {
             Ok(outcome) => outcome,
             Err(err) => {
                 self.set_message(err.to_string(), true);
                 return;
             }
         };
+        self.place_refusals(submitted.as_ref(), &mut outcome.messages);
+        let is_there = submitted
+            .as_ref()
+            .is_some_and(|done| done.sent_from == self.cursor_text());
         if !outcome.messages.validation_errors.is_empty() {
-            let marks: Vec<(String, String)> = outcome
+            let named: Vec<(String, String)> = outcome
                 .messages
                 .validation_errors
                 .iter()
@@ -261,7 +266,7 @@ impl Session {
                 })
                 .collect();
             // An error for a field the form does not show is on the message line, not lost.
-            let unshown: Vec<String> = marks
+            let unshown: Vec<String> = named
                 .iter()
                 .filter(|(id, _)| !self.index.fields.contains_key(id))
                 .map(|(id, text)| format!("{id}: {text}"))
@@ -269,7 +274,7 @@ impl Session {
             // The error lines repeat each validation error (Java's toStringPretty, "Enter a name(for field Name"):
             // as the browser's placeFieldErrors, one that a field's mark already says is left out (an error for a
             // field not shown is on the line as `name: message` below).
-            let placed: Vec<&str> = marks.iter().map(|(_, text)| text.as_str()).collect();
+            let placed: Vec<&str> = named.iter().map(|(_, text)| text.as_str()).collect();
             let mut line: Vec<String> = outcome
                 .messages
                 .errors
@@ -278,7 +283,18 @@ impl Session {
                 .cloned()
                 .collect();
             // The line shows the first mark, unless the server sent a message or named a field this form does not show.
+            let mut marks: Vec<(String, String)> = Vec::new();
+            for (id, text) in named {
+                match marks.iter_mut().find(|(other, _)| *other == id) {
+                    Some((_, said)) if said.split("; ").any(|one| one == text) => {}
+                    Some((_, said)) => *said = format!("{said}; {text}"),
+                    None => marks.push((id, text)),
+                }
+            }
             self.apply_marks(marks);
+            if is_there {
+                self.select_refused(submitted.as_ref(), false);
+            }
             line.extend(unshown);
             if !line.is_empty() {
                 self.set_message(line.join("; "), true);
@@ -288,6 +304,9 @@ impl Session {
         if !outcome.messages.errors.is_empty() {
             // A service error with no field to mark. The edits stay for another try.
             self.set_message(outcome.messages.errors.join("; "), true);
+            if is_there {
+                self.select_refused(submitted.as_ref(), true);
+            }
             return;
         }
         // A form with `background-submit` whose answer is this screen again, or none: the screen stays as it is, with what was
@@ -426,6 +445,73 @@ impl Session {
                 self.after_level = Some(text);
             }
         }
+    }
+
+    /// The refusals whose codes name a field that the form shows are marks there, as validation errors are, and no more lines of
+    /// the errors. One of another field (the form does not have it, its `visible-when` hides it, its box is closed) stays a line.
+    fn place_refusals(&self, submitted: Option<&Submitted>, messages: &mut crate::model::Messages) {
+        let refusals = std::mem::take(&mut messages.field_refusals);
+        let Some(form) = submitted.and_then(|done| self.index.forms.get(&done.form)) else {
+            return;
+        };
+        if refusals.is_empty() {
+            return;
+        }
+        let mut lines: Vec<String> = messages
+            .errors
+            .iter()
+            .flat_map(|text| text.lines())
+            .map(str::to_string)
+            .collect();
+        for refusal in refusals {
+            let is_shown = form.fields.iter().any(|id| {
+                self.index
+                    .fields
+                    .get(id)
+                    .is_some_and(|field| field.name == refusal.field)
+                    && self.focus.iter().any(|item| item.node == *id)
+            });
+            let at = lines.iter().position(|line| line.trim() == refusal.message);
+            if let Some(at) = at.filter(|_| is_shown) {
+                lines.remove(at);
+                messages.validation_errors.push(refusal);
+            }
+        }
+        messages.errors = lines;
+    }
+
+    /// The focus, and the text of the field it is in.
+    fn cursor_text(&self) -> (String, String) {
+        let key = self.focus_id().to_string();
+        let text = self.buffer(&key).to_string();
+        (key, text)
+    }
+
+    /// After a refusal the text of the field the cursor is in is selected, so the correction is typed over it, as in the browser.
+    /// With no field marked (`to_focus_field`) the cursor goes to the form's `focus-field` first. A text area's text, which may
+    /// be long, is not selected.
+    fn select_refused(&mut self, submitted: Option<&Submitted>, to_focus_field: bool) {
+        let Some(form) = submitted.and_then(|done| self.index.forms.get(&done.form)) else {
+            return;
+        };
+        let wanted = self.focus.iter().position(|item| item.node == form.focus_field);
+        match wanted {
+            Some(at) if to_focus_field => self.focus_at = at,
+            _ if to_focus_field => return,
+            _ => {}
+        }
+        let of_form = |item: &&crate::forms::FocusItem| {
+            item.kind == FocusKind::Text && form.fields.contains(&item.node) && !self.is_anothers(&item.key)
+        };
+        let Some(key) = self.focus().filter(of_form).map(|item| item.key.clone()) else {
+            return;
+        };
+        let end = self.buffer(&key).chars().count();
+        if end == 0 || matches!(self.field_widget(&key), Some(Widget::TextArea { .. })) {
+            return;
+        }
+        self.cursors.insert(key.clone(), end);
+        self.field_edits.entry(key).or_default().anchor = Some(0);
     }
 
     /// The answer of a save that is the same record again, on a screen that is not opted out (`update-in-place="false"`): the

@@ -1587,6 +1587,7 @@ fn outcome_of(value: &serde_json::Value) -> TransitionOutcome {
         }
     }
     messages.validation_errors = validation_of(value.get("validationErrors"));
+    messages.field_refusals = validation_of(value.get("fieldRefusals"));
     TransitionOutcome {
         screen_url: screen_url_of(value),
         messages,

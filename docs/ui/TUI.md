@@ -554,7 +554,11 @@ wizard that is not a list's, a row action's or in a dialog, as the browser's `st
 
 After a refused post each field the server names is marked with its message; the errors the server lists too (the same
 message, or Java's form of it, `Enter a name(for field Name`) are not repeated on the message line, as the browser
-leaves them out. A dialog among a button menu's items is listed by its button text, else its title. A link button with
+leaves them out. A refusal whose code names a field (`fieldRefusals`, [Services](../logic/Services.md#a-refusals-code-in-an-answer))
+is a mark too where the form shows the field, else it stays on the message line. The cursor is then in the first field marked, or
+in the form's `focus-field` when none is, with the text of a one-line field selected, so the correction is typed over it; not when the
+user has gone elsewhere or typed on meanwhile. A page that is refused or fails says the words of its answer (`errors`); a 403 says
+"You do not have this page". A dialog among a button menu's items is listed by its button text, else its title. A link button with
 no `btn-type` is drawn as a plain one and a `primary` one bold, so a row of link buttons that marks the current one
 `primary` (Product 360's tabs) shows it without color; a link's check icon (`check`, `done`, `check_circle`,
 `task_alt`) is drawn as `✓` before its text (Cases' current view). An action its author shows disabled for a reason

@@ -845,6 +845,48 @@ fn an_errors_line_repeating_a_validation_error_is_left_out() {
     assert_eq!(session.message(), "The customer was not saved");
 }
 
+/// A refusal whose code names a field (`fieldRefusals` beside its line in `errors`) is at the field where the form shows it, and
+/// then no more on the line; one of a field that the form does not show stays there. Each is told once.
+#[test]
+fn a_refusal_that_names_a_field_is_at_the_field_and_told_once() {
+    let (mut session, link) = edit_session();
+    let of = |field: &str, message: &str| ValidationError {
+        form: String::new(),
+        field: field.to_string(),
+        message: message.to_string(),
+    };
+    let refused = |errors: &str, refusals: Vec<ValidationError>| TransitionOutcome {
+        screen_url: String::new(),
+        messages: Messages {
+            errors: vec![errors.to_string()],
+            field_refusals: refusals,
+            ..Messages::default()
+        },
+        parameters: BTreeMap::new(),
+    };
+    link.answer_transition(
+        "/edit/update",
+        refused(
+            "It is taken\nIt is too short\nThe party is closed\nThe order is closed",
+            vec![
+                of("name", "It is taken"),
+                of("name", "It is too short"),
+                of("partyId", "The party is closed"),
+            ],
+        ),
+    );
+    session.set_buffer("Edit.name", "Ann".to_string());
+    assert!(session.focus_key("Edit.password"));
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.mark("Edit.name"), Some("It is taken; It is too short"));
+    assert_eq!(session.message(), "The party is closed; The order is closed");
+    assert_eq!(session.focus_id(), "Edit.name");
+    // the text refused is selected: what is typed next takes its place
+    assert_eq!(session.selection("Edit.name"), Some((0, 3)));
+    typed(&mut session, &link, "Bo");
+    assert_eq!(session.buffer("Edit.name"), "Bo");
+}
+
 #[test]
 fn paging_and_sort_ask_again_with_the_parameters_of_the_screen() {
     let link = gallery_link();
