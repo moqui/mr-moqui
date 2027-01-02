@@ -38,7 +38,7 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
         if ($said) $hidden.push({name:"moquiPageValues",value:$said});
     }
     const $focusName = ec.resource.expandNoL10n("name", "");
-if ($focusName && $focusName !== "null" && !$inDialog) sri.setFocusField("NewForm" + "." + $focusName);
+if ($focusName && $focusName !== "null" && !$stack.inDialog) sri.setFocusField("NewForm" + "." + $focusName);
 // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
     const $shared = $formMethod === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("NewForm", "") : null;
     const $coEdit = $shared ? [] : null;
