@@ -214,6 +214,17 @@ feature("a security finding is in its own report alone, and a group that comes b
     }
 })
 
+feature("the rows of an audit are read by the generic tools and written only by its services", {
+    when() {
+        const names = ["AgentSelfAudit", "AgentSelfAuditFacet", "AgentSelfAuditItem", "AgentSelfAuditGroup", "AgentSelfAuditFinding", "AgentSelfAuditFindingGroup"].map(name => P + name)
+        return {writable: names.filter(name => !WebUtilities.isGenericWriteRefused(name)), closed: names.filter(name => WebUtilities.isRestrictedGenericEntity(name))}
+    },
+    then({writable, closed}) {
+        writable.length == 0
+        closed.length == 0
+    }
+})
+
 feature("a failed request of a person's page near what they asked is a sign of that conversation, and of no other", {
     when() {
         asAdmin()
