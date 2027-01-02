@@ -29,6 +29,19 @@ fn sessions_are_limited_in_all_and_per_user() {
 }
 
 #[test]
+fn a_users_sessions_are_one_count_however_the_name_is_typed() {
+    let sessions = Arc::new(Sessions::new(4, 1));
+    let first = sessions.take("Ann").unwrap();
+    let mut login = sessions.take("").unwrap();
+    assert!(login.assign("ann ").unwrap_err().contains("max-sessions-per-user"));
+    drop(first);
+    login.assign("ANN").unwrap();
+    assert!(sessions.take("ann").is_err());
+    drop(login);
+    assert!(sessions.take("ann").is_ok());
+}
+
+#[test]
 fn a_session_with_no_user_takes_the_users_slot_at_login() {
     let sessions = Arc::new(Sessions::new(4, 1));
     let _a = sessions.take("a").unwrap();

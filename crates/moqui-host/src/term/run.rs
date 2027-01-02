@@ -146,12 +146,12 @@ pub fn run_terminal_command(parameters: &BTreeMap<String, Value>, _facade: &Enti
         // input runs code: never under an agent's fence or in a sim, as a send is not
         moqui_core::entity::fence::check_effect(moqui_core::entity::fence::Effect::Process, "run#TerminalCommand")?;
     }
-    let (_registry, session) = match caller_and_target(parameters, !line.is_empty()) {
+    let (caller, session) = match caller_and_target(parameters, !line.is_empty()) {
         Ok(found) => found,
         Err(refused) => return refused,
     };
     // one look holds nothing up
-    let _slot = match WaitSlot::take(&session.username) {
+    let _slot = match WaitSlot::take(&caller) {
         None if !(line.is_empty() && timeout_of(parameters).is_zero()) => {
             return refuse("limit", "At most 4 waits on terminal sessions at once")
         }

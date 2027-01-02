@@ -106,8 +106,8 @@
     const state = reactive({
         // per session key, what its views show: closed with a reason, taken by another window, reconnecting, failed
         views: {},
-        // the copy the browser refused
-        copy: { open: false, text: "" },
+        // the text to copy by hand: the browser refused the copy, or (asked) a program sent it with no key or mouse of the user's
+        copy: { open: false, text: "", asked: false },
         // the server's sessions of this user, by id, as find#TerminalSessions lists them
         sessions: {},
         // their ids, oldest first
@@ -152,8 +152,24 @@
         else open();
     }
 
-    // A copy from the session (a drag selects text, OSC 52 "c;<base64>"): to the clipboard, which a browser allows shortly
-    // after the mouse release that ended the drag, on a secure page or localhost; else the dialog to copy by hand. It is
+    // How long after the user's mouse release or key a copy by the program counts as the user's.
+    const COPY_MS = 5000;
+    // The user released the mouse in the session or pressed a key there: a program may copy for a moment (a drag's
+    // text, vim, tmux). Enter ends that, as what runs then may write anything; a modifier alone changes nothing.
+    function onUserKey(session, event) {
+        if (/^(Control|Shift|Alt|AltGraph|Meta|CapsLock)$/.test(event.key || "")) return;
+        const enter = event.key === "Enter" || (event.ctrlKey && /^[jm]$/i.test(event.key || ""));
+        session.copyUntil = enter ? 0 : Date.now() + COPY_MS;
+    }
+    function watchMouse(session) {
+        session.el.addEventListener("mousedown", () => {
+            // a drag may end outside the terminal
+            root.addEventListener("mouseup", () => (session.copyUntil = Date.now() + COPY_MS), { capture: true, once: true });
+        }, true);
+    }
+
+    // A copy from the session (a drag selects text, OSC 52 "c;<base64>"): to the clipboard shortly after the user's mouse
+    // release or key there (onUserKey), on a secure page or localhost; else the dialog to copy by hand. It is
     // for the window that types: one that watches keeps its user's clipboard, and what is drawn again as a window attaches
     // was copied when it was new. No control character but a line's end and a tab goes with the text.
     function onCopy(session, data) {
@@ -166,18 +182,23 @@
         } catch (e) {
             return true;
         }
-        copyText(text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, ""));
+        text = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
+        if (Date.now() < (session.copyUntil || 0)) copyText(text);
+        else copyByHand(text, true);
         return true;
     }
 
     // The event a long press sends from a session's element to the view holding it.
     const LONG_PRESS = "m-terminal-long-press";
 
+    function copyByHand(text, asked) {
+        state.copy.text = text;
+        state.copy.asked = !!asked;
+        state.copy.open = true;
+    }
+
     function copyText(text) {
-        const byHand = () => {
-            state.copy.text = text;
-            state.copy.open = true;
-        };
+        const byHand = () => copyByHand(text);
         if (root.navigator && root.navigator.clipboard && root.isSecureContext) root.navigator.clipboard.writeText(text).catch(byHand);
         else byHand();
     }
@@ -869,7 +890,9 @@
                 term.loadAddon(session.search);
             }
             term.parser.registerOscHandler(52, (data) => onCopy(session, data));
+            watchMouse(session);
             term.attachCustomKeyEventHandler((event) => {
+                if (event.type === "keydown") onUserKey(session, event);
                 // copy and paste (§9.5): Ctrl+Shift+C copies a selection, Ctrl+Shift+V pastes; the program gets neither
                 if (event.type === "keydown" && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {
                     const letter = String(event.key || "").toLowerCase();
@@ -1237,6 +1260,7 @@
             const app = session.term.modes.applicationCursorKeysMode;
             const arrows = { up: "A", down: "B", right: "C", left: "D" };
             const bytes = arrows[name] ? "\x1b" + (app ? "O" : "[") + arrows[name] : { esc: "\x1b", tab: "\t" }[name] || name;
+            session.copyUntil = Date.now() + COPY_MS;
             session.out(applyModifiers(session, bytes));
             session.term.focus();
         },
@@ -2062,7 +2086,8 @@
     components["m-terminal-copy"] = {
         name: "mTerminalCopy",
         data() {
-            return { copy: state.copy, labels: { copyByHand: t("The browser did not allow the copy. Select the text and copy it:"), close: t("Close") } };
+            return { copy: state.copy, labels: { copyByHand: t("The browser did not allow the copy. Select the text and copy it:"),
+                asked: t("A program in the terminal sent this text to copy. To take it, select the text and copy it:"), close: t("Close") } };
         },
         methods: {
             shown() {
@@ -2072,7 +2097,7 @@
         template:
             '<q-dialog v-model="copy.open" @show="shown">' +
             '<q-card style="min-width: 360px; max-width: 90vw">' +
-            '<q-card-section class="text-subtitle1">{{labels.copyByHand}}</q-card-section>' +
+            '<q-card-section class="text-subtitle1">{{copy.asked ? labels.asked : labels.copyByHand}}</q-card-section>' +
             '<q-card-section class="q-pt-none"><textarea ref="text" readonly :value="copy.text" rows="8" style="width: 100%; font-family: monospace"></textarea></q-card-section>' +
             '<q-card-actions align="right"><q-btn flat no-caps :label="labels.close" v-close-popup></q-btn></q-card-actions>' +
             "</q-card></q-dialog>"

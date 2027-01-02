@@ -109,6 +109,32 @@ test("a session's terminal moves to another view with its screen and nothing rec
     }
 })
 
+test("a copy goes to the clipboard after the user's mouse or key, and is offered by hand otherwise", async () => {
+    const view = await terminal(false)
+    const clipboard = navigator.clipboard, kept = []
+    Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async text => { kept.push(text) }}})
+    const copy = text => write(view.term, "\u001b]52;c;" + btoa(text) + "\u0007")
+    const {copy: shown} = view.store.state
+    const key = name => view.term.textarea.dispatchEvent(new KeyboardEvent("keydown", {key: name, bubbles: true, cancelable: true}))
+    try {
+        view.session.el.dispatchEvent(new MouseEvent("mousedown", {bubbles: true}))
+        document.body.dispatchEvent(new MouseEvent("mouseup", {bubbles: true}))
+        await copy("dragged")
+        key("y")
+        await copy("yanked")
+        assert.deepEqual(kept, ["dragged", "yanked"])
+        assert.equal(shown.open, false)
+        key("Enter")
+        await copy("printed")
+        assert.equal(kept.length, 2, "not without the user")
+        assert.ok(shown.open && shown.asked && shown.text === "printed", "shown to copy by hand")
+    } finally {
+        shown.open = false
+        Object.defineProperty(navigator, "clipboard", {configurable: true, value: clipboard})
+        view.dispose()
+    }
+})
+
 test("a tab's layout splits, closes and moves focus as a tree of panes", async () => {
     const tree = moqui.terminal.tree
     const first = tree.pane("s1")
@@ -202,6 +228,9 @@ test("what a program copies reaches the clipboard of the window that types, once
         say(state)
         await write(store.session(key).term, "")
         assert.deepEqual(written, [], "what is shown again was copied before")
+        // a drag in the terminal: what the program sends after its release is the user's copy
+        store.session(key).el.dispatchEvent(new MouseEvent("mousedown", {bubbles: true}))
+        document.body.dispatchEvent(new MouseEvent("mouseup", {bubbles: true}))
         await print(copy("one\ttwo\nthree\u001b[201~"))
         assert.deepEqual(written, ["one\ttwo\nthree[201~"])
         say({type: "role", viewer: true, reason: "shared to watch"})

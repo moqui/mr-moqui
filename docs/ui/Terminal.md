@@ -39,8 +39,9 @@ changes it).
 - Find in the scrollback (Ctrl+Shift+F, or the context menu), copy (Ctrl+Shift+C, or select with copy on select),
   paste (Ctrl+Shift+V, Shift+Insert, the context menu). Several lines pasted into a shell whose program has not asked
   for bracketed paste ask first. What a program copies (a mouse drag in the apps, vim, tmux) goes to the clipboard of the
-  window that types, as it is copied: a window that watches copies nothing, nor does what a window shows again as it
-  attaches.
+  window that types when it comes within five seconds of a mouse release or a key other than Enter there; at any other
+  time the page shows the text to copy by hand. A window that watches copies nothing, nor does what a window shows again
+  as it attaches.
 - Scrolled up, a terminal keeps its place while output comes; **Jump to end**, over its last rows, goes back to the end,
   where it follows the output.
 - A program's clear of the screen (`clear`, Ctrl+L) keeps what a command line or a shell showed: it scrolls off into the

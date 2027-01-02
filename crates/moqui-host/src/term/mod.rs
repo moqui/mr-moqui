@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use moqui_core::context::ExecutionContextFactory;
+use moqui_core::user::canonical::canonical_username;
 use moqui_lib::sync::lock;
 use moqui_tui::Theme;
 use tokio::sync::watch;
@@ -167,7 +168,8 @@ fn terminal_number(factory: &ExecutionContextFactory, name: &str, default: usize
 }
 
 /// The live terminal sessions of this process, over every transport, against `terminal` `max-sessions` and
-/// `terminal` `max-sessions-per-user`. A session with no user yet is counted under the empty name, toward the first only.
+/// `terminal` `max-sessions-per-user`, by canonical username. A session with no user yet is counted under the empty name,
+/// toward the first only.
 pub(crate) struct Sessions {
     max: usize,
     max_per_user: usize,
@@ -207,6 +209,7 @@ impl Sessions {
 
     /// A place for one more session of `username` (empty for no user yet), or why there is none. Drop gives it back.
     pub fn take(self: &Arc<Self>, username: &str) -> Result<SessionSlot, String> {
+        let username = canonical_username(username);
         let mut live = lock(&self.live);
         if live.values().sum::<usize>() >= self.max {
             return Err(format!(
@@ -214,11 +217,11 @@ impl Sessions {
                 self.max, self.names.0
             ));
         }
-        self.full_for(&live, username)?;
-        *live.entry(username.to_string()).or_default() += 1;
+        self.full_for(&live, &username)?;
+        *live.entry(username.clone()).or_default() += 1;
         Ok(SessionSlot {
             sessions: Arc::clone(self),
-            username: username.to_string(),
+            username,
         })
     }
 
@@ -236,20 +239,22 @@ impl Sessions {
 /// One session's place in [`Sessions`].
 pub(crate) struct SessionSlot {
     sessions: Arc<Sessions>,
+    /// The canonical username it counts for.
     username: String,
 }
 
 impl SessionSlot {
     /// Count this session as `username`'s from now on, or why not; unchanged when refused.
     pub fn assign(&mut self, username: &str) -> Result<(), String> {
+        let username = canonical_username(username);
         if self.username == username {
             return Ok(());
         }
         let mut live = lock(&self.sessions.live);
-        self.sessions.full_for(&live, username)?;
+        self.sessions.full_for(&live, &username)?;
         release(&mut live, &self.username);
-        *live.entry(username.to_string()).or_default() += 1;
-        self.username = username.to_string();
+        *live.entry(username.clone()).or_default() += 1;
+        self.username = username;
         Ok(())
     }
 }

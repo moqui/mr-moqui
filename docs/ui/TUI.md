@@ -615,7 +615,7 @@ browser terminal) until the user turns it off with Alt+P, which is kept as the `
   GNOME Terminal and the other VTE terminals do not: there, Shift+drag (Option+drag on macOS) is the terminal's own
   selection, which every terminal keeps while an app has the mouse, or Alt+P turns the mouse off. A password field is
   drawn as `•`, so it is never copied. In the browser terminal the page puts the text on the clipboard, or shows it to
-  copy by hand when the browser refuses.
+  copy by hand when the browser refuses or no key or mouse release came just before.
 
 ## Widths
 

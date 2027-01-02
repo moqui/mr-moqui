@@ -59,6 +59,7 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use moqui_core::context::{Error as CoreError, ExecutionContextFactory};
+use moqui_core::user::canonical::canonical_username;
 use moqui_lib::error::Error;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
@@ -362,16 +363,17 @@ impl Slot {
         Ok(())
     }
 
-    /// Take `user`'s share of the sessions, as a key or password login does: false when the user has
-    /// `max-sessions-per-user` open.
+    /// Take `user`'s share of the sessions, as a key or password login does, counted by canonical username: false when
+    /// the user has `max-sessions-per-user` open.
     fn take_user(&self, user: &str) -> bool {
+        let user = canonical_username(user);
         let counts = &self.counts;
         let max_per_user = counts.max_per_user.load(Ordering::Acquire);
         let mut by_user = moqui_lib::sync::lock(&counts.by_user);
-        let held = by_user.entry(user.to_string()).or_insert(0);
+        let held = by_user.entry(user.clone()).or_insert(0);
         if max_per_user > 0 && *held >= max_per_user {
             if *held == 0 {
-                by_user.remove(user);
+                by_user.remove(&user);
             }
             return false;
         }
@@ -381,14 +383,14 @@ impl Slot {
 
     /// Give a user's share back.
     fn release_user(&self, user: Option<&str>) {
-        let Some(user) = user else {
+        let Some(user) = user.map(canonical_username) else {
             return;
         };
         let mut by_user = moqui_lib::sync::lock(&self.counts.by_user);
-        if let Some(held) = by_user.get_mut(user) {
+        if let Some(held) = by_user.get_mut(&user) {
             *held = held.saturating_sub(1);
             if *held == 0 {
-                by_user.remove(user);
+                by_user.remove(&user);
             }
         }
     }

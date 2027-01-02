@@ -56,7 +56,7 @@ The SSH cluster channel is not a separate port. It is used when a peer's base UR
 
 ## Terminal session limits
 
-`<terminal max-sessions="16" max-sessions-per-user="4"/>` limits terminal sessions. The browser socket is `/termws`. The screen is `/qapps/Terminal`, which requires authentication. SSH is a separate listener, under [SSH and the TUI](#ssh-and-the-tui).
+`<terminal max-sessions="16" max-sessions-per-user="4"/>` limits terminal sessions, a user's counted by canonical username as those of the SSH server are. The browser socket is `/termws`. The screen is `/qapps/Terminal`, which requires authentication. SSH is a separate listener, under [SSH and the TUI](#ssh-and-the-tui).
 
 ## Terminal services and `/termws`
 

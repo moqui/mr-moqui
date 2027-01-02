@@ -64,6 +64,16 @@ enum Caller {
     Token { from: Arc<Session> },
 }
 
+impl Caller {
+    /// The user who drives: a token is its session's user's.
+    fn user_id(&self) -> &str {
+        match self {
+            Caller::User { user, .. } => &user.id,
+            Caller::Token { from } => &from.user_id,
+        }
+    }
+}
+
 /// The request's header `name`; empty for none, and with no request.
 fn request_header(name: &str) -> String {
     moqui_core::web::current_request()
@@ -160,17 +170,17 @@ fn target(registry: &Registry, caller: &Caller, id: &str, write: bool) -> Result
     Ok(session)
 }
 
-/// The caller and its session from the parameters, or the refusal.
+/// The caller's user id and the session it drives, from the parameters, or the refusal.
 pub(super) fn caller_and_target(
     parameters: &BTreeMap<String, Value>,
     write: bool,
-) -> Result<(Arc<Registry>, Arc<Session>), Out> {
+) -> Result<(String, Arc<Session>), Out> {
     let factory = factory().map_err(Err)?;
     super::services::adopt_held(&factory);
     let registry = Registry::of(&factory);
     let caller = caller(&registry)?;
     let session = target(&registry, &caller, &text(parameters, "sessionId"), write)?;
-    Ok((registry, session))
+    Ok((caller.user_id().to_string(), session))
 }
 
 /// The session's screen read on its pump.
@@ -221,7 +231,7 @@ pub(super) fn out(value: serde_json::Value) -> Out {
 /// `get#TerminalScreen`: the session's screen as text (§4.2): `scope` visible (the default), scrollback, or last with
 /// its `lines`; `format` ansi adds the screen as escape sequences.
 pub fn get_terminal_screen(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let (_registry, session) = match caller_and_target(parameters, false) {
+    let (_caller, session) = match caller_and_target(parameters, false) {
         Ok(found) => found,
         Err(refused) => return refused,
     };
@@ -247,7 +257,7 @@ pub fn get_terminal_screen(parameters: &BTreeMap<String, Value>, _facade: &Entit
 pub fn send_terminal_input(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
     // input runs code: never under an agent's fence or in a sim, as opening a session is not
     moqui_core::entity::fence::check_effect(moqui_core::entity::fence::Effect::Process, "send#TerminalInput")?;
-    let (_registry, session) = match caller_and_target(parameters, true) {
+    let (_caller, session) = match caller_and_target(parameters, true) {
         Ok(found) => found,
         Err(refused) => return refused,
     };
@@ -286,7 +296,7 @@ fn key_names(keys: Option<&Value>) -> Vec<String> {
 
 /// `find#TerminalEvents`: the session's events after number `after` (0 for all it keeps).
 pub fn find_terminal_events(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let (_registry, session) = match caller_and_target(parameters, false) {
+    let (_caller, session) = match caller_and_target(parameters, false) {
         Ok(found) => found,
         Err(refused) => return refused,
     };
@@ -378,24 +388,24 @@ impl Until {
     }
 }
 
-/// The waits running now, by user.
+/// The waits running now, by the id of the user who waits.
 fn waits() -> &'static Mutex<HashMap<String, usize>> {
     static WAITS: std::sync::LazyLock<Mutex<HashMap<String, usize>>> = std::sync::LazyLock::new(Default::default);
     &WAITS
 }
 
-/// A user's place among the waits, given back when dropped.
+/// The place of a user (the caller, not the session's owner) among the waits, given back when dropped.
 pub(super) struct WaitSlot(String);
 
 impl WaitSlot {
-    pub(super) fn take(username: &str) -> Option<Self> {
+    pub(super) fn take(user_id: &str) -> Option<Self> {
         let mut waits = lock(waits());
-        let count = waits.entry(username.to_string()).or_insert(0);
+        let count = waits.entry(user_id.to_string()).or_insert(0);
         if *count >= WAITS_PER_USER {
             return None;
         }
         *count += 1;
-        Some(Self(username.to_string()))
+        Some(Self(user_id.to_string()))
     }
 }
 
@@ -437,7 +447,7 @@ pub(super) fn count_of(parameters: &BTreeMap<String, Value>, name: &str) -> Opti
 /// `quietMs`, or it `ended`; at most `timeoutSeconds` (300). Answers what matched (`matched`, empty on a timeout), the
 /// screen's last lines, and `from`, which a next slice of the same wait gives as `fromCount`.
 pub fn wait_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Out {
-    let (_registry, session) = match caller_and_target(parameters, false) {
+    let (caller, session) = match caller_and_target(parameters, false) {
         Ok(found) => found,
         Err(refused) => return refused,
     };
@@ -446,7 +456,7 @@ pub fn wait_terminal_session(parameters: &BTreeMap<String, Value>, _facade: &Ent
         Err(why) => return refuse("badWait", &why),
     };
     // one look holds nothing up
-    let _slot = match WaitSlot::take(&session.username) {
+    let _slot = match WaitSlot::take(&caller) {
         None if !(timeout_of(parameters).is_zero()) => {
             return refuse("limit", "At most 4 waits on terminal sessions at once")
         }
