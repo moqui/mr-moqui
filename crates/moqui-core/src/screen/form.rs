@@ -735,9 +735,7 @@ fn refuse_foreign_location(factory: &ExecutionContextFactory, def: &ScreenDef, e
     let Some((location, _)) = extends.split_once('#') else {
         return Ok(());
     };
-    if location == def.location
-        || is_db_form(location)
-        || super::sri::component_file(factory, &def.location, location)
+    if location == def.location || is_db_form(location) || super::sri::component_file(factory, &def.location, location)
     {
         return Ok(());
     }
@@ -1249,10 +1247,28 @@ fn entity_shape_of(entity: &EntityDefinition) -> EntityShape {
             title: relationship.title.clone(),
         });
     }
-    let description_field = fields
+    let hidden: Vec<String> = fields
         .iter()
+        .map(|(name, _, _)| name)
+        .filter(|name| {
+            crate::entity::sensitive::USER_ACCOUNT_SECRET_FIELDS.contains(&name.as_str())
+                || entity.fields.iter().any(|field| field.encrypt && &field.name == *name)
+                || entity.aliases.iter().any(|alias| alias.encrypt && &alias.name == *name)
+        })
+        // a json field has no widget
+        .chain(
+            fields
+                .iter()
+                .filter(|(_, field_type, _)| field_type == JSON_TYPE)
+                .map(|(name, _, _)| name),
+        )
+        .cloned()
+        .collect();
+    // never a hidden field, or a list of related records would show an encrypted name
+    let shown = || fields.iter().filter(|(name, _, _)| !hidden.contains(name));
+    let description_field = shown()
         .find(|(name, _, is_pk)| !*is_pk && name.ends_with("Name"))
-        .or_else(|| fields.iter().find(|(name, _, _)| name == "description"))
+        .or_else(|| shown().find(|(name, _, _)| name == "description"))
         .map(|(name, _, _)| name.clone())
         .unwrap_or_default();
     let default_display = entity
@@ -1270,23 +1286,6 @@ fn entity_shape_of(entity: &EntityDefinition) -> EntityShape {
         .iter()
         .filter(|alias| alias.default_display)
         .map(|alias| alias.name.clone())
-        .collect();
-    let hidden = fields
-        .iter()
-        .map(|(name, _, _)| name)
-        .filter(|name| {
-            crate::entity::sensitive::USER_ACCOUNT_SECRET_FIELDS.contains(&name.as_str())
-                || entity.fields.iter().any(|field| field.encrypt && &field.name == *name)
-                || entity.aliases.iter().any(|alias| alias.encrypt && &alias.name == *name)
-        })
-        // a json field has no widget
-        .chain(
-            fields
-                .iter()
-                .filter(|(_, field_type, _)| field_type == JSON_TYPE)
-                .map(|(name, _, _)| name),
-        )
-        .cloned()
         .collect();
     EntityShape {
         full_name: entity.full_name.clone(),

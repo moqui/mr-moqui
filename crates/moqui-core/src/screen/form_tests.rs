@@ -440,3 +440,25 @@ fn a_status_and_an_enumeration_are_described_by_their_description() {
         assert_eq!(shape.description_field, "description", "{entity_name}");
     }
 }
+
+/// A list of related records shows each by a name that is not encrypted: a screen's own find would decrypt it.
+#[test]
+fn a_record_is_not_described_by_an_encrypted_name() {
+    let conf =
+        parse(&std::fs::read_to_string(crate::testing::framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap());
+    let entities = parse(
+        r#"<entities>
+            <entity entity-name="Tag" package="t"><field name="tagId" type="id" is-pk="true"/>
+                <field name="tagName" type="text-medium" encrypt="true"/><field name="description" type="text-medium"/></entity>
+            <entity entity-name="Box" package="t"><field name="boxId" type="id" is-pk="true"/>
+                <field name="secretName" type="text-medium" encrypt="true"/><field name="boxName" type="text-medium"/></entity>
+            <entity entity-name="Key" package="t"><field name="keyId" type="id" is-pk="true"/>
+                <field name="keyName" type="text-medium" encrypt="true"/></entity>
+        </entities>"#,
+    );
+    let model = EntityModel::load(&conf.first_named("database-list").unwrap(), &[entities]).unwrap();
+    for (entity_name, described_by) in [("t.Tag", "description"), ("t.Box", "boxName"), ("t.Key", "")] {
+        let shape = read_entity_shape(&model, entity_name).unwrap();
+        assert_eq!(shape.description_field, described_by, "{entity_name}");
+    }
+}
