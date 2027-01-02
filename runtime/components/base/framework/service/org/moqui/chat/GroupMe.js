@@ -31,8 +31,10 @@ const DEFAULT_MAX_ROOMS = 200
 const DEFAULT_MAX_DIRECT_ROOMS = 50
 
 const {blank, nowMillis: nowMs, find, one} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
-const {disabledByAdmin} = ec.resource.script('component://framework/service/org/moqui/chat/PersonalBridge.js')
+const {disabledByAdmin, recentAuth} = ec.resource.script('component://framework/service/org/moqui/chat/PersonalBridge.js')
 const L = (text) => ec.l10n.localize(text)
+/** Whether execute's caller had authorization off (a job, a setup service), and answers for the change (PersonalBridge.js). */
+let callerAuthzOff = false
 
 function configOf(bridge) {
   try {
@@ -252,6 +254,7 @@ function getMine() {
 /**
  * Connect the current user's own GroupMe (Settings, Chat, GroupMe): their access token makes their GroupMe bridge, or
  * replaces its token and connects it again. An empty token keeps the one kept (to connect again after a failure).
+ * A new token needs a sign-in in the last five minutes (reauthRequired).
  * Refused when the property chat@groupme-self-service is false (selfServiceOff), and for a bridge an administrator
  * disabled (disabledByAdmin).
  */
@@ -266,6 +269,8 @@ function connectMine(p) {
   find('moqui.security.UserAccount').condition('userId', me).selectField('userId').forUpdate(true).one()
   let bridge = bridgesOf(me)[0]
   if (disabledByAdmin(bridge)) return refuse('disabledByAdmin', 'An administrator turned your GroupMe connection off: ask them')
+  // a token that reads every message of the account: set only by one who signed in just now
+  if (token && !recentAuth(callerAuthzOff)) return { reasonCode: 'reauthRequired' }
   if (!bridge) {
     if (!token) return refuse('tokenRequired', 'Paste your GroupMe access token')
     const account = one('moqui.security.UserAccount', { userId: me })
@@ -340,6 +345,7 @@ function execute(op, parameters) {
   // each operation checks who may do it itself (the current user's own bridge, or an internal caller); its rows are
   // written with authorization off, and it is back on after, however the operation ends
   const authzWasDisabled = ec.artifactExecution.disableAuthz()
+  callerAuthzOff = authzWasDisabled
   try {
     return operations[op](parameters) || {}
   } finally {

@@ -38,6 +38,7 @@ The design is [plans/archive/Comms-Messaging.md](../../plans/archive/Comms-Messa
 That makes the user's GroupMe bridge, owned by them (`ownerUserId`). Its rooms appear in Chat under Bridged as the
 bridge syncs.
 - A user has at most one GroupMe bridge. Connect again replaces its token; an empty token keeps the one kept.
+- A new token needs a sign-in in the last five minutes; the page asks you to confirm who you are (`reauthRequired`).
 - The token is write-only: it is kept encrypted in the bridge's `configJson` and never shown again.
 - The section shows the bridge's status: Connected (with its room count, and the room limit when it is reached), Not
   connected (with the reason), or Disconnected. The adapter keeps its last error as a code and a text (`tokenRefused`,

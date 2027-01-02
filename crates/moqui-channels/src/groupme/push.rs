@@ -36,7 +36,8 @@
 //!   otherwise. A wait of 30 s or more is kept as the bridge's `nextAttemptDate`, so a node that takes the connection over
 //!   waits it out.
 //! - **Waits.** A refused token waits 5 minutes or a new token; another failure 2 s, twice as long each time up to 5
-//!   minutes (a rate limit at least a minute).
+//!   minutes (a rate limit at least a minute); a client the server forgot is such a failure. A round that ended at once
+//!   waits out the rest of [`LEAST_ROUND`].
 
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
@@ -69,6 +70,8 @@ const REFUSED_WAIT: Duration = Duration::from_secs(300);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 /// A wait at least this long is kept as the bridge's `nextAttemptDate`.
 const KEPT_WAIT: Duration = Duration::from_secs(30);
+/// The least time from the start of one round to the next: a server that answers each at once is not asked without a pause.
+const LEAST_ROUND: Duration = Duration::from_secs(1);
 /// How far past the server's own timeout (at most 60 s) a long poll waits for its answer.
 pub const POLL_SLACK: Duration = Duration::from_secs(15);
 /// The bridge's last error when GroupMe refuses its token.
@@ -171,7 +174,7 @@ fn now_millis() -> i64 {
 pub enum Step {
     /// Subscribed (and caught up): the events taken.
     Subscribed(usize),
-    /// A long poll (or a catch-up) answered: the events taken. The next step follows at once.
+    /// A long poll (or a catch-up) answered: the events taken. The next step follows, [`LEAST_ROUND`] after this one began.
     Polled(usize),
     /// A failure, or nothing to do: wait this long.
     Wait(Duration),
@@ -330,24 +333,25 @@ impl Session {
             Err(error) => return self.failed(facade, slot, &config, &error),
         };
         let mut taken = 0;
+        let mut refused = None;
         for message in &answer {
             let channel = message.get("channel").and_then(Json::as_str).unwrap_or_default();
             if channel == "/meta/connect" {
                 self.advise(message);
                 if message.get("successful").and_then(Json::as_bool) != Some(true) {
-                    // the server forgot the client: a new handshake
-                    let refused = message
-                        .get("error")
-                        .and_then(Json::as_str)
-                        .is_some_and(|error| error.starts_with("401"));
-                    self.client_id = None;
-                    if refused {
-                        let error = ApiError::Status {
+                    // the server forgot the client: a new handshake, after the wait of a failure
+                    let error = message.get("error").and_then(Json::as_str).unwrap_or_default();
+                    refused = Some(if error.starts_with("401") {
+                        ApiError::Status {
                             status: 401,
                             errors: String::new(),
-                        };
-                        return self.failed(facade, slot, &config, &error);
-                    }
+                        }
+                    } else {
+                        ApiError::Status {
+                            status: 502,
+                            errors: format!("the push server refused the connection: {}", config.scrub(error)),
+                        }
+                    });
                 }
                 continue;
             }
@@ -364,6 +368,9 @@ impl Session {
                     data.get("type").and_then(Json::as_str).unwrap_or_default()
                 ),
             }
+        }
+        if let Some(error) = refused {
+            return self.failed(facade, slot, &config, &error);
         }
         self.failures = 0;
         self.note_limit(facade, slot);
@@ -850,12 +857,13 @@ fn work(inner: &Weak<Inner>, weak: &Weak<ExecutionContextFactory>, slot: &Mutex<
             let Some(inner) = inner.upgrade() else { break };
             let Some(facade) = factory.entity() else { break };
             let current = lock(slot).clone();
+            let began = Instant::now();
             let context = factory.new_context();
             let _entered = context.enter();
             let _authz = context.disable_authz();
             match std::panic::catch_unwind(AssertUnwindSafe(|| session.step(&inner, &facade, &current))) {
                 Ok(Step::Wait(wait)) => wait,
-                Ok(Step::Subscribed(_) | Step::Polled(_)) => Duration::ZERO,
+                Ok(Step::Subscribed(_) | Step::Polled(_)) => LEAST_ROUND.saturating_sub(began.elapsed()),
                 Err(_) => {
                     tracing::error!("GroupMe bridge {}: its push step failed", current.info.chat_bridge_id);
                     session.reset();

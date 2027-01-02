@@ -1218,6 +1218,24 @@ fn rate_limits_are_tried_again_later() {
     assert_eq!(bed.status().0, "CbsNotConnected");
 }
 
+/// A server that forgot the client is a failure like another: a wait, then a new handshake.
+#[test]
+fn a_forgotten_client_waits_before_it_connects_again() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    bed.subscribe();
+    bed.fake.script(
+        "POST /faye",
+        Reply::Status(
+            200,
+            json!([{"id": "1", "channel": "/meta/connect", "successful": false, "error": "402::Unknown client"}])
+                .to_string(),
+        ),
+    );
+    assert_eq!(bed.step(), Step::Wait(Duration::from_secs(2)));
+    assert!(matches!(bed.step(), Step::Subscribed(_)));
+}
+
 /// After a reconnect the catch-up fetches the messages after the room's newest; a send whose answer was lost is found
 /// by its source_guid.
 #[test]
@@ -1267,10 +1285,21 @@ fn a_user_connects_their_own_groupme_and_an_administrator_sets_one_up() {
     assert_eq!(out_text(&refused, "reasonCode"), "badToken");
     errors();
     let bob_token = format!("{}{}", "gmBobToken", "00112233445566778899");
-    let out = ok(
+    // a token that reads every message: only from one who signed in just now (an internal login is not)
+    let asked = call(
         "org.moqui.chat.GroupMeServices.connect#MyGroupMe",
         &[("accessToken", text(&bob_token))],
     );
+    assert_eq!(out_text(&asked, "reasonCode"), "reauthRequired");
+    errors();
+    // a caller that disabled authorization answers for it
+    let out = {
+        let _authz = bed.ctx.disable_authz();
+        ok(
+            "org.moqui.chat.GroupMeServices.connect#MyGroupMe",
+            &[("accessToken", text(&bob_token))],
+        )
+    };
     let bridge = out_text(&out, "chatBridgeId");
     let saved = bed
         .one("moqui.chat.ChatBridge", &[("chatBridgeId", text(&bridge))])
