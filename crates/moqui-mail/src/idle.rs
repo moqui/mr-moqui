@@ -422,6 +422,9 @@ fn watch(
             while Instant::now() < until && !stop.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(250));
             }
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
             sync_inbox(factory, account_id, stop);
             match select(&mut conn, "INBOX", true) {
                 // mail that came while the sync ran: synced again (`due` stays)
