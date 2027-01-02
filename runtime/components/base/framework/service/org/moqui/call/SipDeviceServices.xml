@@ -203,7 +203,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Internal (check#SipDeviceDigest for the edge node, E8): whether an answer the edge node's registrar
             sent may be taken now: its nonce made at most 330 seconds ago by this node's clock (the time is in the nonce,
             which the phone's response covers) and not ahead of it, and this device, nonce and nonce count not taken
-            before (kept in memory for the nonce's life).</description>
+            before on any member of the cluster (kept as a moqui.security.SignatureReplay row for the nonce's life).</description>
         <in-parameters>
             <parameter name="sipDeviceId" required="true"/>
             <parameter name="nonce" required="true"/>

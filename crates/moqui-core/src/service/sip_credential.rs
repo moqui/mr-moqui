@@ -43,10 +43,6 @@ const NONCE_MAX_AGE_SECS: i64 = 330;
 /// How far ahead of this node's clock a nonce may say it was made.
 const NONCE_SKEW_SECS: i64 = 30;
 
-/// The answers (device, nonce, nonce count) checked here lately, each until its nonce is too old to be taken anyway.
-#[derive(Default)]
-struct SeenAnswers(std::sync::Mutex<std::collections::HashMap<String, i64>>);
-
 /// When an edge node's registrar issued `nonce` (epoch seconds): moqui-sip's `NonceBook::nonce` format, base64url of
 /// the time (8 bytes, big-endian), 8 random bytes and a MAC under the edge node's key, which this node does not hold.
 fn nonce_time(nonce: &str) -> Option<i64> {
@@ -58,25 +54,20 @@ fn nonce_time(nonce: &str) -> Option<i64> {
     (bytes.len() == 32).then(|| i64::try_from(u64::from_be_bytes(time)).unwrap_or(i64::MAX))
 }
 
-/// Whether an answer may be taken now (`now_secs`): its nonce made at most [`NONCE_MAX_AGE_SECS`] ago and not ahead of
-/// this clock past [`NONCE_SKEW_SECS`], and the key (device, nonce, nonce count) not taken before; a taken key is kept
-/// until its nonce is too old anyway.
-fn claim(
-    seen: &std::sync::Mutex<std::collections::HashMap<String, i64>>,
-    key: &str,
-    issued: i64,
-    now_secs: i64,
-) -> bool {
-    if issued > now_secs + NONCE_SKEW_SECS || now_secs - issued > NONCE_MAX_AGE_SECS {
-        return false;
+/// Whether a nonce issued at `issued` may be answered now (`now_secs`): made at most [`NONCE_MAX_AGE_SECS`] ago and not
+/// ahead of this clock past [`NONCE_SKEW_SECS`].
+fn fresh_nonce(issued: i64, now_secs: i64) -> bool {
+    issued <= now_secs + NONCE_SKEW_SECS && now_secs - issued <= NONCE_MAX_AGE_SECS
+}
+
+/// Take the answer `key` (device, nonce, nonce count) to a nonce issued at `issued`: whether it may be taken now and was
+/// not taken before on any member ([`super::replay_store`]), where it is kept until its nonce is too old anyway.
+fn claim(key: &str, issued: i64, now_secs: i64) -> Result<bool, LibError> {
+    if !fresh_nonce(issued, now_secs) {
+        return Ok(false);
     }
-    let mut seen = moqui_lib::sync::lock(seen);
-    seen.retain(|_, until| *until > now_secs);
-    if seen.contains_key(key) {
-        return false;
-    }
-    seen.insert(key.to_string(), issued + NONCE_MAX_AGE_SECS + NONCE_SKEW_SECS);
-    true
+    let hold_secs = issued + NONCE_MAX_AGE_SECS + NONCE_SKEW_SECS - now_secs;
+    super::replay_store::take_once(&format!("sip-digest|{key}"), hold_secs * 1000)
 }
 
 /// `claim#SipDigestNonce` (plans/archive/Edge-Node.md §5.4 "Voice (SIP)", E8): before a phone's answer that the edge node's
@@ -95,12 +86,11 @@ fn claim_sip_digest_nonce(
             .unwrap_or_default()
     };
     let (device, nonce, nc) = (text("sipDeviceId"), text("nonce"), text("nc"));
-    let factory = crate::context::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
-        .ok_or_else(|| LibError::new("claim#SipDigestNonce needs an execution context"))?;
-    let seen = factory.extension(|_| SeenAnswers::default());
     let now = crate::user::now_millis() / 1000;
-    let fresh = !device.is_empty()
-        && nonce_time(&nonce).is_some_and(|issued| claim(&seen.0, &format!("{device}|{nonce}|{nc}"), issued, now));
+    let fresh = match nonce_time(&nonce).filter(|_| !device.is_empty()) {
+        Some(issued) => claim(&format!("{device}|{nonce}|{nc}"), issued, now)?,
+        None => false,
+    };
     Ok(BTreeMap::from([("fresh".to_string(), Value::Bool(fresh))]))
 }
 
