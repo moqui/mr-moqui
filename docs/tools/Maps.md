@@ -1319,7 +1319,8 @@ deleted is kept, with them, for the next run.
   `report_location` to `/qapps/reportClientLocation` with the account's device key, a transition of the webroot's
   `qapps` that every signed-in user reaches (Browse's own are `MAPS_APP`'s, while every signed-in user may own a share),
   which calls `report#Position` and answers its outcome as `statusCode`, as `reportPosition` does; its Stop, and
-  notifications turned off, stop the share on the server too (`/qapps/stopClientLocation`). A share the service could
+  notifications turned off or the location permission taken away, stop the share on the server too
+  (`/qapps/stopClientLocation`; the last two with `onlySentHere`, which leaves a share another device sends by now). A share the service could
   not start (notifications off, the app not in front) is sent by the page while it is open, as a browser does. The
   app's notification check lists the location permission and the shares the phone sends.
 - **The desktop app** shares as a browser does: the page sends while its window is open (`watchPosition`). A server's

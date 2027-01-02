@@ -1084,7 +1084,7 @@ impl ShellHost for MobileHost {
             #[cfg(target_os = "android")]
             let waiting = crate::android::location_pending_stops(&account.id).unwrap_or_default();
             #[cfg(not(target_os = "android"))]
-            let waiting: Vec<String> = Vec::new();
+            let waiting = std::collections::HashMap::new();
             let stopped = crate::location::stop_account_on_server(
                 &account.id,
                 &waiting,

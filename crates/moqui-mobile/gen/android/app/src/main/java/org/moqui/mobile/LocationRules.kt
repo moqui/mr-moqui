@@ -100,6 +100,9 @@ object LocationRules {
     fun asksAtEnd(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long, refusedMs: Long = 0L): Boolean =
         endsHere(ongoing, thruMs, nowMs) && laterMs > nowMs && laterMs != refusedMs
 
+    /** The last end known of a share here: its stop is tried until then, and it is kept no longer. Never for an ongoing one. */
+    fun lastEnd(ongoing: Boolean, thruMs: Long, laterMs: Long): Long = if (ongoing) Long.MAX_VALUE else maxOf(thruMs, laterMs)
+
     /** Whether the person is asked about that later end before the end they said Send for: as soon as it is heard. */
     fun asksAhead(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long, refusedMs: Long = 0L): Boolean =
         !ongoing && nowMs < thruMs && laterMs > thruMs && laterMs != refusedMs
@@ -285,6 +288,13 @@ object LocationRules {
         state == "signedOut" -> "unconfirmed"
         else -> "keep"
     }
+
+    /** A stop waiting for its server: until when it is tried, and whether it is only while this phone sends the share. */
+    data class Stop(val thruMs: Long, val onlySentHere: Boolean)
+
+    /** `asked` of a share whose stop `waits` already: the person's own stop stays one, whatever the app asks after it. */
+    fun stopOf(waits: Stop?, asked: Stop): Stop =
+        if (waits == null) asked else Stop(maxOf(waits.thruMs, asked.thruMs), waits.onlySentHere && asked.onlySentHere)
 
     /**
      * Whether the permission question let a share go on: only when the person went on to Android's question (not Not now,

@@ -1229,11 +1229,11 @@ pub(crate) fn report_location(dir: &Path, account: &str, share_id: &str, fix: &s
     )
 }
 
-/// `Native.stopLocation(dataDir, account, shareId)`: the notification's Stop, the share stopped on the account's
-/// server too ([`crate::location::stop_share`]): what it came to (`stopped`, `gone`, `signedOut`, or `retry`, which
+/// `Native.stopLocation(dataDir, account, shareId, onlySentHere)`: the notification's Stop, or the app's own stop
+/// (`only_sent_here`: only while this device sends it), the share stopped on the account's server too ([`crate::location::stop_share`]): what it came to (`stopped`, `gone`, `signedOut`, or `retry`, which
 /// `LocationStopWorker.kt` tries again with a network until the server answers). With no client or no TLS verifier
 /// yet, `retry`.
-pub(crate) fn stop_location(dir: &Path, account: &str, share_id: &str) -> &'static str {
+pub(crate) fn stop_location(dir: &Path, account: &str, share_id: &str, only_sent_here: bool) -> &'static str {
     crate::location::forget_share(account, share_id);
     let Some(core) = network_ready().then(|| core_in(dir).ok()).flatten() else {
         return crate::location::StopState::Retry.as_str();
@@ -1243,6 +1243,7 @@ pub(crate) fn stop_location(dir: &Path, account: &str, share_id: &str) -> &'stat
         account,
         share_id,
         true,
+        only_sent_here,
         signed_in.as_ref().map(|asked| (&asked.account, asked.key.as_str())),
         &LocationPoster(&core),
     )
@@ -2169,7 +2170,7 @@ mod entries {
         .resolve::<LogErrorAndDefault>()
     }
 
-    /// `Native.stopLocation(dataDir, account, shareId)`: the notification's Stop; what it came to.
+    /// `Native.stopLocation(dataDir, account, shareId, onlySentHere)`: a share's stop; what it came to.
     #[no_mangle]
     pub extern "system" fn Java_org_moqui_mobile_Native_stopLocation<'caller>(
         mut env: EnvUnowned<'caller>,
@@ -2177,11 +2178,12 @@ mod entries {
         data_dir: JString<'caller>,
         account: JString<'caller>,
         share_id: JString<'caller>,
+        only_sent_here: jboolean,
     ) -> JString<'caller> {
         env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
             let dir = client_dir(&data_dir.try_to_string(env)?);
             let (account, share_id) = (account.try_to_string(env)?, share_id.try_to_string(env)?);
-            env.new_string(super::stop_location(&dir, &account, &share_id))
+            env.new_string(super::stop_location(&dir, &account, &share_id, only_sent_here))
         })
         .resolve::<LogErrorAndDefault>()
     }

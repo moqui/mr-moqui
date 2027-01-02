@@ -16,7 +16,6 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -29,7 +28,9 @@ import java.util.concurrent.TimeUnit
  * it or has no such share, the account is signed out here, or the share's end has passed ([LocationRules.stopOutcome]).
  * A "Stopping location sharing" notification shows while any waits; one that is let go unconfirmed before its end (the
  * account signed out here with no network) leaves a notice saying until when the share shows the last position. The
- * server also stops a revoked device key's shares itself (`stop#DeviceShares`).
+ * server also stops a revoked device key's shares itself (`stop#DeviceShares`). A stop of the app's own (the permission
+ * gone, notifications off) is only while this phone sends the share, which the server checks as it stops it: one that
+ * another device took over meanwhile goes on ([LocationRules.Stop]).
  */
 object LocationStops {
     private const val PREFS = "moqui-location"
@@ -38,30 +39,40 @@ object LocationStops {
     internal const val NOTICE_ID = 7305
     private const val WORK = "moqui-location-stop"
 
-    /** The stops waiting, each share's key with its end (epoch millis). */
+    /** The stops waiting, by their share's key. */
     @Synchronized
-    fun pending(context: Context): Map<String, Long> {
+    fun pending(context: Context): Map<String, LocationRules.Stop> {
         val text = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PENDING, "{}") ?: "{}"
         return try {
             val json = JSONObject(text)
-            json.keys().asSequence().associateWith { json.optLong(it) }
+            json.keys().asSequence().associateWith { key ->
+                json.getJSONObject(key).let { LocationRules.Stop(it.getLong("thruMs"), it.getBoolean("onlySentHere")) }
+            }
         } catch (err: Exception) {
             emptyMap()
         }
     }
 
     @Synchronized
-    private fun keep(context: Context, stops: Map<String, Long>) {
+    private fun keep(context: Context, stops: Map<String, LocationRules.Stop>) {
         val json = JSONObject()
-        stops.forEach { (key, thru) -> json.put(key, thru) }
+        stops.forEach { (key, stop) ->
+            json.put(key, JSONObject().put("thruMs", stop.thruMs).put("onlySentHere", stop.onlySentHere))
+        }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(PENDING, json.toString()).apply()
     }
 
-    /** The share `shareId` of `account`, until `thruMs`, is to be stopped on its server: kept, shown, tried at once and scheduled. */
-    fun add(context: Context, account: String, shareId: String, thruMs: Long) {
+    /**
+     * The share `shareId` of `account`, until `thruMs`, is to be stopped on its server, with `onlySentHere` only while this
+     * phone sends it: kept, shown, tried at once and scheduled.
+     */
+    fun add(context: Context, account: String, shareId: String, thruMs: Long, onlySentHere: Boolean = false) {
         val app = context.applicationContext
         val key = LocationRules.stopKey(account, shareId)
-        synchronized(this) { keep(app, pending(app) + (key to thruMs)) }
+        synchronized(this) {
+            val waiting = pending(app)
+            keep(app, waiting + (key to LocationRules.stopOf(waiting[key], LocationRules.Stop(thruMs, onlySentHere))))
+        }
         show(app)
         // once now on the location thread, then by WorkManager for as long as it takes
         LocationShare.work { tryOne(app, key) }
@@ -71,10 +82,10 @@ object LocationStops {
     /** One try of the stop of `key`: what it came to. Not on the main thread. */
     internal fun tryOne(context: Context, key: String): String {
         val (account, shareId) = LocationRules.parseStopKey(key) ?: return settle(context, key, "gone")
-        if (!pending(context).containsKey(key)) return "gone"
+        val stop = pending(context)[key] ?: return "gone"
         if (!Native.ensure(context)) return "retry"
         val state = try {
-            Native.stopLocation(Native.dataDir(context), account, shareId) ?: "retry"
+            Native.stopLocation(Native.dataDir(context), account, shareId, stop.onlySentHere) ?: "retry"
         } catch (err: Throwable) {
             "retry"
         }
@@ -89,7 +100,7 @@ object LocationStops {
     fun settle(context: Context, key: String, state: String): String {
         val thru = synchronized(this) {
             val waiting = pending(context)
-            val thru = waiting[key] ?: return state
+            val thru = waiting[key]?.thruMs ?: return state
             val outcome = LocationRules.stopOutcome(state, thru, System.currentTimeMillis())
             if (outcome != "keep") keep(context, waiting - key)
             if (outcome == "unconfirmed") thru else null
@@ -99,11 +110,19 @@ object LocationStops {
         return state
     }
 
-    /** The shares of `account` whose stop waits, a JSON list of ids (posted at its sign-out, `account_signing_out`). */
+    /**
+     * The shares of `account` whose stop waits, as JSON: each id with whether it is only while sent from here (posted at
+     * its sign-out, `account_signing_out`).
+     */
     @JvmStatic
-    fun pendingFor(context: Context, account: String): String = JSONArray(
-        pending(context).keys.mapNotNull { LocationRules.parseStopKey(it) }.filter { it.first == account }.map { it.second }
-    ).toString()
+    fun pendingFor(context: Context, account: String): String {
+        val json = JSONObject()
+        for ((key, stop) in pending(context)) {
+            val (of, shareId) = LocationRules.parseStopKey(key) ?: continue
+            if (of == account) json.put(shareId, stop.onlySentHere)
+        }
+        return json.toString()
+    }
 
     /** What a stop of `account`'s share came to at its sign-out. */
     @JvmStatic

@@ -225,6 +225,21 @@ class LocationRulesTest {
     }
 
     @Test
+    fun aStopIsTriedUntilTheLastEndKnownAndThePersonsOwnStaysTheirs() {
+        // the server moved the end on from the one agreed to: with no network the stop is tried until that later end
+        assertEquals(2_000, LocationRules.lastEnd(false, 1_000, 2_000))
+        assertEquals("keep", LocationRules.stopOutcome("retry", LocationRules.lastEnd(false, 1_000, 2_000), 1_500))
+        assertEquals(1_000, LocationRules.lastEnd(false, 1_000, 0))
+        assertEquals(Long.MAX_VALUE, LocationRules.lastEnd(true, 1_000, 0))
+        val own = LocationRules.Stop(1_000, onlySentHere = true)
+        val person = LocationRules.Stop(900, onlySentHere = false)
+        assertEquals(own, LocationRules.stopOf(null, own))
+        assertEquals(LocationRules.Stop(1_000, onlySentHere = false), LocationRules.stopOf(person, own))
+        assertEquals(LocationRules.Stop(1_000, onlySentHere = false), LocationRules.stopOf(own, person))
+        assertEquals(own, LocationRules.stopOf(own, own))
+    }
+
+    @Test
     fun notNowStartsNothingAndTheSendIsThePersons() {
         // the permission question: Not now or a dismissed dialog is no, whatever was given before
         assertFalse(LocationRules.allowed(false, true))

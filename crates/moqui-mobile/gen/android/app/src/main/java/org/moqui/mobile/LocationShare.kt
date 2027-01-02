@@ -129,6 +129,8 @@ object LocationShare {
     ) {
         val scope get() = LocationRules.Scope(account, shareId, audience, audienceVersion, approximate, keepTrail, ongoing, thruMs)
         val stopDeadline get() = if (ongoing) Long.MAX_VALUE else thruMs
+        /** The last end known of it, the one its server moved on to too: a stop of it is tried until then. */
+        val lastEnd get() = LocationRules.lastEnd(ongoing, thruMs, laterMs)
         val key: String get() = LocationRules.stopKey(account, shareId)
 
         /** The share as it is kept on the phone: as Rust gave it, with its server's later end and what was said to it. */
@@ -302,20 +304,22 @@ object LocationShare {
      * The shares kept on the phone looked at from outside the service, by [LocationWatchWorker] and as the app or its
      * service starts: with the location permission gone each is stopped on its server, durably ([stopAll]); with it there
      * they stay as they are, and the next app open asks to resume one not sent ([appOpened]). One that ended while no
-     * process was there is let go, as the service would have ([saved]), so the look ends with the last. What it came to
-     * ([LocationRules.keptCheck]).
+     * process was there is let go, as the service would have ([saved]), and so is a paused one whose last end known has
+     * passed, so the look ends with the last. What it came to ([LocationRules.keptCheck]).
      */
     @Synchronized
     internal fun checkKept(context: Context): String {
         val app = context.applicationContext
         // while the service sends, a share's end is its own to see
         if (shares.isEmpty()) saved(app)
+        val now = System.currentTimeMillis()
+        paused(app).values.filter { now >= it.lastEnd }.forEach { remove(it.key, app) }
         val kept = allKept(app)
         val check = LocationRules.keptCheck(kept.size, permitted(app))
         if (check == "stop") {
             val sending = shares.isNotEmpty()
             Log.i(TAG, "The location permission is gone: the shares kept here stop")
-            stopAll(app)
+            stopAll(app, onlySentHere = true)
             app.getSystemService(NotificationManager::class.java)?.cancel(RESTART_ID)
             if (sending) changed(app)
         } else LocationWatchWorker.keep(app, check == "keep")
@@ -793,7 +797,7 @@ object LocationShare {
                     }
                     if (stops) {
                         Log.i(TAG, "Share ${share.shareId}: Not now, it stops")
-                        LocationStops.add(app, share.account, share.shareId, share.stopDeadline)
+                        LocationStops.add(app, share.account, share.shareId, share.lastEnd)
                     }
                     continue
                 }
@@ -974,7 +978,7 @@ object LocationShare {
                     // the person chose Stop: each share stopped on its server, durably
                     for (share in kept) {
                         stop(app, share.account, share.shareId)
-                        LocationStops.add(app, share.account, share.shareId, share.stopDeadline)
+                        LocationStops.add(app, share.account, share.shareId, share.lastEnd)
                     }
                 }
         )
@@ -1015,17 +1019,19 @@ object LocationShare {
 
     /**
      * The person's Stop, notifications turned off, or the permission gone: every share sent
-     * from here is no longer sent, and is stopped on its server, durably ([LocationStops]: tried until the server confirms, with a "Stopping" notification until then).
+     * from here is no longer sent, and is stopped on its server, durably ([LocationStops]: tried until the server confirms,
+     * with a "Stopping" notification until then). With `onlySentHere`, for the stops the person did not ask for, one that
+     * another device sends by now goes on there.
      */
     @Synchronized
-    internal fun stopAll(context: Context) {
+    internal fun stopAll(context: Context, onlySentHere: Boolean) {
         revision++
         held.revoke()
         app = context.applicationContext
         val sent = (sent() + paused(context).values + stored(context)).distinctBy { it.key }
         for (share in sent) {
             remove(share.key)
-            LocationStops.add(context, share.account, share.shareId, share.stopDeadline)
+            LocationStops.add(context, share.account, share.shareId, share.lastEnd, onlySentHere)
         }
         if (sent.isNotEmpty()) Log.i(TAG, "Stop: ${sent.size} shares are no longer sent, and are stopped on their servers")
     }
@@ -1190,7 +1196,7 @@ class LocationShareService : Service(), LocationListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // the person's Stop first, before anything that could fail: each share stopped on its server, durably
         if (intent?.action == LocationShare.ACTION_STOP) {
-            LocationShare.stopAll(this)
+            LocationShare.stopAll(this, onlySentHere = false)
             end()
             return START_NOT_STICKY
         }
@@ -1534,7 +1540,7 @@ class LocationShareService : Service(), LocationListener {
         }
         if (LocationRules.notificationCheck(LocationShare.notificationsShown(this)) == "stop") {
             Log.i(LocationShare.TAG, "Notifications are off: the shares stop")
-            LocationShare.stopAll(this)
+            LocationShare.stopAll(this, onlySentHere = true)
             end()
             return
         }
@@ -1547,7 +1553,7 @@ class LocationShareService : Service(), LocationListener {
 
     /** Every share no longer sent from here (the permission gone), each stopped on its server, durably. */
     private fun dropAll() {
-        LocationShare.stopAll(this)
+        LocationShare.stopAll(this, onlySentHere = true)
         end()
     }
 

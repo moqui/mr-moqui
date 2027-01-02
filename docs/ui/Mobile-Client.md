@@ -1013,8 +1013,10 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   handled before anything else the service does: each share is no longer sent, and its stop on the server
   (`/qapps/stopClientLocation`, so the audience is told at once) is kept in the app's preferences with the share's end,
   tried at once on the location thread and then by `LocationStopWorker` (WorkManager, with a network, backing off from
-  30 seconds, also after the process ended) until the server says it stopped it or has no such share, or the share's end
-  has passed (`LocationRules.stopOutcome`); a "Stopping location sharing" notification shows while one waits. An answer
+  30 seconds, also after the process ended) until the server says it stopped it or has no such share, or the share's
+  last end known has passed (`LocationRules.stopOutcome`). A stop the person did not ask for (notifications off, the
+  permission gone) is posted with `onlySentHere`, and the server leaves a share that another device or a browser sends
+  by now; a "Stopping location sharing" notification shows while one waits. An answer
   that is not the transition's JSON (a sign-in page) is a signed-out account, as for a report; a stop let go so before
   the share's end leaves a notice ("your server could not be told; the share shows your last position until 15:30").
   A sign-out posts the account's shares' stops, and those still waiting, while its key is still held
@@ -1049,9 +1051,9 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   so: while a share is kept on the phone, sent or paused, `LocationWatchWorker` (WorkManager, unique, every 15 minutes,
   the least it takes) looks at the permission, and so do each start of the app or its service and a phone restart
   (`LocationShare.checkKept`, `LocationRules.keptCheck`). With the permission gone every share kept is stopped on its
-  server as any Stop is; until then, longer while the phone dozes, its audience sees the last position and its age. With
-  the permission there the look changes nothing, and a share not sent waits for the person's Resume. The look ends with
-  the last share kept. With no share left the service and its
+  server while this phone is the one to send it; until then, longer while the phone dozes, its audience sees the last
+  position and its age. With the permission there a share not sent waits for the person's Resume, and one whose last end
+  known has passed is let go. The look ends with the last share kept. With no share left the service and its
   notification end. Each share the service no longer sends goes from Rust's reporters too (`Native.forgetLocation`),
   and the page's `status` is the service's own list, so the page never says "sent from this phone" while nothing is.
   Send from this device on a share another device sends takes it over (`sendFromHere`) and starts the service. The app
