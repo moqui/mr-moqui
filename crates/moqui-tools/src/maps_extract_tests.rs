@@ -358,6 +358,20 @@ fn a_cancel_stops_the_cut_and_limits_refuse_it_before_it_starts() {
             .code,
         "TOO_MANY_TILES"
     );
+    // what an estimate looked up is what it takes of the package's tiles; with none left the next is refused
+    let covers: u64 = (0..=4).map(|z| bbox_tile_count(&bbox, z)).sum();
+    let whole = estimate(&source, "sha256-extract-limits", size, &cut(bbox, 0, 4))
+        .unwrap()
+        .unwrap();
+    assert_eq!(whole.covered, covers);
+    let none = Cut {
+        max_tiles: 0,
+        ..cut(bbox, 0, 4)
+    };
+    let refused = estimate(&source, "sha256-extract-limits", size, &none)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, "TOO_MANY_TILES");
     let small = Cut {
         max_bytes: 100,
         ..cut(bbox, 0, 4)
