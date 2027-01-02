@@ -34,6 +34,8 @@ const MAX_TEXT_BYTES: usize = 1024 * 1024;
 /// An assembled template (a file with its snippets put in) past this is refused: includes cannot expand the source
 /// without bound.
 const MAX_ASSEMBLED_BYTES: usize = 1024 * 1024;
+/// The templates of a package, each with its snippets put in, past this in all are refused: twice the largest package.
+const MAX_ASSEMBLED_TOTAL: usize = 16 * 1024 * 1024;
 const ASSET_EXTENSIONS: &[&str] = &[
     "css", "svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "woff", "woff2", "ttf", "otf",
 ];
@@ -1004,9 +1006,18 @@ pub(crate) fn check_assembled(
 
 type CheckCache = Mutex<crate::script::BoundedMap<(String, Arc<str>), Arc<[Diagnostic]>>>;
 
+/// The most template files whose checks are kept, and the most bytes of their texts, which the keys hold.
+const CHECK_CACHE_FILES: usize = 4096;
+const CHECK_CACHE_BYTES: usize = 32 * 1024 * 1024;
+
 fn check_cache() -> &'static CheckCache {
     static CACHE: std::sync::OnceLock<CheckCache> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(crate::script::BoundedMap::new(4096)))
+    CACHE.get_or_init(|| {
+        Mutex::new(crate::script::BoundedMap::with_bytes(
+            CHECK_CACHE_FILES,
+            CHECK_CACHE_BYTES,
+        ))
+    })
 }
 
 /// The findings of one template file alone (its includes blank): the dialect, each expression, and the markup with
@@ -1020,7 +1031,8 @@ pub(crate) fn check_template_file(file: &str, text: &Arc<str>, origins: &[String
     }
     let found: Arc<[Diagnostic]> = Arc::from(check_template_uncached(file, text, origins));
     if origins.is_empty() {
-        lock(check_cache()).insert(key, Arc::clone(&found));
+        let bytes = file.len() + text.len();
+        lock(check_cache()).insert_sized(key, Arc::clone(&found), bytes);
     }
     found
 }
@@ -1232,8 +1244,9 @@ pub(crate) fn validate(package: &Package, options: &ValidateOptions) -> Vec<Diag
         }
     }
     let paths: Vec<String> = package.paths().into_iter().map(str::to_string).collect();
+    let mut assembled_bytes = 0;
     for path in &paths {
-        validate_file(package, path, options, &mut diagnostics);
+        validate_file(package, path, options, &mut assembled_bytes, &mut diagnostics);
     }
     // Global settings.
     let mut settings_diagnostics = Vec::new();
@@ -1267,16 +1280,46 @@ pub(crate) fn validate(package: &Package, options: &ValidateOptions) -> Vec<Diag
     diagnostics
 }
 
-fn validate_file(package: &Package, path: &str, options: &ValidateOptions, diagnostics: &mut Vec<Diagnostic>) {
+/// The checks of one file. `assembled_bytes` is what the templates before it came to with their snippets put in: once
+/// that passes [`MAX_ASSEMBLED_TOTAL`], which is an error of the package, no more of them are put together.
+fn validate_file(
+    package: &Package,
+    path: &str,
+    options: &ValidateOptions,
+    assembled_bytes: &mut usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     let origins = &options.allowed_origins;
     if path.ends_with(TEMPLATE_EXTENSION) {
         let Some(text) = package.files.get(path) else {
             return;
         };
         diagnostics.extend(check_template_file(path, text, origins).iter().cloned());
-        match assemble(package, path, options.limits.max_include_depth) {
-            Ok(assembled) => diagnostics.extend(check_assembled(package, path, &assembled, origins)),
-            Err(diagnostic) => diagnostics.push(diagnostic),
+        if *assembled_bytes <= MAX_ASSEMBLED_TOTAL {
+            match assemble(package, path, options.limits.max_include_depth) {
+                Ok(assembled) => {
+                    *assembled_bytes += assembled.text.len();
+                    if *assembled_bytes > MAX_ASSEMBLED_TOTAL {
+                        diagnostics.push(Diagnostic::error(
+                            "budget",
+                            path,
+                            0,
+                            format!(
+                                "with their snippets put in, the theme's templates are over {MAX_ASSEMBLED_TOTAL} bytes"
+                            ),
+                        ));
+                    } else {
+                        diagnostics.extend(check_assembled(package, path, &assembled, origins));
+                    }
+                }
+                Err(diagnostic) => {
+                    // one over the limit of a file was put together as far as that
+                    if diagnostic.code == "budget" {
+                        *assembled_bytes += MAX_ASSEMBLED_BYTES;
+                    }
+                    diagnostics.push(diagnostic);
+                }
+            }
         }
         if let Some(kind) = path
             .strip_prefix("sections/")

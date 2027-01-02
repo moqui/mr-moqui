@@ -258,10 +258,25 @@ pub(crate) fn check_html(text: &str, mode: &Mode<'_>, policy: &Policy<'_>) -> Ve
     };
     let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(&moqui_lib::html_bounds::bounded(text)));
+    let bounded = moqui_lib::html_bounds::bounded(text);
+    input.push_back(StrTendril::from_slice(&bounded));
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let mut state = tokenizer.sink.state.into_inner();
+    // The page gets the text and not its bounded copy, so a tag that the copy has as text is refused here.
+    if *bounded != *text {
+        let same = text
+            .bytes()
+            .zip(bounded.bytes())
+            .take_while(|(one, other)| one == other);
+        let line = 1 + same.filter(|(byte, _)| *byte == b'\n').count();
+        let message = format!(
+            "a tag with more than {} attributes",
+            moqui_lib::html_bounds::MAX_ATTRIBUTES
+        );
+        let at = state.problems.partition_point(|problem| problem.line <= line);
+        state.problems.insert(at, problem(line, "unsafe-markup", message));
+    }
     if let Some(open) = state.raw.take() {
         state.problems.push(Problem {
             line: state.raw_line,
