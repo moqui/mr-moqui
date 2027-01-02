@@ -52,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
             errorTitleTemplate="Overture import did not run: see Maps › Configuration › Overture"
             linkTemplate="/qapps/maps/Configuration/Overture"/>
     <moqui.service.job.ServiceJob jobName="OvertureImport" description="Import a theme of a region from an Overture release"
-            serviceName="org.moqui.maps.OvertureServices.run#OvertureImport" topic="OvertureImport" transactionTimeout="86400" noTimeLimit="Y"/>
+            serviceName="org.moqui.maps.OvertureServices.run#OvertureImport" topic="OvertureImport" transactionTimeout="86400" noTimeLimit="Y" expireLockTime="10080"/>
 
     <!-- Maps' Overture data (plans/archive/Maps-Overture.md), OvertureServices.check#OvertureReadiness (OvertureData.js; its grant is
         tools data/MapsSecurityData.xml MAPS_READINESS) -->

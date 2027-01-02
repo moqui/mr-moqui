@@ -105,7 +105,8 @@ along with this software (see the LICENSE.md file). If not, see
         Refresh started (start#GeoDataImport makes its pending run, and the job runs as the administrator who started it);
         GeoDataRefresh imports again every scope whose last run ended well (request#GeoDataRefresh runs it now; its schedule,
         cronExpression and the runAsUserId parameter, is set by schedule#GeoDataRefresh and left alone by these rows). A run
-        downloads and loads for minutes, in transactions of its own: no time limit on its scripts, a day for the run. Each
+        downloads and loads for minutes to days, in transactions of its own: no time limit on its scripts, a day for a
+        transaction, and a week (expireLockTime, minutes) before the lock of a run that goes on is taken over. Each
         notifies the user it ran as and the job's users. -->
     <moqui.security.user.NotificationTopic topic="GeoDataImport" inboxEnumId="NinUpdates" description="Geo data import"
             typeString="success" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y" emailTemplateId="NOTIFICATION"
@@ -117,9 +118,9 @@ along with this software (see the LICENSE.md file). If not, see
             titleTemplate="Geo data refresh: ${results.outcome || 'done'}" errorTitleTemplate="Geo data refresh did not run: see Maps › Configuration › Geo data"
             linkTemplate="/qapps/maps/Configuration/GeoData"/>
     <moqui.service.job.ServiceJob jobName="GeoDataImport" description="Import a Geo data set"
-            serviceName="org.moqui.maps.GeoDataServices.import#GeoData" topic="GeoDataImport" transactionTimeout="86400" noTimeLimit="Y"/>
+            serviceName="org.moqui.maps.GeoDataServices.import#GeoData" topic="GeoDataImport" transactionTimeout="86400" noTimeLimit="Y" expireLockTime="10080"/>
     <moqui.service.job.ServiceJob jobName="GeoDataRefresh" description="Refresh the imported Geo data"
-            serviceName="org.moqui.maps.GeoDataServices.run#GeoDataRefresh" topic="GeoDataRefresh" transactionTimeout="86400" noTimeLimit="Y"/>
+            serviceName="org.moqui.maps.GeoDataServices.run#GeoDataRefresh" topic="GeoDataRefresh" transactionTimeout="86400" noTimeLimit="Y" expireLockTime="10080"/>
     <!-- a user's overlay too large to draw whole, simplified into vector tiles beside its file (MapOverlays.js buildTiles,
         docs/tools/Maps.md "Large overlays"): run as the user who asked, who is told when it ends -->
     <moqui.security.user.NotificationTopic topic="MapOverlayTiles" inboxEnumId="NinUpdates" description="Map overlay simplified"
@@ -132,13 +133,13 @@ along with this software (see the LICENSE.md file). If not, see
         started by whichever request or build's end found the installation room for it, so the run signs in as the
         package's owner, and the owner alone is told when it ends (the build sends the topic's notification itself, directly
         to them: the job has no topic, which would tell the user who started it). A regional cut may take long, so its
-        transaction timeout is a day. The hourly clean removes the files of deleted packages and those not downloaded for
+        transaction timeout is a day and its lock is kept for up to a week. The hourly clean removes the files of deleted packages and those not downloaded for
         maps@package-keep-days, and starts a waiting build whose turn was missed. -->
     <moqui.security.user.NotificationTopic topic="MapPackageBuild" inboxEnumId="NinUpdates" description="Offline map built"
             typeString="success" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y" emailTemplateId="NOTIFICATION"
             titleTemplate="Offline map ${name || ''}: ${outcome || ''}" linkTemplate="/qapps/maps/Offline"/>
     <moqui.service.job.ServiceJob jobName="MapPackageBuild" description="Build an offline map package"
-            serviceName="org.moqui.maps.MapSourceServices.build#Package" transactionTimeout="86400" noTimeLimit="Y"/>
+            serviceName="org.moqui.maps.MapSourceServices.build#Package" transactionTimeout="86400" noTimeLimit="Y" expireLockTime="10080"/>
     <moqui.service.job.ServiceJob jobName="clean_MapPackages_hourly" description="Remove the files of deleted and expired offline map packages"
             serviceName="org.moqui.maps.MapSourceServices.clean#MapPackages" cronExpression="0 23 * * * ?" paused="N" errorHistoryOnly="Y"/>
 </entity-facade-xml>
