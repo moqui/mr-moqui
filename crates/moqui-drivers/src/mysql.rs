@@ -317,9 +317,13 @@ mod driver {
                 let addresses = self.guard.resolve(&self.endpoint.host, self.endpoint.port)?;
                 return Ok(self.endpoint.pinned(&addresses));
             }
+            let (host, port) = (&self.endpoint.host, self.endpoint.port);
+            if let Some(refusal) = moqui_lib::net::outbound_refusal(host, port, None) {
+                return Err(Error::new(format!("connect {host}:{port}: {refusal}")));
+            }
             // one lookup, each address checked: a second lookup to compare would refuse a name whose answer rotates
             // (a cluster's reader endpoint)
-            let all = moqui_core::driver::AddressGuard::Off.resolve(&self.endpoint.host, self.endpoint.port)?;
+            let all = moqui_core::driver::AddressGuard::Off.resolve(host, port)?;
             self.endpoint.by_name(self.guard, &all).map(|endpoint| vec![endpoint])
         }
     }
