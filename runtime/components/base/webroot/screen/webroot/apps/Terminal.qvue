@@ -24,7 +24,8 @@ along with this software (see the LICENSE.md file). If not, see
     <template v-else>
     <div v-if="!solo" class="m-terminal-strip row items-center no-wrap">
         <q-tabs v-model="active" dense no-caps inline-label outside-arrows mobile-arrows align="left" class="col" style="min-width: 0">
-            <q-tab v-for="(tab, index) in tabs" :key="tab.id" :name="tab.id" :id="'m-terminal-tab-' + index">
+            <q-tab v-for="(tab, index) in tabs" :key="tab.id" :name="tab.id" :id="'m-terminal-tab-' + index"
+                :class="{ 'm-terminal-tab-dragged': tabDrag && tabDrag.id === tab.id }" @pointerdown="startTabDrag(tab.id, $event)">
                 <div class="row items-center no-wrap">
                     <span class="m-terminal-dot q-mr-xs" :class="'m-terminal-dot-' + tabDot(tab)"></span>
                     <span class="ellipsis" style="max-width: 14em">{{tabTitle(tab)}}</span>
@@ -32,6 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </div>
             </q-tab>
         </q-tabs>
+        <div v-if="tabDrag && tabDrag.to !== null" class="m-terminal-drop" :style="{ left: tabDrag.line + 'px' }"></div>
         <q-btn-dropdown flat dense no-caps icon="sym_o_add" :label="labels.new" id="TerminalNew" auto-close>
             <q-list dense style="min-width: 200px">
                 <q-item v-for="choice in newChoices" :key="choice.key" clickable @click="newSession(choice.kind, choice.profile)" :id="'TerminalNew-' + choice.key">
@@ -46,9 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
     </div>
     <div class="col row no-wrap" style="min-height: 0">
         <div class="col column no-wrap" style="min-width: 0">
-            <template v-for="tab in tabs" :key="tab.id">
-                <m-terminal-node v-if="tab.id === active" class="col" style="min-height: 0" :node="tabNode(tab)"></m-terminal-node>
-            </template>
+            <m-terminal-node v-if="tab()" :key="active" class="col" style="min-height: 0" :node="tabNode(tab())"></m-terminal-node>
             <div v-if="!tabs.length" class="col column flex-center text-center q-pa-lg m-terminal-muted">
                 <div>{{failed || labels.opening}}</div>
                 <q-btn v-if="failed" flat no-caps color="primary" class="q-mt-sm" :label="labels.tryAgain" @click="openFirst"></q-btn>
@@ -66,9 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-item-section>
                         <q-item-label class="ellipsis"><q-badge v-if="terminalState.sessions[id].recording" color="negative" class="q-mr-xs">REC</q-badge>{{terminalState.sessions[id].title || id}}</q-item-label>
                         <q-item-label caption class="ellipsis">{{placeOf(id)}}<span v-if="terminalState.sessions[id].shared"> · {{labels.sharedBy}} {{terminalState.sessions[id].owner}}</span><span v-else-if="(terminalState.sessions[id].viewers || []).length"> · {{terminalState.sessions[id].viewers.length}} {{labels.watching}}</span></q-item-label>
-                    </q-item-section>
-                    <q-item-section side>
-                        <div class="row no-wrap">
+                        <div class="row m-terminal-list-actions">
                             <q-btn v-if="terminalState.sessions[id].state !== 'ended'" flat dense round size="sm" icon="sym_o_tab" :aria-label="labels.showHere" @click="showHere(id)"><q-tooltip>{{labels.showHere}}</q-tooltip></q-btn>
                             <q-btn v-if="!terminalState.sessions[id].shared" flat dense round size="sm" :icon="notifyIcon(id)" :aria-label="labels.notify" @click="cycleNotify(id)"><q-tooltip>{{labels.notify}}: {{notifyLabel(id)}}</q-tooltip></q-btn>
                             <q-btn v-if="recordingOffered && !terminalState.sessions[id].shared && terminalState.sessions[id].kind !== 'apps' && terminalState.sessions[id].state !== 'ended' && !terminalState.sessions[id].recordingForced" flat dense round size="sm" :color="terminalState.sessions[id].recording ? 'negative' : undefined" :icon="terminalState.sessions[id].recording ? 'sym_o_stop_circle' : 'sym_o_radio_button_checked'" :aria-label="terminalState.sessions[id].recording ? labels.stopRecording : labels.record" @click="toggleRecording(id)"><q-tooltip>{{terminalState.sessions[id].recording ? labels.stopRecording : labels.record}}</q-tooltip></q-btn>
@@ -122,6 +120,9 @@ module.exports = {
         return { height: 400, ready: !!store, terminalState: store ? store.state : { sessions: {}, order: [] },
             solo: !!soloSession, soloSession,
             tabs: [], active: "", focusedPane: "", listOpen: false, failed: "",
+            // the tab being dragged: its id, where it lands (an index of tabs, tabs.length after the last; null nowhere) and the
+            // line there, in px of the strip
+            tabDrag: null,
             // a session's last lines, read when its row is hovered (plans/archive/Terminal-Fancy2.md §4.2)
             previews: {},
             // the recordings dialog (§4.5): the user's recordings, and the one playing
@@ -181,6 +182,7 @@ module.exports = {
     },
     beforeUnmount() {
         this.disposed = true;
+        if (this.endTabDrag) this.endTabDrag();
         window.removeEventListener("resize", this.onWindowResize);
         if (window.visualViewport) window.visualViewport.removeEventListener("resize", this.onWindowResize);
         if (this.layoutObserver) this.layoutObserver.disconnect();
@@ -405,9 +407,68 @@ module.exports = {
             if (next) this.focusPane(next.id);
         },
         // the next or previous tab, around the ends; its pane takes the keys (watch active)
-        moveTab(forward) {
+        goToTab(forward) {
             const at = this.tabs.findIndex((tab) => tab.id === this.active);
             if (at >= 0) this.active = this.tabs[(at + (forward ? 1 : this.tabs.length - 1)) % this.tabs.length].id;
+        },
+        // the tab shown, one place to the right or the left; it stays at an end
+        shiftTab(forward) {
+            const at = this.tabs.findIndex((tab) => tab.id === this.active);
+            if (at >= 0) this.placeTab(this.active, forward ? at + 2 : at - 1);
+        },
+        // put the tab before the one at `to` (tabs.length: after the last), and show it
+        placeTab(id, to) {
+            const at = this.tabs.findIndex((tab) => tab.id === id);
+            if (at < 0) return;
+            const place = Math.max(0, Math.min(this.tabs.length - 1, to > at ? to - 1 : to));
+            if (place !== at) this.tabs.splice(place, 0, this.tabs.splice(at, 1)[0]);
+            if (this.active === id) { this.save(); this.focusPane(this.tab().focus); } else this.active = id;
+            this.$nextTick(() => { const el = document.getElementById("m-terminal-tab-" + place); if (el) el.scrollIntoView({ inline: "nearest", block: "nearest" }); });
+        },
+        // A tab dragged along the strip, by a mouse or a pen (a finger scrolls the strip): a line shows where it lands. Escape,
+        // or letting go away from the strip, leaves it where it was.
+        startTabDrag(id, event) {
+            if (event.button !== 0 || event.pointerType === "touch" || this.tabs.length < 2 || event.target.closest(".q-btn")) return;
+            if (this.endTabDrag) this.endTabDrag();
+            const from = event.clientX;
+            const strip = this.$el.querySelector(".m-terminal-strip");
+            const scroller = strip.querySelector(".q-tabs__content");
+            const move = (event) => {
+                if (!this.tabDrag && Math.abs(event.clientX - from) < 5) return;
+                const shown = scroller.getBoundingClientRect();
+                if (event.clientX < shown.left + 24) scroller.scrollLeft -= 12;
+                else if (event.clientX > shown.right - 24) scroller.scrollLeft += 12;
+                const boxes = Array.from(strip.querySelectorAll(".q-tab"), (el) => el.getBoundingClientRect());
+                const near = event.clientY > shown.top - 40 && event.clientY < shown.bottom + 40;
+                const to = boxes.filter((box) => event.clientX > box.left + box.width / 2).length;
+                const line = to < boxes.length ? boxes[to].left : boxes[to - 1].right;
+                this.tabDrag = { id, to: near ? to : null,
+                    line: Math.max(shown.left, Math.min(shown.right - 2, line - 1)) - strip.getBoundingClientRect().left };
+            };
+            const drop = () => {
+                const drag = this.tabDrag;
+                this.endTabDrag();
+                if (!drag) return;
+                // the click that ends a drag picks no tab
+                const swallow = (event) => { event.stopPropagation(); event.preventDefault(); };
+                window.addEventListener("click", swallow, { capture: true, once: true });
+                setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+                if (drag.to !== null) this.placeTab(id, drag.to);
+            };
+            const key = (event) => { if (event.key === "Escape" && this.tabDrag) { event.preventDefault(); event.stopPropagation(); this.endTabDrag(); } };
+            const cancel = () => this.endTabDrag();
+            this.endTabDrag = () => {
+                this.endTabDrag = null;
+                this.tabDrag = null;
+                window.removeEventListener("pointermove", move);
+                window.removeEventListener("pointerup", drop);
+                window.removeEventListener("pointercancel", cancel);
+                window.removeEventListener("keydown", key, true);
+            };
+            window.addEventListener("pointermove", move);
+            window.addEventListener("pointerup", drop);
+            window.addEventListener("pointercancel", cancel);
+            window.addEventListener("keydown", key, true);
         },
         // ---- the side list ----
         showHere(id) {
@@ -448,12 +509,14 @@ module.exports = {
         },
         cycleNotify(id) { this.store().cycleNotify(id).catch((err) => this.notify(err)); },
         // the terminal's own keys (§9.5): Ctrl+Shift chords, which xterm.js passes over, rebindable as moqui.keymap actions;
-        // none of them is a key a browser keeps for itself (Ctrl+Shift+N, T, W and Tab are). Ctrl+PgUp and PgDn are a browser's
+        // none of them is a key a browser keeps for itself (Ctrl+Shift+N, T, W and Tab are). Ctrl+PgUp and PgDn, and with Shift, are a browser's
         // for its own tabs, so they are this screen's tabs' in the desktop app alone, which leaves a page the keys it takes.
         keyBindings() {
             const tabKeys = window.moquiDesktop && !this.solo ? [
-                { keys: "Ctrl+PageDown", action: "terminalNextTab", label: localize("Next terminal tab"), run: () => this.moveTab(true) },
-                { keys: "Ctrl+PageUp", action: "terminalPreviousTab", label: localize("Previous terminal tab"), run: () => this.moveTab(false) }
+                { keys: "Ctrl+PageDown", action: "terminalNextTab", label: localize("Next terminal tab"), run: () => this.goToTab(true) },
+                { keys: "Ctrl+PageUp", action: "terminalPreviousTab", label: localize("Previous terminal tab"), run: () => this.goToTab(false) },
+                { keys: "Ctrl+Shift+PageDown", action: "terminalMoveTabRight", label: localize("Move the terminal tab right"), run: () => this.shiftTab(true) },
+                { keys: "Ctrl+Shift+PageUp", action: "terminalMoveTabLeft", label: localize("Move the terminal tab left"), run: () => this.shiftTab(false) }
             ] : [];
             return [
                 { keys: "Ctrl+Shift+Enter", action: "terminalNew", label: localize("New terminal session"), run: () => this.openFirst() },

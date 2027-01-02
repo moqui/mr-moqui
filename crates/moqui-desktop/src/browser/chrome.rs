@@ -46,10 +46,11 @@ pub(crate) fn label_in(window: &str) -> String {
 const TELL_AFTER: Duration = Duration::from_millis(80);
 
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 43] = [
+pub(crate) const PERMISSIONS: [&str; 44] = [
     "allow-browser-state",
     "allow-browser-new-tab",
     "allow-browser-move",
+    "allow-browser-place",
     "allow-browser-open",
     "allow-browser-close",
     "allow-browser-select",
@@ -265,6 +266,14 @@ pub(crate) async fn browser_move(app: AppHandle, webview: Webview, id: u32) -> R
         return Err("Not a tab of this window".to_string());
     }
     crate::pages::move_to_window(&app, id)
+}
+
+/// Put a tab of this window before the one at `to` (their number: after the last), in front: a tab dragged along the strip.
+#[tauri::command]
+pub(crate) async fn browser_place(app: AppHandle, webview: Webview, id: u32, to: usize) -> Result<(), String> {
+    let window = caller(&webview)?;
+    super::place(&app, &window, id, to);
+    Ok(())
 }
 
 /// A new website tab on `address` (an address typed or picked), private or in the current profile.

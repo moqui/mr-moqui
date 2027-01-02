@@ -181,31 +181,33 @@ fn a_window_lays_out_the_strip_home_and_the_tab_in_front() {
     assert_eq!((menu.chrome, menu.page, menu.app), (window, None, under(STRIP_HEIGHT)));
 }
 
+/// A new tab of `window`, in front.
+fn add(windows: &mut Windows, window: &str, kind: Kind) -> u32 {
+    let id = windows.next_id();
+    let tabs = windows.of_mut(window);
+    tabs.front = Some(id);
+    tabs.tabs.push(Tab {
+        id,
+        kind,
+        label: format!("{kind:?}-{id}"),
+        url: String::new(),
+        title: String::new(),
+        private: false,
+        profile: "node".to_string(),
+        loading: false,
+        failed: None,
+        zoom: 1.0,
+        refused: Vec::new(),
+        find: None,
+    });
+    id
+}
+
 /// Each window has its own tabs and its own one in front; an id is one tab's in the whole app. A tab that closes in
 /// front leaves its place to the one before it, else the next, else Home.
 #[test]
 fn the_tabs_of_two_windows_stay_apart() {
     let mut windows = Windows::default();
-    let add = |windows: &mut Windows, window: &str, kind: Kind| {
-        let id = windows.next_id();
-        let tabs = windows.of_mut(window);
-        tabs.front = Some(id);
-        tabs.tabs.push(Tab {
-            id,
-            kind,
-            label: format!("{kind:?}-{id}"),
-            url: String::new(),
-            title: String::new(),
-            private: false,
-            profile: "node".to_string(),
-            loading: false,
-            failed: None,
-            zoom: 1.0,
-            refused: Vec::new(),
-            find: None,
-        });
-        id
-    };
     let first = add(&mut windows, MAIN, Kind::Page);
     let other = add(&mut windows, "win-1", Kind::Web);
     let second = add(&mut windows, MAIN, Kind::Web);
@@ -246,6 +248,46 @@ fn the_tabs_of_two_windows_stay_apart() {
     assert!(!windows.movable("win-2") && !windows.transfer(second, "win-3"));
     assert!(windows.transfer(first, "win-3") && windows.of(MAIN).unwrap().front.is_none());
     assert!(!windows.transfer(99, "win-3"));
+}
+
+/// A tab dragged to a place, and the tab in front moved by a key: at an end it stays, and Home has no place to go.
+#[test]
+fn a_tab_moves_among_its_window_s_tabs() {
+    let mut windows = Windows::default();
+    let ids: Vec<u32> = (0..3).map(|_| add(&mut windows, MAIN, Kind::Page)).collect();
+    let order = |tabs: &Tabs| -> Vec<usize> {
+        tabs.tabs
+            .iter()
+            .map(|tab| ids.iter().position(|id| *id == tab.id).unwrap())
+            .collect()
+    };
+    let tabs = windows.of_mut(MAIN);
+    for (id, to, wanted) in [
+        (ids[0], 3, [1, 2, 0]),
+        (ids[0], 0, [0, 1, 2]),
+        (ids[0], 2, [1, 0, 2]),
+        (ids[0], 1, [1, 0, 2]), // before itself
+        (ids[0], 2, [1, 0, 2]), // and after
+        (ids[1], 99, [0, 2, 1]),
+        (99, 0, [0, 2, 1]),
+    ] {
+        tabs.place(id, to);
+        assert_eq!(order(tabs), wanted, "{id} to {to}");
+    }
+    tabs.front = Some(ids[2]);
+    for (next, wanted) in [
+        (true, [0, 1, 2]),
+        (true, [0, 1, 2]),
+        (false, [0, 2, 1]),
+        (false, [2, 0, 1]),
+        (false, [2, 0, 1]),
+    ] {
+        tabs.shift(next);
+        assert_eq!(order(tabs), wanted);
+    }
+    tabs.front = None;
+    tabs.shift(true);
+    assert_eq!(order(tabs), [2, 0, 1], "Home");
 }
 
 /// D8: the history keeps the newest first, at most its limit, a reload once; a bookmark toggles; the settings default

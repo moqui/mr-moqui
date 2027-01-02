@@ -5,6 +5,7 @@
 const store = moqui.terminal
 const sent = {}
 const kept = {desktop: window.moquiDesktop, refresh: store.refresh, overrides: moqui.keymap.overrides}
+const layoutKey = moqui.scopedKey ? moqui.scopedKey("moqui.terminal.layout") : "moqui.terminal.layout"
 const onKey = event => moqui.keymap.handle(event)
 
 // The screen over tabs of the sessions `ids`, in the desktop app or a browser.
@@ -21,8 +22,7 @@ const open = async (desktop, ids) => {
         const pane = store.tree.pane(id)
         return {id: "t-" + id, root: pane, focus: pane.id, zoom: ""}
     })
-    localStorage.setItem(moqui.scopedKey ? moqui.scopedKey("moqui.terminal.layout") : "moqui.terminal.layout",
-        JSON.stringify({tabs, active: tabs[0].id}))
+    localStorage.setItem(layoutKey, JSON.stringify({tabs, active: tabs[0].id}))
     const source = await fetch("/files/component/webroot/screen/webroot/apps/Terminal.qvue").then(response => response.text())
     const host = document.body.appendChild(document.createElement("div"))
     const app = Vue.createApp(moqui.parseVue(source))
@@ -72,6 +72,90 @@ test("in the desktop app Ctrl+PgDn and PgUp change the screen's tabs, and Ctrl+S
         screen.close()
     }
     assert.ok(!store.isOwnKey({key: "PageDown", ctrlKey: true}), "on another screen they are not the terminal's")
+})
+
+test("in the desktop app Ctrl+Shift+PgDn and PgUp move the tab shown one place, and it stays at an end", async () => {
+    const screen = await open(true, ["one", "two", "three"])
+    const order = () => screen.vm.tabs.map(tab => tab.id.slice(2)).join(" ")
+    try {
+        assert.ok(await press("one", "PageDown", 34, {shiftKey: true}))
+        assert.equal(order(), "two one three")
+        assert.equal(screen.vm.active, "t-one")
+        assert.equal(document.activeElement, store.session("one").term.textarea, "the terminal keeps the keys")
+        await press("one", "PageDown", 34, {shiftKey: true})
+        await press("one", "PageDown", 34, {shiftKey: true})
+        assert.equal(order(), "two three one", "not around the end")
+        await press("one", "PageUp", 33, {shiftKey: true})
+        assert.equal(order(), "two one three")
+        assert.deepEqual(JSON.parse(localStorage.getItem(layoutKey)).tabs.map(tab => tab.id), ["t-two", "t-one", "t-three"], "the order is kept")
+        assert.equal(sent.one, "")
+    } finally {
+        screen.close()
+    }
+})
+
+test("a tab dragged along the strip lands at the line; Escape and a drop off the strip leave it", async () => {
+    const screen = await open(false, ["one", "two", "three"])
+    const order = () => screen.vm.tabs.map(tab => tab.id.slice(2)).join(" ")
+    const tab = at => document.getElementById("m-terminal-tab-" + at)
+    const line = () => document.querySelector(".m-terminal-drop")
+    const pointer = async (el, type, x, y) => {
+        el.dispatchEvent(new PointerEvent(type, {clientX: x, clientY: y, button: 0, pointerType: "mouse", bubbles: true, cancelable: true}))
+        await settled()
+    }
+    try {
+        const box = tab(0).getBoundingClientRect(), last = tab(2).getBoundingClientRect()
+        const x = box.left + 20, y = box.top + 10
+        // a press that hardly moves is a click
+        await pointer(tab(0), "pointerdown", x, y)
+        await pointer(tab(0), "pointermove", x + 2, y)
+        assert.ok(!line())
+        await pointer(tab(0), "pointermove", last.right - 4, y)
+        assert.ok(Math.abs(line().getBoundingClientRect().left - last.right) <= 2, "the line is after the last tab")
+        await pointer(tab(2), "pointermove", last.left + 4, y)
+        assert.ok(Math.abs(line().getBoundingClientRect().left - last.left) <= 2, "the line is before the last tab")
+        await pointer(tab(2), "pointerup", last.left + 4, y)
+        assert.equal(order(), "two one three")
+        assert.ok(!line())
+        assert.equal(screen.vm.active, "t-one")
+        // to the first place, a tab that was not shown: it is shown
+        await pointer(tab(2), "pointerdown", last.left + 20, y)
+        await pointer(tab(0), "pointermove", box.left + 2, y)
+        await pointer(tab(0), "pointerup", box.left + 2, y)
+        assert.equal(order(), "three two one")
+        assert.equal(screen.vm.active, "t-three")
+        await pointer(tab(0), "pointerdown", x, y)
+        await pointer(tab(2), "pointermove", last.right - 4, y)
+        document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}))
+        await pointer(tab(2), "pointerup", last.right - 4, y)
+        assert.equal(order(), "three two one", "Escape")
+        await pointer(tab(0), "pointerdown", x, y)
+        await pointer(document.body, "pointermove", last.right - 4, y + 200)
+        assert.ok(!line(), "no line away from the strip")
+        await pointer(document.body, "pointerup", last.right - 4, y + 200)
+        assert.equal(order(), "three two one", "off the strip")
+    } finally {
+        screen.close()
+    }
+})
+
+test("a session's buttons in the list are under its two lines, within the drawer", async () => {
+    const screen = await open(false, ["one", "two"])
+    try {
+        store.state.sessions.one.title = "a title of a session that is a good deal longer than the drawer is wide"
+        store.state.options = Object.assign({}, store.state.options, {recording: "on"})
+        screen.vm.listOpen = true
+        await settled()
+        const drawer = document.getElementById("TerminalSessions").getBoundingClientRect()
+        const item = document.getElementById("TerminalSession-one")
+        const buttons = [...item.querySelectorAll(".q-btn")].map(el => el.getBoundingClientRect())
+        assert.equal(buttons.length, 6)
+        assert.ok(buttons.every(box => box.right <= drawer.right && box.top === buttons[0].top), "one row, in the drawer")
+        assert.ok(buttons[0].top >= item.querySelector(".q-item__label--caption").getBoundingClientRect().bottom, "below the text")
+        assert.ok(item.getBoundingClientRect().right <= drawer.right)
+    } finally {
+        screen.close()
+    }
 })
 
 test("in a browser Ctrl+PgDn is not the screen's", async () => {

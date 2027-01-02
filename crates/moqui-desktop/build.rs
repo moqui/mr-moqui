@@ -118,6 +118,7 @@ fn main() {
         "browser_state",
         "browser_new_tab",
         "browser_move",
+        "browser_place",
         "browser_open",
         "browser_close",
         "browser_select",

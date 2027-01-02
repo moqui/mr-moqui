@@ -212,6 +212,25 @@ impl Tabs {
         self.tabs.iter().find(|tab| Some(tab.id) == self.front)
     }
 
+    /// Put tab `id` before the one at `to`, counted as they are now (their number: after the last). Home stays first.
+    pub(crate) fn place(&mut self, id: u32, to: usize) {
+        let Some(at) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        let tab = self.tabs.remove(at);
+        let to = if to > at { to - 1 } else { to };
+        self.tabs.insert(to.min(self.tabs.len()), tab);
+    }
+
+    /// Put the tab in front one place to the right (`next`) or the left; at an end, and for Home, nothing moves.
+    pub(crate) fn shift(&mut self, next: bool) {
+        let Some(id) = self.front else { return };
+        let Some(at) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        self.place(id, if next { at + 2 } else { at.saturating_sub(1) });
+    }
+
     /// Take tab `id` out; one that was in front leaves its place to the tab before it, else the next one, else Home.
     pub(crate) fn remove(&mut self, id: u32) {
         let Some(at) = self.tabs.iter().position(|tab| tab.id == id) else {
@@ -935,6 +954,12 @@ pub(crate) fn select(app: &AppHandle, window: &str, id: Option<u32>) {
     }
     relayout(app, window);
     focus_front(app, window);
+}
+
+/// Put tab `id` of `window` before the one at `to`, in front.
+pub(crate) fn place(app: &AppHandle, window: &str, id: u32, to: usize) {
+    moqui_lib::sync::lock(&browser(app).tabs).of_mut(window).place(id, to);
+    select(app, window, Some(id));
 }
 
 /// Give the keyboard to the tab in front of `window`, within that window only (the runtime's `set_focus`).

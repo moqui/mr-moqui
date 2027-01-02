@@ -27,7 +27,8 @@ changes it).
 
 - **Tabs**, each a tree of splits. **New** opens a session in a new tab: the command line, the apps, and each host
   profile. Each pane has Split right, Split down, Zoom, Terminal settings, Float, Close pane (the session goes on)
-  and End session.
+  and End session. Drag a tab along the strip with a mouse or a pen to move it: a line shows where it lands, and Escape
+  or letting go away from the strip leaves it where it was.
 - **The session list** (the list button) has every session of yours, here, floating, shown nowhere or open in another
   window: Show here, the session's notifications (as in Settings, always, off), Rename and End.
 - **Settings**: colors (follow the app, or a named palette), the font and its size, scrollback (5000 lines for command
@@ -63,6 +64,7 @@ the `KEYMAP` preference rebinds them; none is one a browser keeps):
 | Ctrl+Shift+Z | Zoom the pane |
 | Ctrl+Shift+Left, Right | The previous and next pane |
 | Ctrl+PgUp, PgDn | The previous and next terminal tab, in the desktop app only |
+| Ctrl+Shift+PgUp, PgDn | Move the terminal tab one place left or right, in the desktop app only |
 | Ctrl+Shift+Up, Down | The previous and next prompt in the scrollback (with the shell integration) |
 | Ctrl+Shift+F | Find |
 | Ctrl+Shift+End | Jump to the end of the output |
@@ -70,8 +72,8 @@ the `KEYMAP` preference rebinds them; none is one a browser keeps):
 | Ctrl+Shift+G | Leave the terminal: the keys go back to the page |
 | Ctrl+\` | The quick terminal, anywhere |
 
-In the desktop app Ctrl+PgUp and Ctrl+PgDn change the Terminal screen's tabs while it is shown, so its programs do not get
-them, and Ctrl+Shift+Tab and Ctrl+Shift+1 to 9 still change the app's own tab. In a web browser they stay the browser's, for its tabs.
+In the desktop app Ctrl+PgUp and Ctrl+PgDn change the Terminal screen's tabs while it is shown, and with Shift move the one
+shown, so its programs do not get them, and Ctrl+Shift+Tab and Ctrl+Shift+1 to 9 still change the app's own tab. In a web browser they stay the browser's, for its tabs.
 
 The command palette (Mod+K) has the terminal's actions too: a new command line, apps or shell, the quick terminal,
 Gather terminals, Tile and Cascade.
