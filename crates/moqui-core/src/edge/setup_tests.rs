@@ -341,10 +341,19 @@ fn unpairing_puts_back_the_servers_and_accounts_apply_changed() {
             ("accountKindEnumId", "EakHosted"),
         ],
     );
+    create(
+        &facade,
+        ACCOUNT,
+        &[
+            ("emailAccountId", "MOVED"),
+            ("emailAddress", "moved@example.com"),
+            ("accountKindEnumId", "EakHosted"),
+        ],
+    );
     let choices = LocalChoices {
         mail: Some(MailChoice {
             system: true,
-            account_ids: vec!["OWNS".to_string(), "HOSTED".to_string()],
+            account_ids: vec!["OWNS".to_string(), "HOSTED".to_string(), "MOVED".to_string()],
         }),
         ..LocalChoices::default()
     };
@@ -356,11 +365,23 @@ fn unpairing_puts_back_the_servers_and_accounts_apply_changed() {
     }
     let host = |id: &str| text(&row(&facade, SERVER, "emailServerId", id).unwrap(), "smtpHost");
     assert_eq!(host("SYSTEM"), EDGE_SMTP_HOST);
+    // an administrator moves one of them to another server while it is paired
+    create(
+        &facade,
+        SERVER,
+        &[("emailServerId", "THIRD"), ("smtpHost", "smtp.example.org")],
+    );
+    let mut moved = facade.make_value(ACCOUNT).unwrap();
+    moved.set("emailAccountId", Value::string("MOVED"));
+    moved.set("emailServerId", Value::string("THIRD"));
+    moved.update(&facade).unwrap();
     let lines = restore_local(&facade);
     assert!(lines.iter().all(|line| line.ok), "{lines:?}");
     assert_eq!(host("SYSTEM"), "smtp.example.com");
     assert_eq!(host("OWN"), "", "a server with no host before has none again");
     let hosted = row(&facade, ACCOUNT, "emailAccountId", "HOSTED").unwrap();
     assert_eq!(text(&hosted, "emailServerId"), "", "the account had no server before");
+    let moved = row(&facade, ACCOUNT, "emailAccountId", "MOVED").unwrap();
+    assert_eq!(text(&moved, "emailServerId"), "THIRD", "it stays where it was moved");
     assert!(restore_local(&facade).is_empty(), "nothing left to put back");
 }

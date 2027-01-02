@@ -752,7 +752,8 @@ fn point_account(facade: &EntityFacade, account_id: &str) -> Result<SetupLine, E
 }
 
 /// Undo Apply's mail rows at unpairing, so mail does not queue for an edge node that is gone: each server Apply set
-/// to `edge:` gets its prior `smtpHost` back, and each account Apply pointed at [`EDGE_SERVER_ID`] its prior server.
+/// to `edge:` gets its prior `smtpHost` back, and each account Apply pointed at [`EDGE_SERVER_ID`] its prior server. An
+/// account moved to another server since keeps that one, and only the server kept for it is forgotten.
 /// Each row on its own; one that fails is logged and named, and the others go on.
 pub fn restore_local(facade: &EntityFacade) -> Vec<SetupLine> {
     let mut lines = Vec::new();
@@ -768,16 +769,22 @@ pub fn restore_local(facade: &EntityFacade) -> Vec<SetupLine> {
             .condition(crate::entity::Condition::is_not_null(PRIOR_SERVER))
             .disable_authz()
             .list()?;
-        let rows = |list: &[crate::entity::EntityValue], key: &str, prior: &str| -> Vec<(String, String)> {
-            list.iter()
-                .map(|row| (text(row, key), text(row, prior)))
-                .filter(|(_, prior)| !prior.is_empty())
-                .collect()
-        };
-        Ok((
-            rows(servers.values(), "emailServerId", PRIOR_HOST),
-            rows(accounts.values(), "emailAccountId", PRIOR_SERVER),
-        ))
+        let servers: Vec<(String, String)> = servers
+            .values()
+            .iter()
+            .map(|row| (text(row, "emailServerId"), text(row, PRIOR_HOST)))
+            .filter(|(_, prior)| !prior.is_empty())
+            .collect();
+        let accounts: Vec<(String, String, bool)> = accounts
+            .values()
+            .iter()
+            .map(|row| {
+                let on_edge = text(row, "emailServerId") == EDGE_SERVER_ID;
+                (text(row, "emailAccountId"), text(row, PRIOR_SERVER), on_edge)
+            })
+            .filter(|(_, prior, _)| !prior.is_empty())
+            .collect();
+        Ok((servers, accounts))
     });
     let (servers, accounts) = match found {
         Ok(found) => found,
@@ -821,11 +828,13 @@ pub fn restore_local(facade: &EntityFacade) -> Vec<SetupLine> {
             }
         });
     }
-    for (account_id, prior) in accounts {
+    for (account_id, prior, on_edge) in accounts {
         let restored = own_transaction(facade, || {
             let mut row = facade.make_value(ACCOUNT)?;
             row.set("emailAccountId", Value::string(&account_id));
-            row.set("emailServerId", prior_value(&prior));
+            if on_edge {
+                row.set("emailServerId", prior_value(&prior));
+            }
             row.set(PRIOR_SERVER, Value::Null);
             row.update(facade)
         });
@@ -833,7 +842,11 @@ pub fn restore_local(facade: &EntityFacade) -> Vec<SetupLine> {
             Ok(()) => SetupLine::new(
                 "mail",
                 true,
-                format!("Account {account_id} uses its server from before"),
+                if on_edge {
+                    format!("Account {account_id} uses its server from before")
+                } else {
+                    format!("Account {account_id} keeps the server it was moved to")
+                },
             ),
             Err(err) => {
                 tracing::error!("Edge unpairing: email account {account_id} was not restored: {err}");
