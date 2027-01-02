@@ -2538,11 +2538,13 @@ fn param(parameters: &Parameters, key: &str) -> Option<String> {
 /// The scopes a client may have.
 const SCOPES: [&str; 3] = ["a2a", "mcp", "gateway"];
 
-/// `store#LlmApiClient` (AgentAdmin): create or change a client. Its credential is an app password of its user
-/// (`appPasswordId`) or a login key of its user (`loginKey`, the key itself, kept only as its hash and never shown);
-/// a new client needs one. Refused: a user that does not exist, a credential that is not the user's, a scope that is
-/// not a2a, mcp or gateway, and a second client with the gateway scope for the same credential (the gateway would not
-/// know whose limits apply). A field left out keeps its value. Out: `clientId`.
+/// Whether the session's user signed in or confirmed who they are in the last five minutes, which a lasting credential
+/// asks for (SEC-ADM-03), or the call is the server's own work (authorization off).
+fn signed_in_lately() -> bool {
+    ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false)
+        || moqui_core::user::recent_auth(5 * 60 * 1000)
+}
+
 /// What a client key made here is named in its user's device list, so the next one made ends it.
 fn client_key_device(client_id: &str) -> String {
     format!("LLM gateway client {client_id}")
@@ -2558,9 +2560,7 @@ fn make_api_client_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("this needs the AgentAdmin permission");
         return Ok(BTreeMap::new());
     }
-    // a lasting credential: the session's user signed in or confirmed who they are in the last five minutes (SEC-ADM-03)
-    let internal = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false);
-    if !internal && !moqui_core::user::recent_auth(5 * 60 * 1000) {
+    if !signed_in_lately() {
         add_error("Confirm who you are (sign in again) to make a key");
         return Ok(BTreeMap::new());
     }
@@ -2615,9 +2615,18 @@ fn make_api_client_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
     Ok(BTreeMap::from([("loginKey".to_string(), Value::string(key))]))
 }
 
+/// `store#LlmApiClient` (AgentAdmin, after a recent sign-in): create or change a client. Its credential is an app
+/// password of its user (`appPasswordId`) or a login key of its user (`loginKey`, the key itself, kept only as its hash and never shown);
+/// a new client needs one. Refused: a user that does not exist, a credential that is not the user's, a scope that is
+/// not a2a, mcp or gateway, and a second client with the gateway scope for the same credential (the gateway would not
+/// know whose limits apply). A field left out keeps its value. Out: `clientId`.
 fn store_api_client(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
         add_error("this needs the AgentAdmin permission");
+        return Ok(BTreeMap::new());
+    }
+    if !signed_in_lately() {
+        add_error("Confirm who you are (sign in again) to make or change a client");
         return Ok(BTreeMap::new());
     }
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);

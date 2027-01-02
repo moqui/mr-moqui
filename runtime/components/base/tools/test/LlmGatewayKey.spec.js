@@ -64,13 +64,14 @@ spec({
     },
 })
 
-feature("a key is made only after a recent sign-in, and then shown once on the client's page", {
+feature("a client is changed and its key made only after a recent sign-in, and the key then shown once on the client's page", {
     when() {
         // an internal login is not a sign-in (signed out first, so the setup's password sign-in is not the session's)
         logout()
         ec.user.internalLoginUser("john.doe")
         const stale = page("Llm/Gateway/ClientDetail/makeKey", {clientId: OWN}, "post")
-        const untouched = client(OWN).loginKey
+        const unsaved = page("Llm/Gateway/ClientDetail/storeClient", {clientId: OWN, dailyTokens: "500"}, "post")
+        const untouched = client(OWN).loginKey || client(OWN).dailyTokens
         logout(); login("john.doe")
         const made = page("Llm/Gateway/ClientDetail/makeKey", {clientId: OWN}, "post")
         const first = page("Llm/Gateway/ClientDetail", {clientId: OWN})
@@ -80,10 +81,14 @@ feature("a key is made only after a recent sign-in, and then shown once on the c
         page("Llm/Gateway/ClientDetail/makeKey", {clientId: OWN}, "post")
         const asAgent = String(ec.screen.makeTest().rootScreen(systemRoot).renderMode("tui").agent()
             .render("Llm/Gateway/ClientDetail", {clientId: OWN, lastStandalone: "true"}, null).output || "")
-        return {stale, untouched, made, first, again, asAgent, stored, keys}
+        // a change of the client asks the same, and keeps what it is not given
+        const saved = page("Llm/Gateway/ClientDetail/storeClient", {clientId: OWN, dailyTokens: "500"}, "post")
+        const row = client(OWN)
+        return {unsaved, saved, row, stale, untouched, made, first, again, asAgent, stored, keys}
     },
-    then({stale, untouched, made, first, again, asAgent, stored, keys}) {
-        stale.errors.includes("Confirm it is you") && untouched == null
+    then({unsaved, saved, row, stale, untouched, made, first, again, asAgent, stored, keys}) {
+        stale.errors.includes("Confirm it is you") && unsaved.errors.includes("Confirm it is you") && untouched == null
+        saved.errors == "" && String(row.dailyTokens) == "500" && row.scopes == "gateway" && row.userId == "EX_JOHN_DOE"
         made.errors == "" && stored != null
         first.output.includes("shown this once") && !again.output.includes("shown this once")
         // an agent reads that there is one, not the key

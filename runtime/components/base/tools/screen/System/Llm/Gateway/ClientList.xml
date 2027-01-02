@@ -19,7 +19,12 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Clients" default-menu-index="1">
 
     <transition name="clientDetail" method="get"><default-response url="../ClientDetail"/></transition>
-    <transition name="createClient" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
+    <transition name="createClient" method="post">
+        <actions>
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
+            <service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient" in-map="context" out-map="context"/>
+        </actions>
         <default-response url="../ClientDetail" parameter-map="{clientId:clientId}"/>
         <error-response url="."/></transition>
 

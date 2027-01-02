@@ -22,10 +22,20 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="clientId" required="true"/>
 
-    <transition name="storeClient" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
+    <!-- a change of a client asks for a recent sign-in, as a key for it does: either gives lasting use of the models -->
+    <transition name="storeClient" method="post">
+        <actions>
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
+            <service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient" in-map="context"/>
+        </actions>
         <default-response url="." parameter-map="{clientId:clientId}"/></transition>
-    <transition name="setLoginKey" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"
-            in-map="{clientId:clientId, loginKey:loginKey}"/>
+    <transition name="setLoginKey" method="post">
+        <actions>
+            <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth" out-map="confirmed"/>
+            <if condition="!confirmed.recent"><return/></if>
+            <service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient" in-map="{clientId:clientId, loginKey:loginKey}"/>
+        </actions>
         <default-response url="." parameter-map="{clientId:clientId}"/></transition>
     <!-- a recent sign-in first (it asks the user to confirm who they are), then the key, shown once after the redirect -->
     <transition name="makeKey" method="post">

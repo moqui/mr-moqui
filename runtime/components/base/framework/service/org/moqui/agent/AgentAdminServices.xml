@@ -482,7 +482,7 @@ along with this software (see the LICENSE.md file). If not, see
             login keys (loginKey: the key itself, kept only as its hash and never shown again); a new client needs one.
             Refused: a user that does not exist, a credential that is not the user's, a scope that is not a2a, mcp or
             gateway, and a second client with the gateway scope for the same credential. A field left out keeps its
-            value. Needs AgentAdmin.</description>
+            value. Needs AgentAdmin and a sign-in in the last five minutes.</description>
         <in-parameters>
             <parameter name="clientId"/>
             <parameter name="userId"/>

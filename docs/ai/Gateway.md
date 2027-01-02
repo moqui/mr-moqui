@@ -410,7 +410,7 @@ System › LLM › Gateway (AgentAdmin): **Clients** lists the `LlmApiClient` ro
 (an app password's id, or "login key"; a key is never shown), scopes, aliases, limits and last use, and makes a client
 from one of a user's app passwords or login keys (`store#LlmApiClient`, which checks that the credential is the user's
 and refuses a second gateway client for it); **Client** edits its scopes, aliases and limits, sets a new login key or
-makes one, and shows its recent calls. **Make a key** (`make#LlmApiClientKey`, a client with the `gateway` scope) asks
+makes one, and shows its recent calls. Making or changing a client asks for a recent sign-in. **Make a key** (`make#LlmApiClientKey`, a client with the `gateway` scope) asks
 for a recent sign-in, then makes a key of the client's user that opens the gateway alone (`UserLoginKey.scope`
 `gateway`, "LLM gateway client" and the client in the user's devices), keeps only its hash on the client, shows the key
 once on the next page, and ends the key made there before. A key of another account than yours signs in as it, so it
