@@ -1645,7 +1645,8 @@ screen does not edit this seed job's schedule.
   sendUrl="backup.lan" username="backup" allowPrivateNetwork="Y"/>`), or in Tools › Data as an administrator. The remote directory or key prefix is its message type's `sendPath`. Only the archives
   the remote lacks are sent; a promotion is a rename there, and an archive the ladder drops is deleted there. An
   incremental whose parent a promotion renamed is sent again (over plain SFTP only its `moqui-backup.txt`), so every
-  copy names its parent as it is now called. With `incremental` and `chainIncrementals`, a night sends one
+  copy names its parent as it is now called. A run that cannot read the backup directory says so as an error and deletes
+  nothing on the remote. With `incremental` and `chainIncrementals`, a night sends one
   incremental. Two job parameters shape it:
   - `mirrorTransport`: `sftp` or `s3`. Empty picks `s3` for a `sendUrl` of `s3://<bucket>`, else `sftp`. For S3 add
     `?region=<region>` (default `us-east-1`) and, for a store other than AWS (MinIO, R2, B2),
@@ -2627,6 +2628,12 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 start](#data-and-the-first-start)). A demo server with a conf of its own sets `tools@demo-data-confirmed="true"`: without it a
 first start on an empty database leaves the demo data out, and `moqui load types=all` loads nothing. A script that loads
 all types there adds `confirmDemoData=true`. Development and test instances load it as before.
+
+**Monitor asks for https** in two more places since January 2027. A scrape target with a bearer token and an `http` address
+(other than this machine's own) fails, and Monitor › Checks shows why: give it an `https` address and its token again, or
+delete the target and make it again without the token. A recovery adapter's status URL with `http` is not polled unless the
+adapter allows private addresses: its actions then end at their deadline, and the log says why. Correct it in Monitor ›
+Recovery.
 
 **Accounts, approvals and generic writes** ask more since December 2026:
 

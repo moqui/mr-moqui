@@ -372,7 +372,9 @@ with an `artifact` override and the receiver limits written out:
   - A kept root counts what these rules left out of its trace as `moqui.trace.omitted_spans`. `0` turns the interval
     and statement rules off, and a ratio of `1` stores every root.
 - **Retention** is per index and per metric granularity, in days; the `clean_TelemetryData_daily` job applies it and
-  `rollup_TelemetryMetrics_hourly` rolls minutes into hours and days. An unpartitioned table's rows are deleted in
+  `rollup_TelemetryMetrics_hourly` rolls minutes into hours and days. A period's rollup has at most 100,000 series: what
+  the others recorded is left out, and the log says how many and which sources sent the most. A period with more than
+  2,000,000 rows gets no rollup, which the log says, and the periods after it go on. An unpartitioned table's rows are deleted in
   batches of `retention-batch-rows` (5000), each its own transaction, for at most `retention-max-minutes` (30) an index
   a run; the next run goes on. One statement over a large table outran the statement timeout and deleted nothing.
 - **Day partitions** (Postgres search backend): `<search-facade><postgres partition-telemetry="true"
@@ -460,7 +462,8 @@ address gate as `/health`, and a public site never takes either path.
 runs when its own `intervalSeconds` (60 by default) has passed, and a failure is recorded on its row and logged without
 holding up the others.
 - **Scrape targets** (`moqui.monitor.ScrapeTarget`, `scrape#Targets`, job `scrape_TelemetryTargets_minute`): a
-  Prometheus-text or OpenMetrics endpoint, read with an optional bearer token (stored encrypted) into `otel_metrics`
+  Prometheus-text or OpenMetrics endpoint, read with an optional bearer token (stored encrypted; sent over https, or to
+  this machine itself) into `otel_metrics`
   with `source.id` `scrape:<targetId>`, `service.name` from the target (its `host:port` when empty) and
   `service.instance.id` `host:port`. Samples become OTLP points and pass through the receiver's decoder: counters and
   histograms are cumulative, so a series' first scrape is its baseline (not counted as loss) and later scrapes are
@@ -1441,7 +1444,8 @@ evaluated and delivered to its contact points as before.
 - **Ownership.** A business rule whose owner cannot sign in pauses (`owner-disabled`) at its next evaluation and tells
   nobody. `find#OwnedAlertRules`, `pause#OwnedAlertRules` and `transfer#AlertRuleOwner` carry the owned-resource contract, as
   the schedule services do, for the user themselves or a holder of `REPORT_OWNER_CHANGE`. A transfer hands one rule, with the
-  shared silences and mute timings it names that the leaving owner owns, to an active internal user who may save
+  shared contact points, silences and mute timings it names that the leaving owner owns (a copy of one that another of their
+  rules names too), to an active internal user who may save
   definitions, reads its sources and, for a group audience, may deliver to a group (`NEW_OWNER_REFUSED`); it stays paused
   (`transfer-pending`) until the new owner saves it active, which checks the audience against the new owner's fingerprint.
   A transfer removes the rule's series states and sent-notification records, which were the leaving owner's readings: the
@@ -1589,7 +1593,8 @@ differently:
   it). Each can be reverted.
 - **webhook** posts a signed JSON request (action, target, idempotency key, and in the first attempt a callback
   token) to a deployment controller. It is tried again, with the same key, up to five times. The controller answers
-  at once, reports on `POST /v1/recovery` with an ingest key and the token, or is polled at `statusUrl`.
+  at once, reports on `POST /v1/recovery` with an ingest key and the token, or is polled at `statusUrl` (https, or http
+  with `allowInternal` `Y`).
 - **manual** waits for an operator to mark the action done or failed.
 - **instance** carries out restart, isolate-instance, pause-rollout, promote and rollback on an instance this server
   manages, through its own actions ([below](#managed-instances)).

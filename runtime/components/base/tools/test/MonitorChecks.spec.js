@@ -75,6 +75,8 @@ feature("without MONITOR_PRIVATE_NETWORK a target or check cannot be let onto th
     when() {
         const raised = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "http://127.0.0.1:9100/metrics", allowPrivateNetwork: "Y"})
         const notMade = flagOf("moqui.monitor.ScrapeTarget", "scrapeTargetId", TARGET)
+        const clearToken = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "http://metrics.example.com/metrics", bearerToken: "spec"})
+        const withToken = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "https://metrics.example.com/metrics", bearerToken: "spec"})
         const plain = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "https://metrics.example.com/metrics"})
         const made = flagOf("moqui.monitor.ScrapeTarget", "scrapeTargetId", TARGET)
         const checkRaised = errorsOf("store#SyntheticCheck", {checkId: CHECK, url: "http://10.0.0.5/", allowPrivateNetwork: "Y"})
@@ -83,11 +85,14 @@ feature("without MONITOR_PRIVATE_NETWORK a target or check cannot be let onto th
         const interval = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "https://metrics.example.com/metrics", intervalSeconds: 120})
         const moved = errorsOf("store#ScrapeTarget", {targetId: TARGET, url: "http://127.0.0.1:8080/admin"})
         const after = flagOf("moqui.monitor.ScrapeTarget", "scrapeTargetId", TARGET)
-        return {raised, notMade, plain, made, checkRaised, interval, moved, after}
+        return {raised, notMade, clearToken, withToken, plain, made, checkRaised, interval, moved, after}
     },
-    then({raised, notMade, plain, made, checkRaised, interval, moved, after}) {
+    then({raised, notMade, clearToken, withToken, plain, made, checkRaised, interval, moved, after}) {
         raised.includes("MONITOR_PRIVATE_NETWORK")
         notMade == null
+        // a token goes over https, or to this machine
+        clearToken.includes("https")
+        withToken == ""
         plain == ""
         made.flag == ""
         checkRaised.includes("MONITOR_PRIVATE_NETWORK")
