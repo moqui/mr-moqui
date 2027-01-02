@@ -1260,6 +1260,17 @@ fn native_screen_bitrate_follows_the_highest_viewer_request() {
     assert_eq!(net.client("A").remb_bps, None, "camera publishers get no cap");
 }
 
+/// A description keeps its first candidates, as many as there is room for, and everything else it says.
+#[test]
+fn a_description_keeps_as_many_candidates_as_there_is_room_for() {
+    let sdp = "v=0\r\na=candidate:1 1 udp 1 192.0.2.1 1 typ host\r\na=mid:0\r\na=candidate:2 1 udp 1 192.0.2.1 2 typ host\r\n";
+    assert_eq!(super::keep_candidates(sdp.into(), 2), sdp);
+    assert_eq!(
+        super::keep_candidates(sdp.into(), 1),
+        "v=0\r\na=candidate:1 1 udp 1 192.0.2.1 1 typ host\r\na=mid:0\r\n"
+    );
+}
+
 /// A leg's candidates past those kept of it change nothing: its media goes on, through a renegotiation too.
 #[test]
 fn a_leg_whose_candidates_are_all_taken_keeps_its_media() {

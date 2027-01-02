@@ -55,7 +55,7 @@ const LOUDNESS_STALE: Duration = Duration::from_secs(1);
 const MAX_CHOICES: usize = 512;
 /// The remote candidates taken of a leg, in its SDP and trickled: a browser names a few dozen, more as its network
 /// changes. Past it one is left out, which costs nothing: the SFU answers a browser's checks from any address.
-const MAX_REMOTE_CANDIDATES: usize = 256;
+pub(super) const MAX_REMOTE_CANDIDATES: usize = 256;
 
 /// A track a leg publishes. The publishing peer owns it; subscribers hold a [`Weak`], so it ends with its peer.
 #[derive(Debug)]
