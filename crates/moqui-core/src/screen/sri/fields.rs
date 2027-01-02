@@ -132,14 +132,15 @@ pub fn get_field_value_string_for(
     value_string(&value, format)
 }
 
-/// The day a date widget shows of its value's text. Epoch text of a whole UTC day is that day, as a calendar date is. Any other
-/// is a time stamp, whose day is the user's: the day's text is posted, and read as the user's own midnight, so the UTC day would
-/// be a day less at each save east of UTC. `qvt.formatValue` (WebrootVue.qvt.js) does the same.
+/// The day a date widget shows of its value's text. Epoch text of a whole UTC day is that day for everybody, as a calendar date is.
+/// Any other is a time stamp, such as the user's midnight that the day's text was saved as. Its day is the UTC day, which is that
+/// of a midnight anywhere west of UTC, so that colleagues there see one day; but where the user is east of UTC at that time it is
+/// the user's, as the UTC day of their midnight is the day before. `qvt.formatValue` (WebrootVue.qvt.js) does the same.
 fn shown_day(text: &str, zone: &jiff::tz::TimeZone) -> Option<jiff::civil::Date> {
     const DAY_MILLIS: i64 = 86_400_000;
     if let Ok(millis) = text.trim().parse::<i64>() {
-        if millis % DAY_MILLIS != 0 {
-            let stamp = jiff::Timestamp::from_millisecond(millis).ok()?;
+        let stamp = jiff::Timestamp::from_millisecond(millis).ok()?;
+        if millis % DAY_MILLIS != 0 && zone.to_offset(stamp).is_positive() {
             return Some(stamp.to_zoned_datetime(zone.clone()).date());
         }
     }

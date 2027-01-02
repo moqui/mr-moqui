@@ -1446,8 +1446,9 @@ fn a_date_time_starts_on_its_minute_step() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A time stamp that reaches a date widget as its epoch text is shown as its day in the user's zone, so a form saved as it is
-/// gives the same day again, east and west of UTC. The text of a whole UTC day is that day for everybody.
+/// A day saved as the user's midnight reaches the date widget again as epoch text, and shows as that day, so a form saved as it
+/// is keeps it: for a user alone anywhere, and for colleagues in turn west of UTC. The text of a whole UTC day is that day for
+/// everybody.
 #[test]
 fn a_date_widget_shows_the_users_day_of_a_time_stamp() {
     let dir = std::env::temp_dir().join(format!("moqui-forms-user-day-{}", std::process::id()));
@@ -1477,24 +1478,39 @@ fn a_date_widget_shows_the_users_day_of_a_time_stamp() {
         value.split('"').next().unwrap_or_default().to_string()
     };
     let millis = |text: &str| text.parse::<jiff::Timestamp>().unwrap().as_millisecond().to_string();
-    for zone in ["Pacific/Auckland", "America/Chicago", "UTC"] {
+    // what a save stores: the day is read as the user's midnight
+    let save = |zone: &str, day: &str| {
         let of_zone = crate::l10n::zone_by_name(zone).unwrap();
-        // what a save stores: the day is read as the user's midnight
-        let save = |day: &str| {
-            let midnight = moqui_lib::object::parse_timestamp(day, &of_zone).unwrap();
-            midnight.as_millisecond().to_string()
-        };
-        let mut stored = save("2026-08-01");
-        for _ in 0..2 {
-            let day = shown(zone, &stored);
-            assert_eq!(day, "2026-08-01", "{zone}");
-            stored = save(&day);
+        let midnight = moqui_lib::object::parse_timestamp(day, &of_zone).unwrap();
+        midnight.as_millisecond().to_string()
+    };
+    for day in ["2026-08-01", "2026-12-31"] {
+        let utc = millis(&format!("{day}T00:00:00Z"));
+        for zone in [
+            "Pacific/Auckland",
+            "Asia/Kolkata",
+            "Europe/Berlin",
+            "America/Chicago",
+            "UTC",
+        ] {
+            let mut stored = save(zone, day);
+            for _ in 0..2 {
+                assert_eq!(shown(zone, &stored), day, "{zone}");
+                stored = save(zone, &shown(zone, &stored));
+            }
+            assert_eq!(shown(zone, &utc), day, "{zone}");
+            assert_eq!(shown(zone, day), day, "{zone}");
         }
-        assert_eq!(shown(zone, &millis("2026-08-01T00:00:00Z")), "2026-08-01", "{zone}");
-        assert_eq!(shown(zone, "2026-08-01"), "2026-08-01", "{zone}");
+        let mut stored = save("America/New_York", day);
+        for turn in 0..5 {
+            let zone = ["America/Chicago", "America/New_York"][turn % 2];
+            assert_eq!(shown(zone, &stored), day, "save {turn}, {zone}");
+            stored = save(zone, &shown(zone, &stored));
+        }
     }
+    // the user's day of a time east of UTC, the UTC day west of it
     assert_eq!(shown("Pacific/Auckland", &millis("2026-08-01T20:30:00Z")), "2026-08-02");
-    assert_eq!(shown("America/Chicago", &millis("2026-08-02T03:30:00Z")), "2026-08-01");
+    assert_eq!(shown("America/Chicago", &millis("2026-08-02T03:30:00Z")), "2026-08-02");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

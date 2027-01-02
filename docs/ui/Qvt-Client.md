@@ -1722,6 +1722,18 @@ parameters of its own (`form_number` in `service/call.rs`), and a find form. In 
 number written as text as a program writes it (`1.234` is 1.234 in every locale). The separators of a locale are one table in
 `format.rs` and `MoquiL10n.js` (`separators`), which `moqui.setNumberSeparators` takes them from.
 
+## Days kept as times
+
+A `date-time type="date"` on a `date-time` field shows a day and posts it, and the server keeps it as the midnight of who saved it. Which
+day such a time is shown as, in every render mode (`shown_day` of `fields.rs`, `formatValue` of `WebrootVue.qvt.js`):
+
+- A whole day of UTC is that day, for everybody.
+- Any other time is the user's day where the user is east of UTC at that time, and the UTC day elsewhere.
+
+So a form saved as it is keeps its day for a user alone anywhere, and for colleagues anywhere west of UTC (or on it), who all see the same
+day. Colleagues on both sides of UTC, or in two zones east of it, can still see, and by a save move, such a day by one. Where that
+matters make the field a `date`, which is the same for everybody.
+
 ## Record panels, rich text, avatars and record cards
 
 IronStone impl-drawers-commons M3: the framework pieces Chatter and record files are built from. The framework knows no data model
@@ -3332,7 +3344,7 @@ user-specific permission decisions.
   An expression that is not in the table throws.
 - **`$mq`** (`qvt.helpers`): `str`, `dflt`, `nul`, `cur` (current value of a drop-down, check or radio), `fmt` (a value as text with a Java pattern, picking number,
   date or time from the pattern for a string; epoch millis text is a time stamp with any date pattern, and with no pattern, as `ec.l10n.format`
-  on the server; of the type `date`, as a `date-time type="date"` has, it is the user's day of that time, and a whole UTC day is that day for everybody), `merge`, `url` / `qs` (path and query from a parameter map), `link` (the url a `${}` expression of a link or number-card gave:
+  on the server; of the type `date`, as a `date-time type="date"` has, the day by the rule in [Days kept as times](#days-kept-as-times)), `merge`, `url` / `qs` (path and query from a parameter map), `link` (the url a `${}` expression of a link or number-card gave:
   a relative path resolved against the screen's own path, as the server render resolves a link's url; an absolute path or an external URL as
   it is), `shown` and `holds` (`visible-when` and `require-when`, with their operator; [Db-Forms](Db-Forms.md)), `btnKind` and `btnText` (the color and classes of a link or menu button whose `btn-type` is an expression, as
   `ScreenQvt.js` writes them), `color` (the color of a submit or a dialog's button whose `type` is an expression), `cols` (the

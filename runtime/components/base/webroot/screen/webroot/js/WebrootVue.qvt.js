@@ -2539,11 +2539,14 @@
         let kind = type === "date-time" ? "timestamp" : type;
         // Server Timestamps serialize as epoch text, including when a date widget supplies its explicit type.
         if (kind === "timestamp" && typeof value === "string" && /^-?\d+$/.test(value.trim())) value = Number(value.trim());
-        // the day of epoch text, as shown_day of moqui-core (screen/sri/fields.rs): a whole UTC day is that day, another the user's
+        // the day of epoch text, as shown_day of moqui-core (screen/sri/fields.rs): a whole UTC day is that day, another the UTC day
+        // too, but where the user is east of UTC at that time the user's
         if (kind === "date" && /^-?\d+$/.test(String(value).trim())) {
             const millis = Number(value);
-            if (millis % 86400000 === 0) value = moqui.l10n.formatTimestamp(millis, "yyyy-MM-dd", "UTC");
-            else { kind = "timestamp"; value = millis; pattern = pattern || "yyyy-MM-dd"; }
+            const utc = moqui.l10n.formatTimestamp(millis, "yyyy-MM-dd HH:mm:ss", "UTC");
+            const isEast = millis % 86400000 !== 0 && moqui.l10n.formatTimestamp(millis, "yyyy-MM-dd HH:mm:ss") > utc;
+            if (isEast) { kind = "timestamp"; value = millis; pattern = pattern || "yyyy-MM-dd"; }
+            else value = utc.slice(0, 10);
         }
         // No pattern: epoch millis text (a time stamp in the screen's data) is the time stamp, as l10n.rs epoch_millis_text
         if (!kind && !pattern && typeof value === "string" && /^\d{12,13}$/.test(value.trim())) {
