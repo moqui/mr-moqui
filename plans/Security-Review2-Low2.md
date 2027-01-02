@@ -1,6 +1,6 @@
 # Security review, round 2: Low findings among the outside scan's high and medium entries
 
-> **Status 2027-01-01: 161 entries, 119 fixed, 3 accepted and 39 open.**
+> **Status 2027-01-01: 161 entries, 122 fixed, 3 accepted and 36 open.**
 > The owner decided the 20 that asked for it. Nothing waits for a decision.
 
 The findings that are real but Low, from a scan that a Moqui user made of mr-moqui, mr-mantle, mr-marble, mr-boss and mr-pass
@@ -23,7 +23,7 @@ was read in the code, `likely` that something is left to settle, which the entry
 | AI | 9 | 2 | 2 |
 | GIT | 5 | 5 | 1 |
 | FIL | 3 | 1 |  |
-| COM | 11 | 3 |  |
+| COM | 11 | 4 |  |
 | CLU | 2 | 1 |  |
 | DAT | 15 | 8 | 2 |
 | PSF | 4 | 4 |  |
@@ -32,12 +32,12 @@ was read in the code, `likely` that something is left to settle, which the entry
 | BOS | 15 | 14 | 2 |
 | BAP | 29 | 26 | 3 |
 | MAR | 16 | 16 | 1 |
-| CLI | 5 |  |  |
+| CLI | 5 | 2 |  |
 | SCR | 4 | 3 |  |
 | OUT | 2 | 2 |  |
 | SUP | 2 | 1 |  |
 | DEV | 3 | 3 |  |
-| **All** | **161** | **119** | **20** |
+| **All** | **161** | **122** | **20** |
 
 ## Web authentication and controls
 
@@ -99,7 +99,7 @@ was read in the code, `likely` that something is left to settle, which the entry
 
 ## Calls, chat and messaging
 
-- **SEC-COM-272 (Low; reported (outside scan); confirmed). A mesh radio message is kept for a room that is end-to-end encrypted.** `heard()` files a direct message heard by radio under the peer's room without reading whether that room is encrypted, though sending by radio refuses such a room. The other person of the direct room can so have a message shown in it that did not come through its encryption. Where: `crates/moqui-client/src/mesh/radio.rs:436-459`. Fix: When `peer.encrypted` holds, log and drop the message, as `crates/moqui-client/src/mesh/send.rs:198` leaves such a peer out for sending. Scan: F-6cca08bdb0.
+- **SEC-COM-272 (Low; reported (outside scan); confirmed; fixed). A mesh radio message is kept for a room that is end-to-end encrypted.** `heard()` files a direct message heard by radio under the peer's room without reading whether that room is encrypted, though sending by radio refuses such a room. The other person of the direct room can so have a message shown in it that did not come through its encryption. Where: `crates/moqui-client/src/mesh/radio.rs:436-459`. Fix: When `peer.encrypted` holds, log and drop the message, as `crates/moqui-client/src/mesh/send.rs:198` leaves such a peer out for sending. Scan: F-6cca08bdb0. Fixed 2027-01-01: mr-moqui `5d09990802`.
 - **SEC-COM-273 (Low; reported (outside scan); confirmed). The BlueBubbles webhook may be registered at an http address, so its secret and the message bodies cross the network in the clear.** `webhook_address` puts the bridge's secret in the address and takes its base from the conf's `channels@public-url` or from the bridge's `webhookUrl` without asking for https. Only an administrator sets either, and the secret is already left out of logs and errors. Where: `crates/moqui-channels/src/bluebubbles/sync.rs:106`, `:207-221`. Fix: Check the finished base in `webhook_address` with the existing `address_refusal` (`crates/moqui-channels/src/bluebubbles/mod.rs:146`) and the bridge's private address settings, and answer its reason. Refusing http in `of_conf` would put its exception for private addresses out of reach. Scan: F-66395ce7df, F-a960b04d12.
 - **SEC-COM-274 (Low; reported (outside scan); confirmed). A GroupMe bridge asks again at once, without a pause, when the push server forgets its client or answers immediately.** A round that ends so counts as polled, which means no wait, and the next one makes a new handshake and reads the rooms again. Only GroupMe's own push server can cause it, and each bridge has a thread of its own, so other bridges are not held up. Where: `crates/moqui-channels/src/groupme/push.rs:337-355`, `:858`. Fix: Send a refused connect through the backoff in `failed()`, and give a round that ended at once a least wait. Scan: F-25d8db69e2.
 - **SEC-COM-275 (Low; reported (outside scan); confirmed). A step sent after a JMP account command has ended skips the recent sign-in.** `run#Command` asks for a recent sign-in only when it starts a command, and the screen passes on the kept session of a command that is already completed or canceled. The session comes from the server's own web session, never from the request, and only the owner of the number reaches it, for their own number. Where: `crates/moqui-channels/src/jmp_commands.rs:264`; `runtime/components/base/basic-comms/screen/BasicComms/Settings/JmpCommands.xml:35-41`. Fix: In `stepCommand`, refuse unless the kept status is `executing`. A check at every step would ask for a sign-in in the middle of a command. Scan: F-b126a0c2c2, X-7ca43062c2.
@@ -236,8 +236,8 @@ was read in the code, `likely` that something is left to settle, which the entry
 
 - **SEC-CLI-230 (Low; reported (outside scan); likely). In the desktop app on macOS, a permission other than camera, microphone and screen capture is granted to a page that is not the app's.** `on_permission` decides those three by the page's origin and leaves the other kinds to the runtime, which on macOS has no prompt and accepts them. It reaches pages and frames in an app window only, as web tabs ask the person. A list of the kinds that such a window really asks for on macOS, and whether a page of the server hands any to a frame of another origin, would settle it. Where: `crates/moqui-desktop/src/bridge.rs:618-622`; `crates/moqui-desktop/patches/tauri-runtime-cef/src/cef_impl/client/permission.rs:398`. Fix: In `on_permission`, answer Deny for the other kinds when `media_allowed` is false for the requesting origin. Denying every undecided request would also refuse the app's own pages. Scan: F-fbc858185b.
 - **SEC-CLI-231 (Low; reported (outside scan); confirmed). The app does not lock the vault for a page component whose path it cannot classify.** `note_request` returns early for a component load whose path is no plain screen path, meaning the shared components under `/ssstatic/`, but a path under the apps that it cannot read passes the same way. This is a second line, as `caller()` checks the page's own address each time the vault is used. Where: `crates/moqui-client-tauri/src/vault.rs:135-139`. Fix: Exempt only paths under `/ssstatic/`, and lock on every other path that `screen_names` does not read. Scan: F-2463d8b098.
-- **SEC-CLI-232 (Low; reported (outside scan); confirmed). A page can hide the later notifications of a chat room in the Android app.** The app takes the page's word for how far a room was read, so a value beyond the newest message keeps the notifications of new messages away until the room passes it or the app's process ends. It takes script in a page of the server that the account is signed in to, and that server sends the notifications anyway. Where: `crates/moqui-mobile/src/commands.rs:197`. Fix: hold the value to the newest message that the app knows for the room, in `RoomOrder.read` (`crates/moqui-mobile/gen/android/app/src/main/java/org/moqui/mobile/ChatRules.kt:133`). The command must stay open to the server's page, which uses it to clear notifications. Scan: F-43be596728.
-- **SEC-CLI-233 (Low; reported (outside scan); confirmed). The desktop app's question before a restore does not say to use only one's own backups.** A restore replaces the whole database by design, its accounts and settings included, so a backup file from somebody else puts that person's data and accounts in place. It takes a person who is talked into choosing such a file; a backup of the present data is taken first. Where: `crates/moqui-desktop/src/backup.rs:831`. Fix: add a sentence to the text of `confirm_restore`: restore only a backup that you made or whose maker you trust. Scan: F-9ff6fd43df.
+- **SEC-CLI-232 (Low; reported (outside scan); confirmed; fixed). A page can hide the later notifications of a chat room in the Android app.** The app takes the page's word for how far a room was read, so a value beyond the newest message keeps the notifications of new messages away until the room passes it or the app's process ends. It takes script in a page of the server that the account is signed in to, and that server sends the notifications anyway. Where: `crates/moqui-mobile/src/commands.rs:197`. Fix: hold the value to the newest message that the app knows for the room, in `RoomOrder.read` (`crates/moqui-mobile/gen/android/app/src/main/java/org/moqui/mobile/ChatRules.kt:133`). The command must stay open to the server's page, which uses it to clear notifications. Scan: F-43be596728. Fixed 2027-01-01: mr-moqui `9e1227fdd6`.
+- **SEC-CLI-233 (Low; reported (outside scan); confirmed; fixed). The desktop app's question before a restore does not say to use only one's own backups.** A restore replaces the whole database by design, its accounts and settings included, so a backup file from somebody else puts that person's data and accounts in place. It takes a person who is talked into choosing such a file; a backup of the present data is taken first. Where: `crates/moqui-desktop/src/backup.rs:831`. Fix: add a sentence to the text of `confirm_restore`: restore only a backup that you made or whose maker you trust. Scan: F-9ff6fd43df. Fixed 2027-01-01: mr-moqui `1a0a974b4d`.
 - **SEC-CLI-234 (Low; reported (outside scan); confirmed). The terminal form of a screen gives back a secret that is in the screen's own URL.** The parameters written with a list's saved finds and column choices are not checked against the names of secrets, as every other place in that template does and as the other screen answers do. They are the user's own URL parameters, and a saved find keeps only the form's fields, so the gain is a second copy in the user's or their agent's own output. Where: `runtime/components/base/framework/template/screen/ScreenTui.js:293`. Fix: leave out the names in `$secret` in `$findParameters`. Scan: F-5c91f22da2.
 
 ## Script engine, templates and parsers
