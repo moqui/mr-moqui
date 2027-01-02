@@ -1189,11 +1189,11 @@
             reset();
         };
 
-        // The validation error the last submit left for a field of this form, as Java's form macros show it.
+        // What the last submit left for a field of this form, as Java's form macros show a validation error: each, once.
         const fieldError = (name) => {
             if (st.validationErrors === undefined) st.validationErrors = (ec.web && ec.web.savedValidationErrors) || [];
-            const found = st.validationErrors.find((v) => v.field === name && (!v.form || v.form === st.formName));
-            return found ? found.message : null;
+            const found = st.validationErrors.filter((v) => v.field === name && (!v.form || v.form === st.formName)).map((v) => v.message);
+            return found.length ? Array.from(new Set(found)).join("; ") : null;
         };
         // A visible-when or require-when as the JSON moqui-form-when.js reads: the form, the field, the operator and the
         // values (mr-xml-form.xsd WhenAttributes).

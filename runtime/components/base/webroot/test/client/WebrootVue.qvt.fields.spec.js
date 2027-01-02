@@ -577,3 +577,65 @@ feature("the preview of a Markdown text area stands in place of its text, its li
         assert.equal(page.evaluate(() => vm.long), 'onex\ntwoy')
     },
 })
+
+// A service refuses with CODE[field]: words. The page's answer has the words in errors, and each of a field in fieldRefusals too.
+// Every refusal is told once: at its field where the form shows one there, else as a notification. The code is in neither.
+feature("a refusal that names a field is shown at it, and as a message where the form does not show the field", {
+    expect() {
+        const page = browser.newPage({settleAfterAction: false})
+        page.allowProblems(/warning|request failed|status of 400/)
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <m-form ref="edit" action="/edit" :fields-initial="{moquiFormName:'Edit',title:'',partyId:'P1',hiddenReason:'',agree:'N',page:'',note:''}" v-slot="form">
+                <m-text-line id="title" name="title" label="Title" v-model="form.fields.title"></m-text-line>
+                <div style="display:none"><m-text-line id="hiddenReason" name="hiddenReason" label="Reason" v-model="form.fields.hiddenReason"></m-text-line></div>
+                <m-check id="agree" name="agree" single-label="Agree" true-value="Y" false-value="N" v-model="form.fields.agree"></m-check>
+                <m-text-area id="page" name="page" label="Page" editor-type="html" v-model="form.fields.page"></m-text-area>
+                <m-text-area id="note" name="note" label="Note" v-model="form.fields.note"></m-text-area>
+            </m-form></div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.told=[];window.waiting=[];
+            window.fetch=()=>new Promise(resolve=>waiting.push((body,status)=>resolve(new Response(JSON.stringify(body),
+                {status:status||400,headers:{'Content-Type':'application/json'}}))));
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0};},
+                methods:{getCsrfToken(){},addNotify(message){told.push(message);},setUrl(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-line','m-text-area','m-check','m-field'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => window.vm && document.querySelector("#title"))
+        const texts = {
+            title: "Write a title",
+            partyId: "The party is closed",
+            hiddenReason: "Give a reason",
+            agree: "Tick the box",
+            page: "Write the page",
+            note: "Write a title",
+            other: "Write a title"
+        }
+        const body = {
+            errors: Object.values(texts).concat("The order is closed").join("\n"),
+            fieldRefusals: Object.entries(texts).map(([field, message]) => ({field, message})),
+            reasonCodes: ["VALUE_INVALID", "ORDER_CLOSED"]
+        }
+        const at = (id) =>
+            page.evaluate((of) => document.getElementById(of).closest(".q-field").querySelector(".q-field__messages").textContent, id)
+        page.evaluate(() => { vm.$refs.edit.submitForm(); return true })
+        page.waitFor(() => waiting.length === 1)
+        page.evaluate((answer) => { waiting.shift()(answer); return true }, body)
+        page.waitFor(() => !moqui.formsSending.size && told.length > 0 && !!document.querySelector("#title").closest(".q-field--error"))
+        assert.equal(at("title"), "Write a title")
+        assert.equal(at("note"), "Write a title")
+        // the same words of a field the form has not are one line more, and not one of those above
+        assert.deepEqual(page.evaluate(() => told), [
+            ["The party is closed", "Give a reason", "Tick the box", "Write the page", "Write a title", "The order is closed"].join("\n")
+        ])
+        // a validation error of a field that is not seen is told once too, though errors has its line
+        const validation = {field: "hiddenReason", message: "Cannot be empty", fieldPretty: "Hidden Reason"}
+        page.evaluate((error) => {
+            told.length = 0
+            moqui.handleAjaxError({status: 400, json: moqui.placeFieldErrors(vm.$refs.edit, {errors: moqui.validationErrorText(error), validationErrors: [error]})})
+            return true
+        }, validation)
+        assert.deepEqual(page.evaluate(() => told), ["Cannot be empty (for field Hidden Reason)"])
+    },
+})

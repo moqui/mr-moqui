@@ -2263,26 +2263,37 @@
     moqui.validationErrorText = (ve) => (ve.message || "") + "(" + (ve.fieldPretty ? "for field " + ve.fieldPretty : "") +
         (ve.formPretty ? " on form " + ve.formPretty : "") + (ve.serviceNamePretty ? " of service " + ve.serviceNamePretty : "");
 
-    // The validation errors of a form's own fields go to the form (m-form fieldErrors), shown by the field. A copy of the response without
-    // them, and without their text in errors, is what is left to notify. An error for another form or for no field stays in the copy.
+    // The validation errors of a form's own fields, and the refusals whose codes name one (fieldRefusals, each a line of errors), go to
+    // the form (m-form fieldErrors), shown by the field. A copy of the response without them, and without their text in errors, is what is
+    // left to notify. One for another form, for no field or for a field that shows no error (showsErrorOf) stays in the copy, told once.
     moqui.placeFieldErrors = (form, resp) => {
-        if (!form || !resp || !moqui.isPlainObject(resp) || !Array.isArray(resp.validationErrors)) return resp;
+        if (!form || !resp || !moqui.isPlainObject(resp)) return resp;
         const formName = form.fields ? form.fields.moquiFormName : null;
+        const shows = (name) => !!name && Object.prototype.hasOwnProperty.call(form.fields || {}, name) && (!form.showsErrorOf || form.showsErrorOf(name));
         const placed = [];
-        const rest = resp.validationErrors.filter((ve) => {
-            if (!moqui.isPlainObject(ve) || !ve.field || (ve.form && formName && ve.form !== formName)) return true;
-            if (!Object.prototype.hasOwnProperty.call(form.fields, ve.field)) return true;
+        const given = Array.isArray(resp.validationErrors) ? resp.validationErrors : [];
+        const rest = given.filter((ve) => {
+            if (!moqui.isPlainObject(ve) || (ve.form && formName && ve.form !== formName) || !shows(ve.field)) return true;
             placed.push(ve);
             return false;
         });
-        if (!placed.length) return resp;
-        form.setFieldErrors(placed);
-        const placedText = placed.map((ve) => ve.message).concat(placed.map(moqui.validationErrorText));
-        const copy = Object.assign({}, resp, { validationErrors: rest, fieldErrorsPlaced: placed.length });
-        if (moqui.isString(resp.errors)) {
-            const lines = resp.errors.split("\n").filter((line) => placedText.indexOf(line) === -1);
-            copy.errors = lines.length ? lines.join("\n") : null;
-        } else if (Array.isArray(resp.errors)) copy.errors = resp.errors.filter((line) => placedText.indexOf(line) === -1);
+        const text = moqui.isString(resp.errors);
+        const all = text ? resp.errors.split("\n") : Array.isArray(resp.errors) ? resp.errors : [];
+        // one that is not placed is notified as what it is, and not as a line of errors too
+        const told = placed.map((ve) => ve.message).concat(given.filter(moqui.isPlainObject).map(moqui.validationErrorText));
+        const lines = all.filter((line) => told.indexOf(line) === -1);
+        (Array.isArray(resp.fieldRefusals) ? resp.fieldRefusals : []).forEach((refusal) => {
+            const at = lines.findIndex((line) => moqui.isString(line) && line.trim() === refusal.message);
+            if (at < 0 || !shows(refusal.field)) return;
+            lines.splice(at, 1);
+            placed.push(refusal);
+        });
+        if (placed.length) form.setFieldErrors(placed);
+        else if (lines.length === all.length) return resp;
+        const copy = Object.assign({}, resp, { fieldErrorsPlaced: placed.length });
+        if (given.length) copy.validationErrors = rest;
+        if (text) copy.errors = lines.length ? lines.join("\n") : null;
+        else if (Array.isArray(resp.errors)) copy.errors = lines;
         return copy;
     };
 
@@ -4654,6 +4665,8 @@
         created() {
             this.placedSave = false;
             if (this.validationErrorsInitial && this.validationErrorsInitial.length) moqui.placeFieldErrors(this, { validationErrors: this.validationErrorsInitial });
+            // the widgets in the form that can show an error (fieldMixin)
+            this.errorWidgets = new Set();
             // a keep-open dialog opened again after a submit: the values the user kept, for the fields this form has
             const kept = this.mKeepOpen && this.mKeepOpen.keptValues;
             if (kept) Object.keys(kept).forEach((name) => {
@@ -4691,11 +4704,18 @@
                 return true;
             },
             fieldChanged(name) { return moqui.fieldChanged(this.fields, this.fieldsOriginal, name); },
+            // Whether an error of the field is seen at it: not at a hidden field, one that another field's value hides, or a widget that has
+            // no place for it. Until the widgets are there (validation-errors-initial) each is taken to show it.
+            showsErrorOf(name) {
+                return !this.errorWidgets || Array.from(this.errorWidgets).some((widget) => widget.name === name && widget.showsError() &&
+                    !!widget.$el && (!widget.$el.getClientRects || widget.$el.getClientRects().length > 0));
+            },
             setFieldErrors(list) {
                 const errors = {};
                 const values = {};
                 list.forEach((ve) => {
-                    errors[ve.field] = errors[ve.field] ? errors[ve.field] + "; " + ve.message : ve.message;
+                    const said = errors[ve.field] ? errors[ve.field].split("; ") : [];
+                    if (!said.includes(ve.message)) errors[ve.field] = said.concat(ve.message).join("; ");
                     values[ve.field] = this.fields[ve.field];
                 });
                 this.fieldErrors = errors;
@@ -5447,7 +5467,13 @@
                 const message = form && this.name && form.fieldErrors ? form.fieldErrors[this.name] : null;
                 return message ? { error: true, errorMessage: message } : {};
             }
-        }
+        },
+        methods: {
+            // whether the widget as it is drawn shows errorAttrs
+            showsError() { return true; }
+        },
+        mounted() { if (this.mForm && this.mForm.errorWidgets) this.mForm.errorWidgets.add(this); },
+        beforeUnmount() { if (this.mForm && this.mForm.errorWidgets) this.mForm.errorWidgets.delete(this); }
     };
 
     // A value held here that follows the value given by the parent: the same widget works inside a form (v-model) and alone.
@@ -6643,6 +6669,8 @@
         watch: { editorType() { this.loadCode(); }, errorAttrs(attrs) { if (attrs.error) this.preview = false; } },
         created() { this.loadCode(); },
         methods: {
+            // the formatted text's own widget (m-rich-text) shows it
+            showsError() { return !["html", "rich", "rich-light"].includes(this.editorType) && !(this.editorType === "code" && this.codeReady); },
             loadCode() {
                 const markdown = this.editorType === "md" && this.highlight;
                 if (!(markdown || this.editorType === "code") || this.codeReady) return;
@@ -6713,6 +6741,7 @@
             needsOptionName() { return !!(this.tooltip || this.label) && this.options.some((option) => this.blankOptionLabel(option)); }
         },
         methods: {
+            showsError() { return this.options.length > 0 && !this.noWrapper; },
             blankOptionLabel(option) { return !String(option.label == null ? "" : option.label).trim(); }
         }
     });

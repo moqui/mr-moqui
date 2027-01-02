@@ -164,7 +164,9 @@ fn an_always_actions_error_stops_the_render_in_every_mode() {
         let refused = get(factory, &dir, "/Guarded", Some(mode), &[]);
         let body = refused.body_text();
         assert!(!body.contains("SECRET"), "{mode}: {body}");
-        assert!(body.contains("RECORD_UNAVAILABLE"), "{mode}: {body}");
+        // the box of a page is for a person, without the code
+        assert!(body.contains("the record is not available"), "{mode}: {body}");
+        assert_eq!(body.contains("RECORD_UNAVAILABLE"), mode == "csv", "{mode}: {body}");
         // the qvt render of a path is its root's shell unless the last screen renders alone
         let allowed = get(
             factory,
@@ -294,7 +296,7 @@ fn a_guards_refusal_stands_against_actions_that_clear_errors() {
         let refused = get(&world.factory, &dir, path, Some("html"), &[("lastStandalone", "true")]);
         clear();
         let body = refused.body_text();
-        assert!(body.contains("RECORD_UNAVAILABLE"), "{path}: {body}");
+        assert!(body.contains("m-screen-errors"), "{path}: {body}");
         assert!(!body.contains("SECRET"), "{path}: {body}");
         let allowed = get(
             &world.factory,
@@ -426,7 +428,7 @@ fn a_refusal_added_after_a_clear_stands_when_an_error_was_held_before_the_path()
     );
     crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
     let body = refused.body_text();
-    assert!(body.contains("RECORD_UNAVAILABLE"), "{body}");
+    assert!(body.contains("<div>held</div>"), "{body}");
     assert!(!body.contains("SECRET"), "{body}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -496,9 +498,29 @@ fn a_report_error_keeps_the_widgets_and_any_other_replaces_them() {
             "{mode}: {body}"
         );
         assert!(!body.contains("WIDGETS-SHOWN"), "{mode}: {body}");
+        // in words: the code of a refusal is for programs, such as an agent that renders the page
         let body = get(factory, &dir, "/Guarded", Some(mode), &standalone).body_text();
-        assert!(body.contains("RECORD_UNAVAILABLE"), "{mode}: {body}");
+        assert!(
+            body.contains("<div>the record is not available</div>"),
+            "{mode}: {body}"
+        );
         assert!(!body.contains("SECRET"), "{mode}: {body}");
+        let agent = crate::screen::RenderOrigin::Agent {
+            agent_id: "assist".to_string(),
+            run_id: None,
+        };
+        let for_agent = make_render(factory)
+            .root_screen(dir.join("Root.xml").to_string_lossy().into_owned())
+            .screen_path("/Guarded")
+            .render_mode(mode)
+            .origin(agent)
+            .render()
+            .unwrap()
+            .body_text();
+        assert!(
+            for_agent.contains("RECORD_UNAVAILABLE: the record is not available"),
+            "{mode}: {for_agent}"
+        );
     }
     // tui: the error node first in the screen's array, then its widgets
     let body = get(factory, &dir, "/Invalid", Some("tui"), &standalone).body_text();

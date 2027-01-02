@@ -548,3 +548,43 @@ feature("a page's request that is refused for want of a recent sign-in asks and 
         recent == "ran 200, sent 4"
     },
 })
+
+// The html client's part of what WebrootVue.qvt.fields.spec.js checks of m-form.
+feature("in the html mode a refusal is shown at the field its code names, else as a message", {
+    expect() {
+        const page = browser.newPage({ settleAfterAction: false })
+        page.allowProblems(/status of 400|notification: (Give a reason|Choose a facility|The order is closed)/)
+        page.setContent(`<!doctype html><html lang="en-US"><head><meta name="moquiSessionToken" content="initial"><script>
+            const body = { errors: "Write a title\\nGive a reason\\nChoose a facility\\nThe order is closed", fieldRefusals: [
+                { field: "title", message: "Write a title" }, { field: "reason", message: "Give a reason" }, { field: "facilityId", message: "Choose a facility" }] };
+            window.fetch = () => Promise.resolve(new Response(JSON.stringify(body), { status: 400, headers: { "Content-Type": "application/json" } }));
+            </script><script src="/js/moqui-html.js"></script></head><body>
+            <form id="edit" action="/edit" method="post" data-bg>
+                <div class="field"><label for="title">Title</label><div class="widget"><input id="title" name="title"></div></div>
+                <div class="field" style="display:none"><div class="widget"><input name="reason"></div></div>
+                <button>Save</button></form></body></html>`)
+        page.waitFor(() => document.documentElement.classList.contains("js"))
+        const toasts = () => page.evaluate(() => Array.from(document.querySelectorAll("#toasts .alert"), (one) => one.textContent.replace("\u00d7", "")))
+        for (let sent = 1; sent <= 2; sent++) {
+            page.locator("#edit button").click()
+            page.waitFor((count) => document.querySelectorAll("#toasts .alert").length === count, { arg: 3 * sent })
+            assert.deepEqual(toasts().slice(-3), ["Give a reason", "Choose a facility", "The order is closed"])
+            assert.deepEqual(page.evaluate(() => Array.from(document.querySelectorAll(".field-error"), (one) => one.textContent)), ["Write a title"])
+        }
+    },
+})
+
+// After a redirect the page's header has a line for each, and the form macros have written the ones of its fields by the field.
+feature("in the html mode a line of the header goes when its error is seen at a field, and stays when the field is hidden or not there", {
+    expect() {
+        const page = browser.newPage({ settleAfterAction: false })
+        page.allowProblems(/notification: (Title|Reason|Note|Facility) at/)
+        const line = (field, text) => `<div class="alert" data-type="danger" data-field="${field}" data-form="" role="alert">${text}</div>`
+        const box = (name, style) => `<div class="field" data-invalid style="${style}"><div class="widget"><input name="${name}"><div class="field-error">No</div></div></div>`
+        page.setContent(`<!doctype html><html lang="en-US"><head><script src="/js/moqui-html.js"></script></head><body>
+            ${line("title", "Title")}${line("reason", "Reason")}${line("dialogNote", "Note")}${line("facilityId", "Facility")}
+            <form>${box("title", "")}${box("reason", "display:none")}</form><dialog><form>${box("dialogNote", "")}</form></dialog></body></html>`)
+        page.waitFor(() => document.documentElement.classList.contains("js"))
+        assert.deepEqual(page.evaluate(() => Array.from(document.querySelectorAll(".alert"), (one) => one.textContent)), ["Reason", "Note", "Facility"])
+    },
+})

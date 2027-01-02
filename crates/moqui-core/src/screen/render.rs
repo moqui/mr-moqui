@@ -3324,7 +3324,8 @@ fn save_messages() {
         (messages, facade.errors().to_vec(), facade.validation_errors().to_vec())
     })
     .unwrap_or_default();
-    let errors = web::told_errors(errors);
+    // a refusal whose code names a field is shown at the field, where the next page has it, as a validation error is
+    let (errors, of_fields) = web::told_errors(errors);
     for error in &mut validation {
         error.message = web::told(std::mem::take(&mut error.message));
     }
@@ -3340,6 +3341,14 @@ fn save_messages() {
         .filter(|message| !as_text.contains(message))
         .filter_map(|message| web::refusal_codes::without_lines(message, &with_field))
         .collect();
+    let is_new = |refused: &crate::context::ValidationError| {
+        let same = |error: &crate::context::ValidationError| {
+            error.field == refused.field && refused.message.starts_with(&error.message)
+        };
+        !validation.iter().any(same)
+    };
+    let of_fields: Vec<_> = of_fields.into_iter().filter(is_new).collect();
+    validation.extend(of_fields);
     let validation: Vec<_> = validation.iter().map(validation_map).collect();
     if !(messages.is_empty() && errors.is_empty() && validation.is_empty()) {
         user::session::add_flash(&messages, &errors, &validation);

@@ -356,37 +356,50 @@
         });
     };
 
-    // A background submit asks for JSON. The validation errors of this form's own fields are shown by the field, with the markup
-    // the html form macros write after a redirect; the other messages and errors become toasts.
+    // A background submit asks for JSON. The validation errors of this form's own fields, and the refusals whose codes name one
+    // (fieldRefusals, each a line of errors), are shown by the field, with the markup the html form macros write after a redirect;
+    // the other messages and errors become toasts.
     const clearFieldErrors = (form) => {
         $$(".field-error[data-bg-error]", form).forEach((node) => node.remove());
         $$(".field[data-invalid][data-bg-error]", form).forEach((node) => { node.removeAttribute("data-invalid"); node.removeAttribute("data-bg-error"); });
     };
-    const placeFieldErrors = (form, list) => {
+    // The message shown by the field of that name; false when the form has none that is seen.
+    const placeFieldError = (form, name, message) => {
+        const input = name && form && form.elements && form.elements[name];
+        const target = input && (input.length !== undefined && !input.tagName ? input[0] : input);
+        const box = target && target.closest ? target.closest(".field") : null;
+        if (!box || !box.getClientRects().length) return false;
+        if (!box.hasAttribute("data-invalid")) box.setAttribute("data-invalid", "");
+        box.setAttribute("data-bg-error", "");
+        const widget = box.querySelector(".widget") || box;
+        if (!$$(".field-error", widget).some((node) => node.textContent === message))
+            widget.appendChild(el("div", { class: "field-error", role: "alert", "data-bg-error": "" }, message));
+        return true;
+    };
+    // The lines of json's errors that are left to tell once those of the form's fields are shown.
+    const placeFieldErrors = (form, json) => {
+        // the answer of a link (postThenLoad) has no form
+        const named = form && form.elements && form.elements.moquiFormName;
+        const formName = named ? named.value : null;
         const placed = [];
-        const formName = form.elements.moquiFormName ? form.elements.moquiFormName.value : null;
-        (list || []).forEach((ve) => {
-            if (!ve || !ve.field || (ve.form && formName && ve.form !== formName)) return;
-            const input = form.elements[ve.field];
-            const target = input && (input.length !== undefined && !input.tagName ? input[0] : input);
-            const box = target && target.closest ? target.closest(".field") : null;
-            if (!box) return;
-            if (!box.hasAttribute("data-invalid")) box.setAttribute("data-invalid", "");
-            box.setAttribute("data-bg-error", "");
-            const widget = box.querySelector(".widget") || box;
-            widget.appendChild(el("div", { class: "field-error", role: "alert", "data-bg-error": "" }, ve.message));
+        (json.validationErrors || []).forEach((ve) => {
+            if (!ve || (ve.form && formName && ve.form !== formName) || !placeFieldError(form, ve.field, ve.message)) return;
             // its line in errors is the message, or the message with its names as the server writes it (toStringPretty)
             placed.push(ve.message, ve.message + "(" + (ve.fieldPretty ? "for field " + ve.fieldPretty : "") +
                 (ve.formPretty ? " on form " + ve.formPretty : "") + (ve.serviceNamePretty ? " of service " + ve.serviceNamePretty : ""));
         });
-        return placed;
+        const errors = Array.isArray(json.errors) ? json.errors : (json.errors ? String(json.errors).split("\n") : []);
+        const lines = errors.filter((line) => line && placed.indexOf(line) === -1);
+        (json.fieldRefusals || []).forEach((refusal) => {
+            const at = lines.findIndex((line) => String(line).trim() === refusal.message);
+            if (at >= 0 && placeFieldError(form, refusal.field, refusal.message)) lines.splice(at, 1);
+        });
+        return lines;
     };
     const notifyFromJson = (form, json) => {
         (json.messageInfos || []).forEach((info) => notify(info.message, info.type === "danger" || info.type === "error" ? "danger" : info.type));
-        const placed = placeFieldErrors(form, json.validationErrors);
-        const errors = Array.isArray(json.errors) ? json.errors : (json.errors ? String(json.errors).split("\n") : []);
-        errors.filter((line) => line && placed.indexOf(line) === -1).forEach((line) => notify(line, "danger"));
-        return errors.length > 0;
+        placeFieldErrors(form, json).forEach((line) => notify(line, "danger"));
+        return !!(json.errors && json.errors.length);
     };
 
     const submitBackground = (form, submitter) => {
@@ -1192,7 +1205,7 @@
     };
 
     // The page's header lists each validation error the last submit left; the line for one a form shows by its field goes,
-    // so the line stays only for an error whose field is not on the page.
+    // so the line stays only for an error whose field is not seen on the page (one in a closed dialog is not).
     const dropPlacedErrors = () => {
         $$(".alert[data-field]").forEach((alert) => {
             const shown = $$("form").some((form) => {
@@ -1200,7 +1213,8 @@
                 if (alert.dataset.form && formName && alert.dataset.form !== formName) return false;
                 const input = form.elements[alert.dataset.field];
                 const target = input && (input.length !== undefined && !input.tagName ? input[0] : input);
-                return !!(target && target.closest && target.closest(".field[data-invalid]"));
+                const box = target && target.closest && target.closest(".field[data-invalid]");
+                return !!box && box.getClientRects().length > 0;
             });
             if (shown) alert.remove();
         });

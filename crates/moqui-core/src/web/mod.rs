@@ -1170,12 +1170,13 @@ pub(crate) fn told(text: String) -> String {
     }
 }
 
-/// [`told`] of all the errors of the request: one that only says the others again is left out.
-pub(crate) fn told_errors(errors: Vec<String>) -> Vec<String> {
+/// [`told`] of all the errors of the request: one that only says the others again is left out, and a page's transition has
+/// those whose codes name a field apart.
+pub(crate) fn told_errors(errors: Vec<String>) -> (Vec<String>, Vec<crate::context::ValidationError>) {
     if page_transition() {
-        refusal_codes::errors_in_words(&errors)
+        refusal_codes::errors_by_field(&errors)
     } else {
-        errors
+        (errors, Vec::new())
     }
 }
 

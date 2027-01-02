@@ -69,6 +69,15 @@ impl Site {
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition name="refuse">
+        <actions><script><![CDATA[
+            ec.message.addError('VALUE_INVALID[title]: Write a title')
+            ec.message.addError('VALUE_INVALID[facilityId]: Choose a facility')
+            ec.message.addError('ORDER_CLOSED: The order is closed')
+        ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="ajax" require-session-token="false">
         <actions><script>ec.web.sendJsonResponse({ok: true})</script></actions>
         <default-response type="none"/>
@@ -164,6 +173,36 @@ fn a_validation_error_shows_by_its_field_and_a_message_keeps_its_type_after_the_
         "{html}"
     );
     assert!(html.contains("Title needs a letter (for field Title)</div>"), "{html}");
+}
+
+/// A service's refusal that names a field (`CODE[field]: words`) is at the field of the next page, where the page has it, and
+/// at the top where it does not; the line at the top of one shown by its field is dropped by the html client.
+#[test]
+fn a_refusal_that_names_a_field_shows_by_its_field_after_the_redirect() {
+    let site = Site::new("refused-field");
+    let world = World::open("");
+    let mut jar = Vec::new();
+    let page = serve_at(&world.factory, request("GET", "/"), &site.root);
+    cookies(&page, &mut jar);
+    let token = token_of(&page.body_text());
+    let posted = serve_at(
+        &world.factory,
+        with_cookies(form_post("/refuse", &format!("moquiSessionToken={token}")), &jar),
+        &site.root,
+    );
+    assert_eq!(posted.status, 302, "{}", posted.body_text());
+    cookies(&posted, &mut jar);
+    let html = serve_at(&world.factory, with_cookies(request("GET", "/"), &jar), &site.root).body_text();
+    for expected in [
+        "<div class=\"field-error\" role=\"alert\">Write a title</div>",
+        "data-type=\"danger\" data-field=\"title\"",
+        "Choose a facility (for field Facility ID)</div>",
+        "The order is closed</div>",
+    ] {
+        assert_eq!(html.matches(expected).count(), 1, "{expected}: {html}");
+    }
+    assert_eq!(html.matches("data-type=\"danger\"").count(), 3, "{html}");
+    assert!(!html.contains("VALUE_INVALID"), "{html}");
 }
 
 /// A validation error for a field that is not on the page, such as a required service parameter the form does not

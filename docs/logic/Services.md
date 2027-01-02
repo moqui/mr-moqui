@@ -91,10 +91,16 @@ programs, the words are for people. So a page's transition, in the browser and i
 a JSON answer has the codes in a field of its own, `reasonCodes`: a list with each code once
 (`web/refusal_codes.rs`).
 
+A refusal that names the field it is about (`VALUE_INVALID[title]: Write a title`) is shown at that field of the form that was sent,
+in the browser. Its words are a line of `errors` as any refusal's are, and `fieldRefusals` has them again with the field:
+`[{field: 'title', message: 'Write a title'}]`. The browser shows it once: at the field where the form shows errors at one of that name, else
+with the other messages (a hidden field, one that another field's value hides, a single checkbox, a formatted text in the plain editor,
+a name that the form does not have). In the html mode, where the form goes to the next page, it is one of `ec.web.savedValidationErrors`.
+
 - **What is changed:** `errors` (also when the page's script wrote it), `validationErrors`, the `danger` ones of
   `messageInfos` and `messages`, the answer for an error the transition threw, `sendJsonError`, `sendError`,
-  `sendTextResponse`'s errors, and what the next page shows after a redirect (`ec.web.savedErrors`). Each line of a text
-  is read by itself.
+  `sendTextResponse`'s errors, what the next page shows after a redirect (`ec.web.savedErrors`), and the box of errors that a page
+  shows in place of its content or above it. Each line of a text is read by itself.
 - **`Error: ` in front of a line** is what a script's throw puts there, once for each script it went through. It comes off,
   before a code or without one. Other names stay (`TypeError: ...`): those are faults of a program, and somebody has to
   be able to report them.
@@ -105,7 +111,8 @@ a JSON answer has the codes in a field of its own, `reasonCodes`: a list with ea
   `VALUE_INVALID[thruDate]`). A validation error that a thrown `errorsString` has written out is told once too, and with its
   field in `validationErrors`.
 - **What keeps the text as it is:** `ec.message`, what a script catches, the log, REST (`/rest`), an agent's screens and
-  tools, a page that shows a refusal in place of its content, and any other field a page's script writes.
+  tools, a screen rendered as JSON (the terminal), CSV or text that shows a refusal in place of its content, and any other field a
+  page's script writes.
 - **What is a code** (`service/optional.rs` `coded_line`): capitals, digits and underscores with an underscore among them, or
   one of a short list of single words (`FAILED`, `FORBIDDEN`, `OVERDUE`), then a colon and words; also with the field it is about
   (`VALUE_INVALID[title]: ...`). `USD: ...`, `SKU: ...` and a database's own codes are not. A new code has an underscore. A text that
