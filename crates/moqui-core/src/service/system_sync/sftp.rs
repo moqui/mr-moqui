@@ -64,6 +64,13 @@ pub(super) fn send(
         ));
         return Ok(BTreeMap::new());
     };
+    // as send#SystemMessageRest: a remote an administrator disabled, or whose endpoint waits for a test, is not reached
+    if field(&remote, "disabled") == "Y" {
+        add_error(format!(
+            "System message {message_id} remote {remote_id} is disabled until a test of it passes, not sending."
+        ));
+        return Ok(BTreeMap::new());
+    }
     if field(&remote, "sendUrl").is_empty() {
         add_error(format!("No sendUrl on SystemMessageRemote {remote_id}, not sending."));
         return Ok(BTreeMap::new());
@@ -122,7 +129,7 @@ pub(super) fn send(
 /// removed is logged by name, stays on the server and is in `failedFileList`, and the poll goes on with the others. A
 /// file is deleted or moved only after its receipt is durable (the receive service committed a message, or answered
 /// that one already holds it); a file whose text a message already holds was received before its cleanup failed, so it
-/// is cleaned up now and not received again.
+/// is cleaned up now and not received again. A remote that is `disabled` is not polled.
 pub(super) fn poll(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -138,6 +145,12 @@ pub(super) fn poll(
         add_error(format!("Could not find SystemMessageRemote with ID {remote_id}"));
         return Ok(BTreeMap::new());
     };
+    if field(&remote, "disabled") == "Y" {
+        add_error(format!(
+            "SystemMessageRemote {remote_id} is disabled until a test of it passes, not polling."
+        ));
+        return Ok(BTreeMap::new());
+    }
     let names = [
         ("systemMessageTypeId", Value::string(&type_id)),
         ("systemMessageRemoteId", Value::string(&remote_id)),

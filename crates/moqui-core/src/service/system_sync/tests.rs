@@ -1734,6 +1734,22 @@ fn a_message_goes_out_by_sftp_and_a_poll_receives_moves_and_skips() {
         "{}",
         errors(&setup.context)
     );
+
+    // a remote an administrator disabled is not reached
+    setup.context.message().clear();
+    crate::service::sync(
+        "update#moqui.service.message.SystemMessageRemote",
+        &params(&[("systemMessageRemoteId", "SftpServer"), ("disabled", "Y")]),
+    )
+    .unwrap();
+    let before = connector.seen.lock().unwrap().len();
+    crate::service::sync("org.moqui.sftp.SftpMessageServices.poll#SystemMessageSftp", &poll).unwrap();
+    assert!(
+        errors(&setup.context).contains("is disabled until a test of it passes"),
+        "{}",
+        errors(&setup.context)
+    );
+    assert_eq!(connector.seen.lock().unwrap().len(), before);
 }
 
 /// A remote system is a machine peer of the sign-in core (plans/archive/Sealed-Secrets.md §3.6): a credential that does not
