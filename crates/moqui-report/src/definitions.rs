@@ -333,6 +333,29 @@ fn references(value: &Json, out: &mut BTreeSet<String>) {
     }
 }
 
+/// Keep the rows that say which definitions `id` names as `refs`.
+fn store_references(facade: &moqui_core::entity::EntityFacade, id: &str, refs: BTreeSet<String>) -> Result<(), Error> {
+    let old = facade.find(REFERENCE)?.eq("definitionId", Value::string(id)).list()?;
+    for row in old.iter() {
+        row.delete(facade)?;
+    }
+    for reference in refs {
+        let mut row = facade.make_value(REFERENCE)?;
+        row.set("definitionId", Value::string(id));
+        row.set("referencedId", Value::String(reference));
+        row.create(facade)?;
+    }
+    Ok(())
+}
+
+/// [`store_references`] of a definition the engine revised ([`engine_revise`]) to name others.
+pub(super) fn engine_references(ec: &ExecutionContext, definition: &Json) -> Result<(), Error> {
+    let _storage = ec.disable_authz();
+    let mut refs = BTreeSet::new();
+    references(&definition["body"], &mut refs);
+    store_references(&entity(ec)?, text(definition, "id", ""), refs)
+}
+
 /// Save a definition read from a synced git file, as the sync's user.
 pub(super) fn save_pulled(ec: &ExecutionContext, definition: &Json, note: &str) -> Result<Json, Error> {
     // A pulled business alert rule that is not already active here notifies nobody until its owner activates it, as a
@@ -514,12 +537,54 @@ pub(super) fn engine_revise(
         row.set("ownerUserId", Value::String(owner));
     }
     row.update(&facade)?;
+    let revised = row_json(&row)?;
+    store_version(&facade, &revised, note, actor)?;
+    Ok(revised)
+}
+
+/// A copy of definition `id` for `owner`, shared with nobody, under an id of its own, which it answers: what the engine makes
+/// when a resource changes hands and its first owner still needs the original.
+pub(super) fn engine_copy(
+    ec: &ExecutionContext,
+    id: &str,
+    owner: &str,
+    note: &str,
+    actor: &str,
+) -> Result<String, Error> {
+    let source = read_unchecked(ec, id)?.ok_or_else(|| fail(format!("report definition {id} does not exist")))?;
+    let copy_id = format!("{}-{}", text(&source, "type", "copy"), moqui_core::entity::uuid_v4()?);
+    let facade = entity(ec)?;
+    let _storage = ec.disable_authz();
+    let mut row = facade.make_value(ENTITY)?;
+    for (name, value) in [
+        ("definitionId", Value::string(&copy_id)),
+        ("definitionType", Value::string(text(&source, "type", ""))),
+        ("title", Value::string(text(&source, "title", id))),
+        ("bodyJson", Value::String(source["body"].to_string())),
+        ("ownerUserId", Value::string(owner)),
+        ("readOnly", Value::string("N")),
+        ("versionNumber", Value::I64(1)),
+    ] {
+        row.set(name, value);
+    }
+    row.create(&facade)?;
+    store_version(&facade, &row_json(&row)?, note, actor)?;
+    Ok(copy_id)
+}
+
+/// The history row of a definition as `definition` holds it.
+fn store_version(
+    facade: &moqui_core::entity::EntityFacade,
+    definition: &Json,
+    note: &str,
+    actor: &str,
+) -> Result<(), Error> {
     let mut history = facade.make_value(VERSION)?;
     let snapshot = json!({"title":definition["title"],"type":definition["type"],"body":definition["body"],
         "userGroupId":definition["userGroupId"]});
     for (name, value) in [
-        ("definitionId", Value::string(id)),
-        ("versionNumber", Value::I64(version)),
+        ("definitionId", Value::string(text(definition, "id", ""))),
+        ("versionNumber", Value::I64(definition["version"].as_i64().unwrap_or(1))),
         ("bodyJson", Value::String(snapshot.to_string())),
         ("comments", Value::string(note)),
         ("createdByUserId", Value::string(actor)),
@@ -527,8 +592,7 @@ pub(super) fn engine_revise(
     ] {
         history.set(name, value);
     }
-    history.create(&facade)?;
-    row_json(&row)
+    history.create(facade)
 }
 
 /// `owned`: a business dataset's own operation (business.rs), which decides its admission; any other save of a business dataset
@@ -735,16 +799,7 @@ fn save_definition_as(ec: &ExecutionContext, definition: &Json, note: &str, owne
         history.set(name, value);
     }
     history.create(&facade)?;
-    let old = facade.find(REFERENCE)?.eq("definitionId", Value::string(id)).list()?;
-    for row in old.iter() {
-        row.delete(&facade)?;
-    }
-    for reference in refs {
-        let mut row = facade.make_value(REFERENCE)?;
-        row.set("definitionId", Value::string(id));
-        row.set("referencedId", Value::String(reference));
-        row.create(&facade)?;
-    }
+    store_references(&facade, id, refs)?;
     let saved = row_json(&row)?;
     drop(storage);
     if business_rule {

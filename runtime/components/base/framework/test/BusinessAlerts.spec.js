@@ -425,6 +425,19 @@ feature("a copy waits for its owner, and a leaving owner's rule is paused and ha
             account.update()
         })
         const paused = call(R + "pause#OwnedAlertRules", {userId: "RDA_NEXT", reason: "Left the company"})
+        // shared items of the leaving owner: a silence both of their rules name, and a mute timing of the one handed on
+        const savedBy = definition => as("rda.next", "save#Definition", {definition}).error || ""
+        const shared = [
+            savedBy({id: "rba-quiet", type: "silence", title: "Quiet", body: {from: "2026-10-26T00:00:00Z", thru: "2026-10-27T00:00:00Z"}}),
+            savedBy({id: "rba-hours", type: "muteTiming", title: "Hours", body: {weekdays: [6], start: "01:00", end: "01:01"}})
+        ].concat(
+            ["rba-rule", "rba-empty"].map(definitionId => {
+                const {definition} = as("rda.next", "get#Definition", {definitionId}).out
+                definition.body.silenceRefs = ["rba-quiet"]
+                if (definitionId === "rba-rule") definition.body.muteTimingRefs = ["rba-hours"]
+                return savedBy(definition)
+            })
+        )
         const transfer = (username, toUserId) => {
             ec.user.internalLoginUser(username)
             try {
@@ -452,6 +465,17 @@ feature("a copy waits for its owner, and a leaving owner's rule is paused and ha
         })
         const transferred = transfer("john.doe", "RDA_EQUAL")
         const handed = body("rba-rule")
+        const ownerOf = definitionId => one("moqui.report.ReportDefinition", {definitionId})?.ownerUserId
+        const silenceId = Array.from(handed.silenceRefs || []).join()
+        const sharedAfter = {
+            saveErrors: shared.join(""),
+            hours: Array.from(handed.muteTimingRefs || []).join() + ":" + ownerOf("rba-hours"),
+            quietOwner: ownerOf("rba-quiet"),
+            otherNames: Array.from(body("rba-empty").silenceRefs).join(),
+            silenceId,
+            silenceOwner: ownerOf(silenceId),
+            sameSilence: JSON.stringify(body(silenceId)) === JSON.stringify(body("rba-quiet"))
+        }
         // the leaving owner's readings are not the new owner's: the rule's state starts again
         const handedStates = states("rba-rule")
         const pending = [
@@ -491,6 +515,7 @@ feature("a copy waits for its owner, and a leaving owner's rule is paused and ha
             withoutPermission: withoutPermission.error || "",
             transferError: transferred.error || "",
             transferred: transferred.out || {},
+            sharedAfter,
             pending,
             handedStates,
             resumeRefused: resumeRefused.error || "",
@@ -511,6 +536,7 @@ feature("a copy waits for its owner, and a leaving owner's rule is paused and ha
         withoutPermission,
         transferError,
         transferred,
+        sharedAfter,
         pending,
         handedStates,
         resumeRefused,
@@ -531,6 +557,14 @@ feature("a copy waits for its owner, and a leaving owner's rule is paused and ha
         transferError == ""
         transferred.transferred == true
         pending == "RDA_EQUAL,true,transfer-pending"
+        // what only this rule named goes with it; what the other rule names too stays its owner's, and the new owner has a copy
+        sharedAfter.saveErrors == ""
+        sharedAfter.hours == "rba-hours:RDA_EQUAL"
+        sharedAfter.quietOwner == "RDA_NEXT"
+        sharedAfter.otherNames == "rba-quiet"
+        sharedAfter.silenceId != "rba-quiet"
+        sharedAfter.silenceOwner == "RDA_EQUAL"
+        sharedAfter.sameSilence
         handedStates == ""
         resumeRefused.includes("RECIPIENT_REFUSED")
         resumed == ""

@@ -622,8 +622,8 @@
         <out-parameters><parameter name="pausedCount" type="Integer"/></out-parameters>
     </service>
     <service verb="transfer" noun="AlertRuleOwner" type="rust" location="moqui_core::report_alert::transfer_alert_rule_owner">
-        <description>Hand one alert rule (definitionId), with the shared silences and mute timings it names that fromUserId
-            owns, to toUserId (the owned-resource transfer): for fromUserId themselves or a holder of REPORT_OWNER_CHANGE.
+        <description>Hand one alert rule (definitionId), with the shared contact points, silences and mute timings it names that
+            fromUserId owns (a copy of one that another rule of theirs names too), to toUserId (the owned-resource transfer): for fromUserId themselves or a holder of REPORT_OWNER_CHANGE.
             Refused unless toUserId is an active internal user who may save definitions, reads the rule's sources and, for a
             group audience, may deliver to a group (NEW_OWNER_REFUSED). The rule stays paused (transfer-pending) until the
             new owner resumes it, which repeats the audience check against the new owner's scope; the caller gains no
