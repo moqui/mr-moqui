@@ -68,6 +68,14 @@ const TRANSITIONS: &str = r#"
         <actions><script>ec.message.addMessage('Marked as read', 'success')</script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="accepted" require-session-token="false">
+        <actions><script>ec.message.addMessage('Marked as read', 'success'); ec.web.response.setStatus(202)</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="empty" require-session-token="false">
+        <actions><script>ec.message.addMessage('Marked as read', 'success'); ec.web.response.setStatus(204)</script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="quiet" require-session-token="false">
         <actions><script>1</script></actions>
         <default-response type="none"/>
@@ -249,6 +257,11 @@ fn a_transition_with_no_response_answers_its_messages_to_a_json_request() {
         json_of(&said),
         json!({"messageInfos": [{"message": "Marked as read", "type": "success"}], "messages": "Marked as read"})
     );
+    // with the status the actions set, and no body where that has none
+    let accepted = posted(&world, &site.page, "/accepted", "application/json");
+    assert_eq!((accepted.status, json_of(&accepted)), (202, json_of(&said)));
+    let empty = posted(&world, &site.page, "/empty", "application/json");
+    assert_eq!((empty.status, empty.body_text().as_str()), (204, ""));
     for (path, accept, body) in [
         ("/said", "text/html", ""),
         ("/quiet", "application/json", ""),

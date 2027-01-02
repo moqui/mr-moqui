@@ -2987,10 +2987,12 @@ fn respond(
                 send_refusal_if_errors();
             }
         } else if json && !web::output_sent() {
-            // what the actions say, in the field the answer with a screen has it; with nothing to say the answer is empty, as Java's
-            if let Some(infos) = message_infos() {
+            // what the actions say, in the field the answer with a screen has it, with the status they set; with nothing to say the
+            // answer is empty, as Java's, and so is one of a status that has no body
+            let status = web::output_status();
+            if let Some(infos) = message_infos().filter(|_| !matches!(status, 204 | 205 | 304)) {
                 let answer = indexmap::IndexMap::from_iter([("messageInfos".to_string(), infos)]);
-                web::send_json_response(Value::Map(answer));
+                web::send_json_with_status(status, Value::Map(answer));
             }
         }
         return Ok(());
