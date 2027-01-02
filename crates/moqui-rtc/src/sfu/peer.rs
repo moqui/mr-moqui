@@ -41,7 +41,7 @@ use crate::voices::ice_name;
 /// A keyframe is asked of a publisher's layer at most this often.
 const KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
 /// Within that interval, the first request of a track a subscriber has just opened is passed on all the same (issue #256),
-/// for a track at most this many in a second: a subscriber that opens tracks over and over gets no more.
+/// for a track this many at once and as many a second after: a subscriber that opens tracks over and over gets no more.
 const OPENING_KEYFRAMES_PER_SECOND: u32 = 4;
 /// The layers are chosen again this often, as new layers are seen.
 const LAYER_INTERVAL: Duration = Duration::from_secs(1);
@@ -1038,8 +1038,9 @@ impl Peer {
             mid: t.mid,
             rid,
             kind: req.kind,
-            // for a relay's track, of the first subscriber behind the link
-            opening: std::mem::take(&mut o.opening),
+            // one that came over a link may be for a track just opened there, which the other node held to its own limit
+            // and which this one cannot tell from others: within the same few a second (OPENING_KEYFRAMES_PER_SECOND)
+            opening: self.relay.is_some() || std::mem::take(&mut o.opening),
         });
     }
 

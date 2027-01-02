@@ -521,25 +521,30 @@ fn a_remote_follow_share_is_private_to_remote_guests_even_with_a_recorder() {
     assert!(net.client("G").video_after("A", net.now - secs(1), screen).is_none());
 }
 
-/// Issue #256 across a link: the first viewer behind it has its track opened just after a keyframe was asked of the
-/// publisher, and is sent one of its own at once.
+/// Issue #256 across a link: each viewer behind it, the first and those after it, has its track opened just after a
+/// keyframe was asked of the publisher, and is sent one of its own at once.
 #[test]
-fn the_first_viewer_behind_a_link_gets_a_keyframe_at_once() {
+fn each_viewer_behind_a_link_gets_a_keyframe_at_once() {
     let mut net = leg_node_net();
     net.join("A", false);
     net.run(secs(1));
-    net.join_leg_node("B", false);
-    let joined = net.now;
-    for _ in 0..60 {
-        // the publisher's limit is used up all the time
-        let now = net.now;
-        net.sfu.request_keyframes(now, ROOM);
-        net.run(Duration::from_millis(10));
+    for viewer in ["B", "C", "D"] {
+        net.join_leg_node(viewer, false);
+        let joined = net.now;
+        for _ in 0..60 {
+            // the publisher's limit is used up all the time
+            let now = net.now;
+            net.sfu.request_keyframes(now, ROOM);
+            net.run(Duration::from_millis(10));
+        }
+        let first = net
+            .client(viewer)
+            .video_after("A", joined, |_| true)
+            .expect("A's video");
+        let waited = first - net.client(viewer).connected_at.expect("connected");
+        assert!(
+            waited <= Duration::from_millis(200),
+            "{viewer} waited {waited:?} for a keyframe"
+        );
     }
-    let first = net.client("B").video_after("A", joined, |_| true).expect("A's video");
-    let waited = first - net.client("B").connected_at.expect("connected");
-    assert!(
-        waited <= Duration::from_millis(200),
-        "B waited {waited:?} for a keyframe"
-    );
 }
