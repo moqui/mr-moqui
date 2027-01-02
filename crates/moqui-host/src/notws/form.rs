@@ -47,6 +47,9 @@ const FRESH: Duration = Duration::from_secs(200);
 const EMPTY_FOR: Duration = Duration::from_secs(45);
 /// The longest a save is waited for.
 const SAVE_FOR: Duration = Duration::from_secs(20);
+/// How often a minute a socket may say that it saved, apart from the rate of its other frames: two a second, for all the
+/// forms its pages have open.
+const SAVES_PER_MINUTE: u32 = 120;
 /// How often a member of the cluster says again who is in its rooms, and how long that holds.
 const SAY_EVERY: Duration = Duration::from_secs(10);
 const HEARD_WITHIN: Duration = Duration::from_secs(30);
@@ -473,10 +476,12 @@ pub(super) fn take_message(factory: &Arc<ExecutionContextFactory>, id: u64, user
     };
     let caps = super::PresenceCaps::of(factory);
     static UPDATES: OnceLock<Mutex<HashMap<u64, Bucket>>> = OnceLock::new();
+    static SAVES: OnceLock<Mutex<HashMap<u64, Bucket>>> = OnceLock::new();
     let may = match kind {
         "join" => super::join_allowed(id, user_id, &caps),
         // what ends something is always taken
-        "leave" | "saved" => true,
+        "leave" => true,
+        "saved" => take(SAVES.get_or_init(Default::default), &id, SAVES_PER_MINUTE),
         _ => take(UPDATES.get_or_init(Default::default), &id, caps.updates_per_minute),
     };
     if !may {
