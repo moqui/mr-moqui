@@ -28,7 +28,8 @@
 //!   at its network for a send (a Twilio Content resource of a rich message, `ChatBridgeDelivery.providerContentId`)
 //!   still named on a delivery whose last attempt was more than [`CONTENT_SWEEP_AGE_MILLIS`] ago (its message's final
 //!   receipt deletes it; this is for one that never came, or a send that never got through). A delivery still pending
-//!   or held by a worker is left. The oldest go first, each through its adapter
+//!   or held by a worker is left. Its content is taken off the delivery first, so one that goes again meanwhile makes its
+//!   own, and put back when it was not deleted. The oldest go first, each through its adapter
 //!   ([`super::ChatBridgeAdapter::delete_content`]); one that fails is logged and counted
 //!   (`providerContentTries`), and after [`CONTENT_TRIES`] it is let go (logged), so one that can never be deleted
 //!   never holds the others up. Then each bridge's own list of ours made before that time
@@ -314,6 +315,35 @@ fn clean_provider_content(
 /// A bridge and the adapter that serves it.
 type Served = (BridgeInfo, Arc<dyn ChatBridgeAdapter>);
 
+/// Take content `content_id` off delivery `delivery_id` before it is deleted: whether it was, which it is only while the
+/// delivery names it, is not pending and no worker holds it. The row is read FOR UPDATE, as the delivery's claim is.
+fn take_content(facade: &EntityFacade, delivery_id: &str, content_id: &str, now: i64) -> Result<bool, LibError> {
+    force_new(facade, DELIVERY, || {
+        let row = facade
+            .find(DELIVERY)?
+            .eq("chatBridgeDeliveryId", Value::string(delivery_id))
+            .use_cache(false)
+            .for_update(true)
+            .disable_authz()
+            .one()?;
+        let Some(mut row) = row else { return Ok(false) };
+        let is_held = row
+            .get("leaseExpireDate")
+            .and_then(crate::user::value_millis)
+            .is_some_and(|until| until > now);
+        if is_held
+            || text_of(&row, "statusId").as_deref() == Some("CdsPending")
+            || text_of(&row, "providerContentId").as_deref() != Some(content_id)
+        {
+            return Ok(false);
+        }
+        row.set("providerContentId", Value::Null);
+        row.set("providerContentTries", Value::Null);
+        row.update(facade)?;
+        Ok(true)
+    })
+}
+
 /// Delete the provider's contents left on deliveries whose last attempt was before `now` less
 /// [`CONTENT_SWEEP_AGE_MILLIS`], then each bridge's own contents of that age that no delivery names (see the module
 /// notes). Each is on its own: one that fails is logged and kept, or let go after [`CONTENT_TRIES`]. Returns (deleted,
@@ -365,6 +395,16 @@ pub fn sweep_contents(factory: &ExecutionContextFactory, facade: &EntityFacade, 
             continue;
         };
         let tries = super::int_of(row, "providerContentTries").unwrap_or(0) + 1;
+        match take_content(facade, &delivery_id, &content_id, now) {
+            Ok(true) => {}
+            // it goes again, or went, since the list was read
+            Ok(false) => continue,
+            Err(error) => {
+                tracing::warn!("delivery {delivery_id}: its content {content_id} was not taken off it: {error}");
+                kept += 1;
+                continue;
+            }
+        }
         let result = match of_bridge(&bridge_id) {
             Some((info, adapter)) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 adapter.delete_content(&info, &content_id)
@@ -372,41 +412,34 @@ pub fn sweep_contents(factory: &ExecutionContextFactory, facade: &EntityFacade, 
             .unwrap_or_else(|_| Err("the adapter failed".to_string())),
             None => Err("the bridge or its adapter is gone".to_string()),
         };
-        let fields = match &result {
-            Ok(()) => {
-                deleted += 1;
-                vec![
-                    ("providerContentId".to_string(), Value::Null),
-                    ("providerContentTries".to_string(), Value::Null),
-                ]
-            }
+        match &result {
+            Ok(()) => deleted += 1,
             Err(error) if tries >= CONTENT_TRIES => {
                 tracing::error!(
                     "chat bridge {bridge_id}: content {content_id} of delivery {delivery_id} was not deleted in \
                      {tries} sweeps and is let go: {error}"
                 );
                 kept += 1;
-                vec![
-                    ("providerContentId".to_string(), Value::Null),
-                    ("providerContentTries".to_string(), Value::Null),
-                ]
             }
             Err(error) => {
                 tracing::warn!("chat bridge {bridge_id}: content {content_id} was not deleted: {error}");
                 kept += 1;
-                vec![("providerContentTries".to_string(), Value::I64(tries))]
+                // back on the delivery for the next sweep, unless it has one of its own by now
+                let put_back = force_new(facade, DELIVERY, || {
+                    facade
+                        .find(DELIVERY)?
+                        .eq("chatBridgeDeliveryId", Value::string(&delivery_id))
+                        .condition(Condition::is_null("providerContentId"))
+                        .disable_authz()
+                        .update_all([
+                            ("providerContentId".to_string(), Value::string(&content_id)),
+                            ("providerContentTries".to_string(), Value::I64(tries)),
+                        ])
+                });
+                if let Err(error) = put_back {
+                    tracing::warn!("delivery {delivery_id}: its content {content_id} was not put back on it: {error}");
+                }
             }
-        };
-        let kept_row = force_new(facade, DELIVERY, || {
-            facade
-                .find(DELIVERY)?
-                .eq("chatBridgeDeliveryId", Value::string(&delivery_id))
-                .eq("providerContentId", Value::string(&content_id))
-                .disable_authz()
-                .update_all(fields)
-        });
-        if let Err(error) = kept_row {
-            tracing::warn!("delivery {delivery_id}: its content {content_id}'s sweep was not kept: {error}");
         }
     }
     // each bridge's own of that age that no delivery names
