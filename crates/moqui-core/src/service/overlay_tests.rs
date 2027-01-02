@@ -196,6 +196,32 @@ fn a_rust_service_the_text_defines_anew_is_refused() {
     assert!(err.message().contains("Rust service"), "{err:?}");
 }
 
+/// A Rust service whose text a buffer leaves as it is runs by its registered definition.
+#[test]
+fn a_rust_service_keeps_its_registered_definition() {
+    let services = |attributes: &str| {
+        format!(
+            r#"<services><service verb="filter" noun="Addresses" type="rust" {attributes}
+                location="moqui_core::service::contacts::filter_contact_addresses"/></services>"#
+        )
+    };
+    let registered = services(r#"outside-effect="resource""#);
+    let root = framework("registered", &[("Contacts.xml", registered.as_str())]);
+    let ctx = context(root.clone());
+    let _entered = ctx.enter();
+    let name = "test.over.Contacts.filter#Addresses";
+    let before = crate::service::define::find(name).unwrap();
+    let overlay = ServiceOverlay::build(&[OverlayFile {
+        location: "component://test/service/test/over/Contacts.xml".into(),
+        path: root.join("service/test/over/Contacts.xml"),
+        text: services(r#"authenticate="false""#),
+    }])
+    .unwrap();
+    with(Arc::new(overlay), || {
+        assert!(Arc::ptr_eq(&before, &crate::service::define::find(name).unwrap()));
+    });
+}
+
 #[test]
 fn a_service_file_that_does_not_parse_is_refused_naming_it() {
     let root = framework("bad", &[]);
