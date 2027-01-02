@@ -46,6 +46,8 @@ pub struct EntityShape {
     /// The json ones: no condition compares one, so a map that has one is refused; it takes their keys
     /// (`customFields.severity`).
     pub json: BTreeSet<String>,
+    /// The date-time ones, which a script reads as the text of their milliseconds.
+    pub times: BTreeSet<String>,
     pub pk: Vec<String>,
 }
 
@@ -71,6 +73,15 @@ impl Entities for moqui_db::model::EntityModel {
             json: fields
                 .iter()
                 .filter(|name| entity.is_json_field(name))
+                .cloned()
+                .collect(),
+            times: fields
+                .iter()
+                .filter(|name| {
+                    entity
+                        .java_type_of(name)
+                        .is_some_and(|java| java.ends_with("Timestamp"))
+                })
                 .cloned()
                 .collect(),
             fields,
@@ -124,17 +135,27 @@ enum Helper {
     Other,
 }
 
-/// The findings of the finds in `text` (`masked` its [`lex::mask`]), and how many finds named an entity the rules could
-/// not resolve. `imported` gives what another file exports by its `component://` location, for the helpers and
+/// What a find or a helper's call in the text answers: a row, or rows, of an entity.
+#[derive(Debug)]
+pub(super) struct Rows {
+    /// Where its expression starts (`ec` of `ec.entity.find(...)...`, `lib` of `lib.one(...)`) and the index after it.
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) entity: EntityShape,
+}
+
+/// The findings of the finds in `text` (`masked` its [`lex::mask`]), the rows they answer, and how many finds named an
+/// entity the rules could not resolve. `imported` gives what another file exports by its `component://` location, for the helpers and
 /// constants a file takes from one (`const {one, F} = ec.resource.script(...)`, `lib.one(...)`).
 pub(super) fn sites<'e>(
     text: &[u8],
     masked: &[u8],
     entities: &dyn Entities,
     imported: &dyn Fn(&str) -> Option<&'e Exports>,
-) -> (Vec<MapFinding>, usize) {
+) -> (Vec<MapFinding>, Vec<Rows>, usize) {
     let facts = Facts::read(text, masked);
     let mut found = Vec::new();
+    let mut rows = Vec::new();
     let mut unresolved = 0;
     let mut at = 0;
     while let Some(&byte) = masked.get(at) {
@@ -204,6 +225,13 @@ pub(super) fn sites<'e>(
         if let Some(&(map_start, _)) = arguments.get(1) {
             given.map(text, map_start, &map_named);
         }
+        if let Some(end) = rows_end(masked, call_end, name != "find") {
+            rows.push(Rows {
+                start: expression_start(masked, start),
+                end,
+                entity: entity.clone(),
+            });
+        }
         let ends = if helper_ends == Ends::Other {
             chain(text, masked, call_end, &mut given, &map_named)
         } else {
@@ -211,7 +239,47 @@ pub(super) fn sites<'e>(
         };
         check(&entity, &given, ends, &mut found);
     }
-    (found, unresolved)
+    (found, rows, unresolved)
+}
+
+/// The index after what answers rows of a find's call that ends at `at`: its `one()` or `list()`, or the call itself when it
+/// answers them (`one(entity, {...})`).
+fn rows_end(masked: &[u8], mut at: usize, answers: bool) -> Option<usize> {
+    if answers {
+        return Some(at);
+    }
+    loop {
+        let (method, open) = member_at(masked, at)?;
+        if masked.get(open) != Some(&b'(') {
+            return None;
+        }
+        at = lex::skip_group(masked, open);
+        if matches!(method, "one" | "list") {
+            return Some(at);
+        }
+    }
+}
+
+/// The member named at `at` (`.name`, `?.name`), and the index of what follows its name.
+pub(super) fn member_at(masked: &[u8], at: usize) -> Option<(&str, usize)> {
+    let dot = lex::skip_trivia(masked, at);
+    let next = match (masked.get(dot)?, masked.get(dot + 1)?) {
+        (b'?', b'.') => dot + 2,
+        (b'.', byte) if *byte != b'.' => dot + 1,
+        _ => return None,
+    };
+    let (name, after) = lex::ident_at(masked, lex::skip_trivia(masked, next))?;
+    Some((name, lex::skip_trivia(masked, after)))
+}
+
+/// Where the dotted name that holds the identifier at `at` starts.
+fn expression_start(masked: &[u8], at: usize) -> usize {
+    masked
+        .get(..at)
+        .unwrap_or_default()
+        .iter()
+        .rposition(|byte| !lex::is_ident_byte(*byte) && *byte != b'.')
+        .map_or(0, |before| before + 1)
 }
 
 /// The name of the object a member call at `dot` is made on (`lib` of `lib.one(`), when it is a plain name.
@@ -230,7 +298,7 @@ fn object_before(masked: &[u8], dot: usize) -> Option<&str> {
 }
 
 /// Whether `word` ends just before `at`, after whitespace, as a whole name.
-fn preceded_by(masked: &[u8], at: usize, word: &[u8]) -> bool {
+pub(super) fn preceded_by(masked: &[u8], at: usize, word: &[u8]) -> bool {
     let end = masked
         .get(..at)
         .unwrap_or_default()
@@ -394,12 +462,12 @@ fn string_sum(text: &[u8], start: usize, end: usize, constant: &dyn Fn(&str) -> 
 /// Names declared in a text, each with where it is declared and where its block ends, so a use sees the nearest
 /// declaration before it whose block holds it.
 #[derive(Debug)]
-struct Scoped<T> {
-    entries: Vec<(String, usize, usize, T)>,
+pub(super) struct Scoped<T> {
+    pub(super) entries: Vec<(String, usize, usize, T)>,
 }
 
 impl<T> Scoped<T> {
-    fn lookup(&self, name: &str, at: usize) -> Option<&T> {
+    pub(super) fn lookup(&self, name: &str, at: usize) -> Option<&T> {
         self.entries
             .iter()
             .filter(|(entry, declared, end, _)| entry == name && *declared < at && at < *end)
@@ -621,7 +689,7 @@ fn script_location(text: &[u8], at: usize) -> Option<String> {
 }
 
 /// For each of `positions`, the index where the block holding it ends (the text's length at the file's level).
-fn block_ends(masked: &[u8], positions: &[usize]) -> BTreeMap<usize, usize> {
+pub(super) fn block_ends(masked: &[u8], positions: &[usize]) -> BTreeMap<usize, usize> {
     let mut sorted: Vec<usize> = positions.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
@@ -658,23 +726,23 @@ fn block_ends(masked: &[u8], positions: &[usize]) -> BTreeMap<usize, usize> {
 
 /// What a declaration binds.
 #[derive(Debug)]
-enum Pattern {
+pub(super) enum Pattern {
     Name(String),
     /// `{a, b: c}`: each local name, with the name it is taken by.
     Destructured(Vec<(String, String)>),
 }
 
 #[derive(Debug)]
-struct Declaration {
-    pattern: Pattern,
+pub(super) struct Declaration {
+    pub(super) pattern: Pattern,
     /// The index of its keyword.
-    at: usize,
+    pub(super) at: usize,
     /// The index of its value.
-    value: usize,
+    pub(super) value: usize,
 }
 
 /// Each `const NAME =` and `const {a, b: c} =` (or `let`, `var`) of the text.
-fn declarations(masked: &[u8]) -> Vec<Declaration> {
+pub(super) fn declarations(masked: &[u8]) -> Vec<Declaration> {
     let mut found = Vec::new();
     for (keyword, at) in lex::identifiers(masked) {
         if !matches!(keyword, "const" | "let" | "var") {
@@ -758,7 +826,7 @@ fn definition_body<'a>(text: &'a [u8], masked: &[u8], at: usize) -> &'a [u8] {
 
 /// The end of an arrow function's expression body from `at`: a `,`, `;` or closing bracket at its depth, or a line end
 /// that the next line does not continue.
-fn statement_end(masked: &[u8], mut at: usize) -> usize {
+pub(super) fn statement_end(masked: &[u8], mut at: usize) -> usize {
     while let Some(&byte) = masked.get(at) {
         match byte {
             b'(' | b'[' | b'{' => at = lex::skip_group(masked, at),
