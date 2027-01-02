@@ -2706,8 +2706,8 @@ Recovery.
 - An Android app that compiles in `android-libs/moqui-report` gives its issue service's public key itself, in its
   manifest or its `IssueReport.Config`: the library has none any more, and without one it sends no reports and says so
   ([The reporter's key](../android-libs/README.md#the-reporters-key)).
-- A new or changed username has no characters that are not seen (a zero width space, a direction mark). An account that has
-  one signs in as before; System › Home counts those accounts, for an administrator to rename.
+- A new or changed username has no characters that are not seen (a zero width space, a direction mark), nor a tab or the end of a
+  line. An account that has one signs in as before; System › Home counts those accounts, for an administrator to rename.
 - A system message remote that is `disabled` is not polled over SFTP either: a job that polls one ends with an error
   until a test of the connection passes or an administrator enables it.
 - On an edge node the first start gives the copies of its paired nodes' mail accounts their new, indexed address

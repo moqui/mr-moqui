@@ -191,7 +191,7 @@ fn a_new_username_has_no_hidden_characters_and_an_existing_one_is_listed() {
     let refused = claim(&facade, "", "ivy\u{200b}").unwrap_err();
     assert!(refused.message().contains("<U+200B>"), "{}", refused.message());
     let persian = "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}";
-    for name in ["ivy", "Ren\u{e9}", "\u{738b}\u{82b3}", persian] {
+    for name in ["ivy", "ivy lane", " ivy\n", "Ren\u{e9}", "\u{738b}\u{82b3}", persian] {
         assert!(claim(&facade, "", name).unwrap().is_some(), "{name}");
     }
     assert!(claim(&facade, "U_GUS", "gu\u{200b}s").is_ok(), "its own name");

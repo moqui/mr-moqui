@@ -168,7 +168,13 @@ pub fn claim(facade: &EntityFacade, user_id: &str, username: &str) -> Result<Opt
     // a name that reads like another with a character in it that draws nothing: a new or changed username has none. The
     // form keeps them, so an account that has such a name still signs in; find#UsernameCollisions lists it
     if hidden_in(username) && !crate::entity::load_feed::seed_load_running() {
-        let shown = moqui_lib::visible::mark(username, &mut moqui_lib::visible::Hidden::default()).into_owned();
+        let shown: String = moqui_lib::visible::mark(username.trim(), &mut moqui_lib::visible::Hidden::default())
+            .chars()
+            .map(|ch| match ch {
+                _ if blank(ch) => format!("<U+{:04X}>", u32::from(ch)),
+                _ => ch.to_string(),
+            })
+            .collect();
         return Err(Error::new(format!(
             "The username {shown} has characters in it that are not seen: choose one without them"
         )));
@@ -200,9 +206,17 @@ pub fn claim(facade: &EntityFacade, user_id: &str, username: &str) -> Result<Opt
 }
 
 /// Whether `username` has a character in it that its reader does not see. Those that the writing of a language needs
-/// between two letters do not count ([`moqui_lib::visible::visible_text`]).
+/// between two letters do not count ([`moqui_lib::visible::visible_text`]), nor does white space at its ends, which the
+/// form has not.
 fn hidden_in(username: &str) -> bool {
-    !username.bytes().all(|byte| matches!(byte, b' '..=b'~')) && moqui_lib::visible::visible_text(username).1 > 0
+    !username.bytes().all(|byte| matches!(byte, b' '..=b'~'))
+        && (username.trim().contains(blank) || moqui_lib::visible::visible_text(username).1 > 0)
+}
+
+/// What a text may have, and [`moqui_lib::visible::visible_text`] so does not count, but a name not, where it reads as a
+/// space or as nothing: a tab, the end of a line, a control character, the blank of Braille.
+fn blank(ch: char) -> bool {
+    ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{2800}')
 }
 
 /// The accounts whose usernames have hidden characters, as the first look of this process found them.
