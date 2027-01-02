@@ -266,3 +266,24 @@ fn the_memory_report_counts_the_spec_runtime() {
     assert_eq!(both.engines, 2);
     assert!(both.reserved_bytes > spec_only.reserved_bytes);
 }
+
+#[test]
+fn a_large_runtime_is_renewed_between_files_and_a_small_one_kept() {
+    clear_context_stack();
+    let define = |name: &str, value: &str| {
+        spec(&format!(
+            "void Object.defineProperty(globalThis, '{name}', {{ value: {value}, configurable: true }})"
+        ));
+    };
+    define("probeSmall", "1");
+    assert!(!super::renew());
+    assert_eq!(spec("typeof probeSmall"), Value::String("number".to_string()));
+    define(
+        "probeLarge",
+        "Array.from({ length: 24 }, (_, i) => Array.from({ length: 128 * 1024 }, (_, j) => i + j / 2))",
+    );
+    assert!(super::renew());
+    // a name that nothing defines reads as null
+    assert_eq!(spec("probeLarge === null && probeSmall === null"), Value::Bool(true));
+    assert!(!super::renew());
+}

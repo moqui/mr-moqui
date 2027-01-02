@@ -115,6 +115,31 @@ pub(crate) fn eval_named_value(source: &str, file_name: &str) -> Result<HostValu
     outcome
 }
 
+/// The reserved bytes past which a spec runtime is dropped between two spec files: a quarter of the cap. An ordinary file
+/// leaves a tenth of it or less reserved.
+fn renew_bytes() -> usize {
+    super::heap::cap_bytes() / 4
+}
+
+/// Before a spec file: a spec runtime that the files before left large is dropped, and the next script starts a new one.
+/// A file's data is let go only as the next one resets the harness, after its prelude has loaded, so a runtime left near
+/// its cap would fail that prelude, and with it every later file of the thread. Not between the scripts of one file,
+/// which share its globals. Whether it was dropped.
+pub(crate) fn renew() -> bool {
+    let Some(engine) = current().filter(|engine| !Active::holds(engine)) else {
+        return false;
+    };
+    let _ = engine.runtime().run_gc();
+    // a runtime that cannot say is not kept
+    let reserved = engine.runtime().memory_report().map(|report| report.reserved_bytes());
+    if reserved.is_ok_and(|reserved| reserved < renew_bytes()) {
+        return false;
+    }
+    tracing::debug!("the quickjs-oxide spec runtime was left large by a spec file; it restarts on the next one");
+    SPEC.with(|spec| *spec.borrow_mut() = None);
+    true
+}
+
 /// Define the global `name` in the thread's spec runtime as an object of the host table's `class` (the harness's
 /// `__moquiTestHost`), writable and configurable, as a spec's globals are.
 pub(crate) fn install_global(name: &str, class: &'static HostClass) -> Result<(), Error> {
