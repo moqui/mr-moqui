@@ -311,3 +311,19 @@ feature("demo data needs no confirmation on an instance that is not production, 
         demoServer == null
     },
 })
+
+// a record rule refuses in a script: its words are for the page, where in the script it was for the log
+feature("Load says why a script refused a record, and not where in the script", {
+    when() {
+        const refused = post("john.doe", "Data/Load/load", { xmlText: `<entity-facade-xml><moqui.resource.wiki.WikiSpace wikiSpaceId="SPEC_DLS_SPACE"
+            description="Spec DLS" allowScriptPages="Y" rootPageLocation="component://tools/wiki"/></entity-facade-xml>` })
+        return { refused, stored: count("moqui.resource.wiki.WikiSpace", "wikiSpaceId", "SPEC_DLS_SPACE") }
+    },
+    then({ refused, stored }) {
+        refused.errors.includes("Nothing was loaded from [XML Text Box]")
+        refused.errors.includes("A space whose script pages run keeps its pages in its own place in the database, not in a repository or another place")
+        !/\n\s/.test(refused.errors)
+        !/\.js|\bat \w+ \(|<eval>|Rust:/.test(refused.errors)
+        stored == 0
+    },
+})
