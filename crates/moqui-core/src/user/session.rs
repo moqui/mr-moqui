@@ -69,17 +69,18 @@ pub(crate) struct AuthzCache {
     pub(crate) check_writes: u64,
     pub(crate) checks: Option<Arc<[Arc<AuthzCheck>]>>,
     pub(crate) tarpit: BTreeMap<String, Arc<[TarpitCheck]>>,
-    /// What the user turned off for agents, set for a run on the drawer or terminal ([`super::withhold`]). It belongs to
-    /// the logged-in user, so a login or logout drops it with the rest of this cache.
+    /// What is withheld from the user here: `turned_off` and the permissions of `floor` together ([`super::withhold`]). It
+    /// belongs to the logged-in user, so a login or logout drops it with the rest of this cache.
     pub(crate) withheld: Option<Arc<Withheld>>,
+    /// What the user turned off for agents, set for a run on the drawer or terminal, kept apart from what the credential
+    /// withholds: it says that an agent is at work, and it stays when `floor` goes.
+    pub(crate) turned_off: Option<Arc<Withheld>>,
     /// What a narrow credential's sign-in withholds (plans/archive/Sealed-Secrets.md §3.6 "Credential scope"): the sealed
     /// permissions its scope does not hold. Every narrowing set later keeps it ([`super::withhold`]), so the async,
     /// queued and agent work the request starts carries it; a login or logout drops it with the rest of this cache.
     pub(crate) floor: Option<Arc<Withheld>>,
     /// The scope of the narrow credential `floor` is of, carried with the request's async, queued and agent work.
     pub(crate) floor_scope: Option<String>,
-    /// The permissions only `floor` added to `withheld`, which a sign-in that proved the password gives back.
-    pub(crate) floor_added: std::collections::BTreeSet<String>,
     /// The user's checks without the narrowing of `withheld`, kept once read: a refusal asks whether the narrowing made
     /// it ([`super::authz`] `refused`).
     pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
@@ -90,27 +91,30 @@ pub(crate) struct AuthzCache {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Narrowing {
     withheld: Option<Arc<Withheld>>,
+    turned_off: Option<Arc<Withheld>>,
     floor: Option<Arc<Withheld>>,
     floor_scope: Option<String>,
-    floor_added: std::collections::BTreeSet<String>,
 }
 
 impl Narrowing {
-    /// The narrowing that withholds `withheld`, by a narrow credential of `floor_scope` when there is one: what
-    /// [`Narrowing::carried`] gave, on the context of the work it was carried with.
-    pub(crate) fn of(withheld: Option<Arc<Withheld>>, floor_scope: Option<String>) -> Self {
-        let floor = floor_scope.as_deref().map(super::withhold::credential_floor);
+    /// The narrowing of a user who turned off `turned_off` for agents, by a narrow credential of `floor_scope` when there
+    /// is one: what [`Narrowing::carried`] gave, on the context of the work it was carried with.
+    pub(crate) fn of(turned_off: Option<Arc<Withheld>>, floor_scope: Option<String>) -> Self {
+        let floor = floor_scope
+            .as_deref()
+            .map(super::withhold::credential_floor)
+            .map(Arc::new);
         Self {
-            withheld,
-            floor: floor.map(Arc::new),
+            withheld: super::withhold::joined(turned_off.as_ref(), floor.as_deref()),
+            turned_off,
+            floor,
             floor_scope,
-            floor_added: std::collections::BTreeSet::new(),
         }
     }
 
-    /// What is withheld, the credential's scope included, and that scope.
+    /// What the user turned off for agents, and the scope of the credential, which gives its floor again.
     pub(crate) fn carried(&self) -> (Option<&Arc<Withheld>>, Option<&str>) {
-        (self.withheld.as_ref(), self.floor_scope.as_deref())
+        (self.turned_off.as_ref(), self.floor_scope.as_deref())
     }
 }
 
@@ -119,9 +123,9 @@ impl AuthzCache {
     fn narrowed(narrowing: Narrowing) -> Self {
         Self {
             withheld: narrowing.withheld,
+            turned_off: narrowing.turned_off,
             floor: narrowing.floor,
             floor_scope: narrowing.floor_scope,
-            floor_added: narrowing.floor_added,
             ..Self::default()
         }
     }
@@ -129,9 +133,9 @@ impl AuthzCache {
     fn narrowing(&self) -> Narrowing {
         Narrowing {
             withheld: self.withheld.clone(),
+            turned_off: self.turned_off.clone(),
             floor: self.floor.clone(),
             floor_scope: self.floor_scope.clone(),
-            floor_added: self.floor_added.clone(),
         }
     }
 

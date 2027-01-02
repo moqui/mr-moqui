@@ -1192,6 +1192,16 @@ fn the_script_reads_whose_agent_is_at_work() {
     assert_eq!(at_work(), Value::Null, "a person");
     super::set_credential_floor("git");
     assert_eq!(at_work(), Value::Null, "a person with an access token");
+    // and so the work their request starts, on a worker's context
+    let carried = crate::service::pool::current_origin().expect("the token's scope goes with it");
+    {
+        let worker = world.context.factory().new_context();
+        let _worker = worker.enter();
+        session::set_user("nobody", "nobody");
+        worker.set_agent_origin(Some(carried));
+        assert!(withheld().is_some_and(|held| held.permissions.contains("CONF_EDIT")));
+        assert_eq!(at_work(), Value::Null, "the work of a person with an access token");
+    }
     set_withheld(Some(perms(&["W_PERM"])));
     assert_eq!(
         at_work(),

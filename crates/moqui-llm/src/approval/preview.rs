@@ -58,7 +58,7 @@ pub(super) type Narrowing = (Option<Arc<Withheld>>, Option<String>);
 /// What narrows the current context.
 pub(super) fn narrowing_here() -> Narrowing {
     use moqui_core::user::withhold;
-    (withhold::withheld(), withhold::floor_scope())
+    (withhold::withheld_for_agents(), withhold::floor_scope())
 }
 
 /// What a preview runs.

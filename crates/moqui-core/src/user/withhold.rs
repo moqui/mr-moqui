@@ -121,23 +121,23 @@ pub(crate) fn narrow_context(context: &ExecutionContext, withheld: Option<Arc<Wi
     session.authz.checks = None;
 }
 
-/// Set `authz`'s narrowing to `withheld` with the permissions of its narrow credential's floor added, so no narrowing
-/// set later widens past what the request's own sign-in holds, and note which permissions only the floor added
-/// ([`drop_credential_floor`] takes those back).
-fn set_floored(authz: &mut super::session::AuthzCache, withheld: Option<Arc<Withheld>>) {
-    let Some(floor) = authz.floor.clone().filter(|floor| !floor.permissions.is_empty()) else {
-        authz.withheld = withheld.filter(|held| !held.is_empty());
-        return;
+/// Set what the user of `authz` turned off for agents to `turned_off`, and what is withheld to that with its narrow
+/// credential's floor, so no narrowing set later widens past what the request's own sign-in holds.
+fn set_floored(authz: &mut super::session::AuthzCache, turned_off: Option<Arc<Withheld>>) {
+    authz.turned_off = turned_off.filter(|held| !held.is_empty());
+    authz.withheld = joined(authz.turned_off.as_ref(), authz.floor.as_deref());
+}
+
+/// What is withheld from a user who turned off `turned_off` for agents and acts by a credential of `floor`; none for
+/// nothing.
+pub(super) fn joined(turned_off: Option<&Arc<Withheld>>, floor: Option<&Withheld>) -> Option<Arc<Withheld>> {
+    let held = turned_off.filter(|held| !held.is_empty());
+    let Some(floor) = floor.filter(|floor| !floor.permissions.is_empty()) else {
+        return held.cloned();
     };
-    let mut merged = withheld.as_deref().cloned().unwrap_or_default();
-    let added: BTreeSet<String> = floor.permissions.difference(&merged.permissions).cloned().collect();
-    if added.is_empty() {
-        authz.withheld = withheld.filter(|held| !held.is_empty());
-        return;
-    }
-    merged.permissions.extend(added.iter().cloned());
-    authz.floor_added.extend(added);
-    authz.withheld = Some(Arc::new(merged));
+    let mut joined = held.map(|held| (**held).clone()).unwrap_or_default();
+    joined.permissions.extend(floor.permissions.iter().cloned());
+    Some(Arc::new(joined))
 }
 
 /// What a sign-in by a narrow credential of `scope` withholds: every sealed permission but the scope's own
@@ -173,8 +173,8 @@ pub(crate) fn apply_credential_floor(context: &ExecutionContext, scope: &str) {
     let mut session = context.session();
     session.authz.floor = Some(floor);
     session.authz.floor_scope = Some(scope.to_string());
-    let withheld = session.authz.withheld.take();
-    set_floored(&mut session.authz, withheld);
+    let turned_off = session.authz.turned_off.take();
+    set_floored(&mut session.authz, turned_off);
     session.authz.checks = None;
 }
 
@@ -210,21 +210,25 @@ pub(crate) fn drop_credential_floor() {
         if session.authz.floor.is_none() {
             return;
         }
-        let added = std::mem::take(&mut session.authz.floor_added);
         session.authz.floor = None;
         session.authz.floor_scope = None;
-        if let Some(withheld) = session.authz.withheld.take() {
-            let mut kept = (*withheld).clone();
-            kept.permissions.retain(|permission| !added.contains(permission));
-            session.authz.withheld = (!kept.is_empty()).then(|| Arc::new(kept));
-        }
+        let turned_off = session.authz.turned_off.take();
+        set_floored(&mut session.authz, turned_off);
         session.authz.checks = None;
     });
 }
 
-/// The narrowing [`set_withheld`] put on this context's session, if any.
+/// What is withheld from this context's session, if anything: what [`set_withheld`] put on it, and what its narrow
+/// credential withholds.
 pub fn withheld() -> Option<Arc<Withheld>> {
     with_session(|session| session.authz.withheld.clone())
+}
+
+/// What [`set_withheld`] put on this context's session, if anything, without what its narrow credential withholds: what
+/// work carries to another context beside the [`floor_scope`], which withholds the rest there again. So the credential's
+/// part is never taken there for what the user turned off ([`agent_at_work`]).
+pub fn withheld_for_agents() -> Option<Arc<Withheld>> {
+    with_session(|session| session.authz.turned_off.clone())
 }
 
 /// Whose agent's work this context does: the id of the agent of its run ([`ExecutionContext::agent_origin`]), or `_NA_`
@@ -236,23 +240,13 @@ pub fn agent_at_work() -> Option<String> {
     if let Some(origin) = ExecutionContext::with_current(ExecutionContext::agent_origin).flatten() {
         return Some(origin.agent_id);
     }
-    let withheld = withheld()?;
-    let floor = with_session(|session| session.authz.floor.clone());
-    let by_credential = |permission: &String| {
-        floor
-            .as_ref()
-            .is_some_and(|floor| floor.permissions.contains(permission))
-    };
-    let turned_off = !withheld.artifact_groups.is_empty()
-        || !withheld.tools.is_empty()
-        || !withheld.permissions.iter().all(by_credential);
-    turned_off.then(|| "_NA_".to_string())
+    withheld_for_agents().map(|_| "_NA_".to_string())
 }
 
 /// [`set_withheld`] until the guard drops, which puts back the narrowing the session had (on the same context, even
 /// when another is current then). `None` lifts the narrowing for the scope.
 pub fn scoped_withheld(withheld: Option<Arc<Withheld>>) -> WithheldGuard {
-    let previous = self::withheld();
+    let previous = withheld_for_agents();
     set_withheld(withheld);
     let context = ExecutionContext::with_current(ExecutionContext::handle);
     let depth = context

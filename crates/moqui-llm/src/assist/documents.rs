@@ -267,7 +267,7 @@ fn citation(caller: &Caller, id: &str, reference: &str, preview: bool) -> Result
     }
     let username = narrow::username_of(facade, &caller.user_id).map_err(|_| MISSING)?;
     let mut withheld = narrow::for_run(&run).map_err(|_| MISSING)?;
-    if let Some(current) = withhold::withheld() {
+    if let Some(current) = withhold::withheld_for_agents() {
         let joined = std::sync::Arc::make_mut(withheld.get_or_insert_with(Default::default));
         joined.permissions.extend(current.permissions.iter().cloned());
         joined.artifact_groups.extend(current.artifact_groups.iter().cloned());

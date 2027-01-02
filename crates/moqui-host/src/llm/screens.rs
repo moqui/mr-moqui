@@ -89,7 +89,7 @@ impl AgentLink {
     /// request, sets the conversation's narrowing after this.
     fn gate(&self, agent_id: &str, run_id: Option<&str>, gate: TransitionGate) {
         self.link.set_narrowing(
-            moqui_core::user::withhold::withheld(),
+            moqui_core::user::withhold::withheld_for_agents(),
             moqui_core::user::withhold::floor_scope(),
         );
         let origin = RenderOrigin::Agent {

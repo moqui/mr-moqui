@@ -463,7 +463,7 @@ impl CallJob {
 /// The context's narrowing (user/withhold.rs) goes with it, so the work is narrowed as the context is: in the origin,
 /// or in an origin of its own ([`crate::context::AgentOrigin::narrowing_only`]) when the context works for no agent run.
 pub(crate) fn current_origin() -> Option<crate::context::AgentOrigin> {
-    let withheld = crate::user::withhold::withheld();
+    let withheld = crate::user::withhold::withheld_for_agents();
     let floor_scope = crate::user::withhold::floor_scope();
     match ExecutionContext::with_current(|ec| ec.carried_origin()).flatten() {
         Some(origin) => Some(crate::context::AgentOrigin {
