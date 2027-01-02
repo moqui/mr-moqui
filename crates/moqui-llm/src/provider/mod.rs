@@ -81,6 +81,9 @@ pub(crate) const MAX_ERROR_BODY: usize = 1024 * 1024;
 /// The largest whole JSON body read, when a server answers without streaming.
 pub(crate) const MAX_JSON_BODY: usize = 16 * 1024 * 1024;
 
+/// The most bytes read of one attempt's stream, events and their framing together: far more than a model's longest output.
+const MAX_STREAM: usize = 64 * 1024 * 1024;
+
 /// The limit of a call that has no deadline: the pump's idle limit ends a silent one long before.
 const DEFAULT_CALL_LIMIT: Duration = Duration::from_secs(30 * 60);
 
@@ -1780,7 +1783,16 @@ fn exchange(
             let mut finished = false;
             let mut failure: Option<ProviderError> = None;
             let cancel = options.cancel.clone();
+            let mut read = 0_usize;
             let end = stream.pump(&limits, &cancel, |bytes| {
+                read = read.saturating_add(bytes.len());
+                if read > MAX_STREAM {
+                    failure = Some(ProviderError::new(
+                        ErrorClass::Server,
+                        format!("the model's stream is over {} MiB", MAX_STREAM / (1024 * 1024)),
+                    ));
+                    return false;
+                }
                 let frames = match parser.push(bytes) {
                     Ok(frames) => frames,
                     Err(message) => {
