@@ -92,7 +92,7 @@ a JSON answer has the codes in a field of its own, `reasonCodes`: a list with ea
 (`web/refusal_codes.rs`).
 
 A refusal that names the field it is about (`VALUE_INVALID[title]: Write a title`) is shown at that field of the form that was sent,
-in the browser. Its words are a line of `errors` as any refusal's are, and `fieldRefusals` has them again with the field:
+in the browser and in the terminal. Its words are a line of `errors` as any refusal's are, and `fieldRefusals` has them again with the field:
 `[{field: 'title', message: 'Write a title'}]`. The browser shows it once: at the field where the form shows errors at one of that name, else
 with the other messages (a hidden field, one that another field's value hides, a single checkbox, a formatted text in the plain editor,
 a name that the form does not have). In the html mode, where the form goes to the next page, it is one of `ec.web.savedValidationErrors`.

@@ -3379,7 +3379,7 @@ level at the path itself (no walk down the default subscreens), which is how the
 
 - **The envelope.** `{v: 1, screen: {path, pathList, pathTitles, title, renderModes, standalone}, parameters, messages: {info, errors,
   validationErrors: [{form, field, message}]}, focus, c}`, and for a session that watches the screen for changes `ago`, the words for a time ago where they are not the English ones. `pathTitles` is each name's menu title (the name itself where there is none); `parameters` are the request's, credential names stripped; `messages` the flash of
-  the last transition; `focus` the first `focus-field` as `form.field`; `c` the level's nodes. A client refuses a `v` it does not know.
+  the last transition (the terminal adds `field_refusals` to what a transition answered it, from `fieldRefusals`); `focus` the first `focus-field` outside a dialog as `form.field` (a dialog's form has its own as `focusField`); `c` the level's nodes. A client refuses a `v` it does not know.
 - **Nodes** carry `t` and an `id`. Ids are stable across renders and unique in the document: an element's own id or name, else its element
   path, with `~2`, `~3` for a repeat (an iterated section, a section included twice). Structure: `section`, `container` (`row` when its style has the `row` class: the widgets of its sections flow on its line), `box` (`title`, `type`,
   `initial` open or closed for a collapsible box; a `region` named `toolbar` first in `c`), `row` and `col` (`xs` to `lg` spans), `panel`
