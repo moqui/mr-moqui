@@ -1024,7 +1024,7 @@ pub(crate) fn secret_parameter_name(name: &str) -> bool {
     SECRET_PARAMETER_ENDINGS.iter().any(|ending| name.ends_with(ending))
 }
 
-/// Refuse a stored call whose parameters give a value under a secret's name ([`secret_parameter_name`]): it would be
+/// Refuse a stored call whose parameters give a value under a secret's name, at any depth ([`secret_named`]): it would be
 /// kept in the database in clear, in `ServiceJobRun.parameters` or a queued job's parameter rows. An empty one is let
 /// through.
 fn refuse_secret_named(what: &str, parameters: &BTreeMap<String, Value>) -> Result<(), Error> {
@@ -1037,19 +1037,35 @@ fn refuse_secret_named(what: &str, parameters: &BTreeMap<String, Value>) -> Resu
     }
 }
 
-/// The first of `parameters` that gives a value under a secret's name ([`secret_parameter_name`]).
+/// The first of `parameters` that gives a value under a secret's name ([`secret_parameter_name`]), in the maps and lists
+/// within them too.
 pub(super) fn secret_named(parameters: &BTreeMap<String, Value>) -> Option<&str> {
-    parameters
-        .iter()
-        .find(|(name, value)| {
-            let empty = match value {
-                Value::Null => true,
-                Value::String(text) => text.is_empty(),
-                _ => false,
-            };
-            !empty && secret_parameter_name(name)
-        })
-        .map(|(name, _)| name.as_str())
+    parameters.iter().find_map(|(name, value)| secret_in(name, value))
+}
+
+/// The name under which `value`, given as `name`, holds a secret: its own, or one within it. Within it a flag holds none
+/// (`secret: true` of a field's definition).
+fn secret_in<'a>(name: &'a str, value: &'a Value) -> Option<&'a str> {
+    let empty = match value {
+        Value::Null => true,
+        Value::String(text) => text.is_empty(),
+        _ => false,
+    };
+    if !empty && secret_parameter_name(name) {
+        return Some(name);
+    }
+    secret_within(value)
+}
+
+fn secret_within(value: &Value) -> Option<&str> {
+    match value {
+        Value::Map(map) => map
+            .iter()
+            .filter(|(_, value)| !matches!(value, Value::Bool(_)))
+            .find_map(|(name, value)| secret_in(name, value)),
+        Value::List(items) => items.iter().find_map(secret_within),
+        _ => None,
+    }
 }
 
 /// Store a call the pool queue had no room for, or did not run before it stopped, as a queued job with its caller.

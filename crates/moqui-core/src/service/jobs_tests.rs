@@ -454,6 +454,18 @@ fn a_stored_call_refuses_a_parameter_that_holds_a_secret() {
     parameters.insert("newPassword".to_string(), moqui_lib::object::Value::string("hunter2"));
     let err = super::refuse_secret_named("job x", &parameters).unwrap_err();
     assert!(err.message().contains("newPassword"), "{err}");
+    // and in the maps and lists within them
+    let with = |json: serde_json::Value| {
+        let settings = moqui_lib::json::from_json(&json);
+        super::refuse_secret_named(
+            "job x",
+            &std::collections::BTreeMap::from([("settings".to_string(), settings)]),
+        )
+    };
+    let plain = serde_json::json!({"fieldList": [{"name": "apiKey", "secret": true}], "account": {"password": null}});
+    assert!(with(plain).is_ok(), "the definition of a secret is none");
+    let err = with(serde_json::json!({"accountList": [{"name": "a", "apiKey": "k1"}]})).unwrap_err();
+    assert!(err.message().contains("apiKey"), "{err}");
 }
 
 #[test]
