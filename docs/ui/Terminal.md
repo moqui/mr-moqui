@@ -62,12 +62,16 @@ the `KEYMAP` preference rebinds them; none is one a browser keeps):
 | Ctrl+Shift+X | Close the pane |
 | Ctrl+Shift+Z | Zoom the pane |
 | Ctrl+Shift+Left, Right | The previous and next pane |
+| Ctrl+PgUp, PgDn | The previous and next terminal tab, in the desktop app only |
 | Ctrl+Shift+Up, Down | The previous and next prompt in the scrollback (with the shell integration) |
 | Ctrl+Shift+F | Find |
 | Ctrl+Shift+End | Jump to the end of the output |
 | Ctrl+Shift+C, V | Copy, paste |
 | Ctrl+Shift+G | Leave the terminal: the keys go back to the page |
 | Ctrl+\` | The quick terminal, anywhere |
+
+In the desktop app Ctrl+PgUp and Ctrl+PgDn change the Terminal screen's tabs while it is shown, so its programs do not get
+them, and Ctrl+Shift+Tab and Ctrl+Shift+1 to 9 still change the app's own tab. In a web browser they stay the browser's, for its tabs.
 
 The command palette (Mod+K) has the terminal's actions too: a new command line, apps or shell, the quick terminal,
 Gather terminals, Tile and Cascade.
@@ -121,8 +125,9 @@ account, so `TERMINAL_HOST` goes only to people trusted with it.
   AIDE's Run locally opens a shell in the working tree with `sh <script>` typed into it, the script being a job's steps
   of its `ci.xml` ([Dev-AIDE, group servers](../tools/Dev-AIDE.md#group-servers)).
 - **Environment.** The server's, less every variable that names a property of the Moqui conf, with `TERM`, `COLORTERM`,
-  a UTF-8 locale, `TERM_PROGRAM=mr-moqui`, `MOQUI_TERMINAL_SESSION`, `MOQUI_RUNTIME` and `MOQUI_USER` set. No credential
-  of the Moqui user is in it.
+  a UTF-8 locale, `TERM_PROGRAM=mr-moqui`, `MOQUI_TERMINAL_SESSION` and `MOQUI_USER` set. No credential of the Moqui
+  user is in it. `MOQUI_RUNTIME` is not set, so `moq` and `moqui` work on the checkout they are run in, as in any other
+  terminal; a profile's `env` may name one.
 - **At the prompt.** `sh [profile]` runs a host program on the command line's own stream and the prompt comes back
   when it ends, in the browser and over SSH; `profiles` lists them and `sessions` your sessions. Over SSH, `attach
   <id>` (the id or its start; Tab completes it) makes the SSH window the session's, as a page's would be: the session's

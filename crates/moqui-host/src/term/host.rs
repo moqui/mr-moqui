@@ -289,11 +289,12 @@ pub(crate) fn directory(requested: Option<&str>, profile: &Profile, host_directo
 }
 
 /// What a host session's program runs with (§7.3): the server's environment less the conf's names, with the
-/// terminal's own set and the profile's.
+/// terminal's own set and the profile's. The server's runtime is not named to it: `moq` and `moqui` read `MOQUI_RUNTIME`
+/// before the checkout they are run in, so in another checkout than the server's (any, in the desktop app's terminal)
+/// they would list, load and clean the server's runtime in place of its own.
 pub(crate) struct EnvFor<'a> {
     pub server: Vec<(String, String)>,
     pub session_id: &'a str,
-    pub runtime: &'a Path,
     pub username: &'a str,
     pub profile: &'a Profile,
     /// The session's token and the server's own address on this machine, for `moqui term` inside it
@@ -324,7 +325,6 @@ pub(crate) fn environment(of: &EnvFor<'_>) -> Vec<(String, String)> {
         env!("CARGO_PKG_VERSION").to_string(),
     );
     env.insert("MOQUI_TERMINAL_SESSION".to_string(), of.session_id.to_string());
-    env.insert("MOQUI_RUNTIME".to_string(), of.runtime.to_string_lossy().into_owned());
     env.insert("MOQUI_USER".to_string(), of.username.to_string());
     if let Some((token, url)) = &of.drive {
         env.insert("MOQUI_TERMINAL_TOKEN".to_string(), token.clone());
@@ -546,7 +546,6 @@ impl Launch {
                 std::env::vars().collect()
             },
             session_id,
-            runtime,
             username,
             profile,
             drive: super::token::token(session_id).zip(local_url(factory)),

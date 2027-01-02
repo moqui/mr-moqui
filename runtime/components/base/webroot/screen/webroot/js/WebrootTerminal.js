@@ -29,8 +29,8 @@
  * A link a session writes (OSC 8) opens in a new tab when it is a web link or a path of this site. Text it copies (a
  * mouse drag, OSC 52) goes to the clipboard, or to a dialog to copy by hand where the browser refuses; not in a window
  * that watches, nor from what a window is shown again as it attaches. xterm.js and its
- * addons load on the first session. The keys of the terminal's own actions (Ctrl+Shift chords, moqui.keymap) are
- * passed over by xterm.js, so the shell's keymap gets them.
+ * addons load on the first session. The keys of the terminal's own actions (Ctrl+Shift chords, and what the Terminal
+ * screen binds in moqui.keymap) are passed over by xterm.js, so the shell's keymap gets them.
  *
  * Loaded after MoquiLib.js and before WebrootVue.qvt.js (qapps.xml) for a signed-in user when the server serves the
  * socket; its components go in moqui.qvtComponents.
@@ -586,11 +586,21 @@
         };
     }
 
+    // A key the Terminal screen binds while it is shown, with the user's own keys for its actions (KEYMAP): Ctrl+PgUp and
+    // PgDn in the desktop app. A chord of two keys and a typed letter stay the program's.
+    function isScreenKey(event) {
+        const keymap = moqui.keymap;
+        if (!keymap || !keymap.active) return false;
+        return keymap.active().some((entry) => entry.scope === "terminal" && entry.steps.length === 1 &&
+            !keymap.isTyped(entry.steps[0]) && keymap.matches(entry.steps[0], event));
+    }
+
     // The keys of the terminal's own actions: xterm.js passes them over, and the shell's keymap acts on them. Copy and
     // paste (Ctrl+Shift+C, V) stay the terminal's.
     function isOwnKey(event) {
         // the quick terminal's key (Ctrl+`) shows and hides it from inside it too
         if (event.ctrlKey && !event.altKey && !event.metaKey && event.key === "`") return true;
+        if (isScreenKey(event)) return true;
         if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return false;
         const key = String(event.key || "").toLowerCase();
         return key !== "c" && key !== "v" && key !== "shift" && key !== "control";

@@ -3,7 +3,7 @@
 test("startup sets the session token before mounting and history preserves fragment-only navigation", async () => {
     const config = document.createElement("script");
     config.type = "application/json"; config.id = "moqui-config";
-    config.textContent = JSON.stringify({ sessionToken: "token-before-mount", locale: "en", basePath: "/apps", linkBasePath: "/qapps" });
+    config.textContent = JSON.stringify({ sessionToken: "token-before-mount", locale: "en", basePath: "/apps", linkBasePath: "/qapps", darkMode: true });
     document.body.appendChild(config);
     // The mount waits for the catalog, but a post can already use the page's token.
     let releaseCatalog;
@@ -13,11 +13,13 @@ test("startup sets the session token before mounting and history preserves fragm
     const screenUrl = "/qapps/dev/Artifacts/Refs?artifactId=entity%3AUserAccount&name=User%20Account";
     const vm = { currentLinkUrl: screenUrl, bodyParameters: { draft: "unsaved" },
         setUrl(url, body, done, push) { visits.push({ url, body, done, push }); this.currentLinkUrl = url; } };
-    const app = { use() {}, component() {}, directive() {}, config: { globalProperties: {} }, mount() { mounted = true; return vm; } };
+    let quasarConfig;
+    const app = { use(plugin, options) { quasarConfig = options.config; }, component() {}, directive() {}, config: { globalProperties: {} }, mount() { mounted = true; return vm; } };
     window.Vue = { createApp: (options) => { vm.onPopState = options.methods.onPopState.bind(vm); return app; } };
     window.Quasar = {};
     const started = moqui.qvt.start();
     assert.equal(mounted, false);
+    assert.equal(quasarConfig.dark, true, "the page is dark while the mount waits");
     assert.equal(moqui.sessionToken, "token-before-mount", "a post made before the mount carries the page's token");
     releaseCatalog({ json: {} });
     await started;
@@ -95,5 +97,30 @@ test("startup sets the session token before mounting and history preserves fragm
     } finally {
         history.replaceState(null, "", originalUrl);
         fixture.remove();
+    }
+});
+
+test("the page of a user with dark mode starts dark, until Quasar sets the mode on the body", async () => {
+    const sheet = document.createElement("link");
+    sheet.rel = "stylesheet"; sheet.href = "/css/WebrootVue.qvt.css";
+    const mode = document.createElement("div");
+    mode.id = "m-start-mode"; mode.hidden = true;
+    const kept = document.body.className;
+    document.body.className = "";
+    document.body.style.setProperty("--q-dark-page", "#121212");
+    const color = () => getComputedStyle(document.body).backgroundColor;
+    try {
+        await new Promise((resolve, reject) => { sheet.onload = resolve; sheet.onerror = reject; document.head.appendChild(sheet); });
+        assert.equal(color(), "rgb(244, 246, 248)", "light without it");
+        document.body.appendChild(mode);
+        mode.dataset.dark = "true";
+        assert.equal(color(), "rgb(18, 18, 18)");
+        document.body.className = "body--light";
+        assert.equal(color(), "rgb(244, 246, 248)", "a user who then changes to light mode");
+    } finally {
+        document.body.className = kept;
+        document.body.style.removeProperty("--q-dark-page");
+        mode.remove();
+        sheet.remove();
     }
 });
