@@ -761,6 +761,15 @@ fn chinese_catalog_files_match_the_message_keys() {
         assert!(node.has_name("entity-facade-xml"), "{}", path.display());
         assert_eq!(node.attribute("type").as_deref(), Some("zh"), "{}", path.display());
         for child in node.children() {
+            // one record's own word, where its English word means something else in the rest of the catalog
+            if child.has_name("moqui.basic.LocalizedEntityField") {
+                let of = |name: &str| child.attribute(name).unwrap_or_default();
+                for name in ["entityName", "fieldName", "pkValue", "localized"] {
+                    assert!(!of(name).trim().is_empty(), "{} {name}", path.display());
+                }
+                assert_eq!(of("locale"), "zh", "{}", of("pkValue"));
+                continue;
+            }
             assert!(
                 child.has_name("moqui.basic.LocalizedMessage"),
                 "{} {}",
@@ -806,7 +815,7 @@ fn chinese_catalog_files_match_the_message_keys() {
             );
         }
     }
-    assert_eq!(files, 152, "catalog files {files}");
+    assert_eq!(files, 153, "catalog files {files}");
 
     for original in &es_originals {
         if !seen.contains_key(original) {
