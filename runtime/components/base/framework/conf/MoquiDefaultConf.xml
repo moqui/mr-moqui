@@ -1225,7 +1225,7 @@
             upload-max-files and upload-max-bytes: one upload call; upload-link-max-files and upload-link-max-bytes: through
             a link in all; upload-calls-per-link and upload-calls-per-requester: upload calls in an hour.
             user-zip-max-bytes is no link's: the most the files of a zip hold that a signed-in user makes of a drive's files
-            (download#Zip, export#Drive); more is refused, not cut. -->
+            (download#Zip, export#Drive) or of a record's; more is refused, not cut. -->
         <drive-share folder-zip-max-bytes="1073741824" folder-zip-max-files="20000" folder-zip-builds-per-link="20"
                 folder-zip-downloads-per-requester="30" upload-max-files="20" upload-max-bytes="104857600"
                 upload-link-max-files="1000" upload-link-max-bytes="2147483648" upload-calls-per-link="30"

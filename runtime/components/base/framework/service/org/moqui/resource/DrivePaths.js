@@ -62,7 +62,7 @@ function walkFiles({ children, onFile, onSkipped = null, maxFolders = 20000, max
 }
 
 /**
- * The bytes of the files of a zip a signed-in user asks for (download#Zip, export#Drive), against the most one may hold
+ * The bytes of the files of a zip a signed-in user asks for (download#Zip, export#Drive, an app's own of a record), against the most one may hold
  * (resource-facade/drive-share user-zip-max-bytes): add(size) answers false once they pass it, as full() does then.
  */
 function zipRoom() {
