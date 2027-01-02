@@ -1227,6 +1227,94 @@ fn first_screen_keyframe_reaches_an_audio_only_call_promptly() {
     );
 }
 
+/// Issue #256: a viewer whose track opens just after a keyframe was asked for (for another viewer, or for itself before
+/// its track was open) is sent one of its own at once, not at the next request the limit lets through.
+#[test]
+fn viewers_that_open_a_screen_one_after_the_other_each_get_a_keyframe_at_once() {
+    let mut net = Net::new();
+    for leg in ["A", "B", "C"] {
+        net.join(leg, false);
+        net.client_mut(leg).video_mid = None;
+    }
+    net.run(secs(1));
+    net.hold_offers = Some("C".into());
+    net.screen_of_join = Some("A");
+    net.join("S", false);
+    net.screen_of_join = None;
+    net.sfu.set_screen_stage(ROOM, Some("S"));
+    net.run(Duration::from_millis(150));
+    assert!(net.client("S").connected);
+    // each page says the size it shows as soon as it hears of the track, C before its track is open
+    let asked = net.now;
+    for leg in ["B", "C"] {
+        net.sfu
+            .subscribe(asked, &LegKey::new(ROOM, leg), 1, "S", Some(Layer::Mid))
+            .unwrap();
+    }
+    net.run(Duration::from_millis(100));
+    let opened = net.now;
+    net.answer_held("C");
+    net.run(Duration::from_millis(600));
+    for (leg, since) in [("B", asked), ("C", opened)] {
+        let first = net.client(leg).video_after("S", since, |_| true).expect("the screen");
+        let waited = first - since;
+        assert!(
+            waited <= Duration::from_millis(120),
+            "{leg} waited {waited:?} for a keyframe"
+        );
+    }
+
+    // what a viewer asks for after that stays limited
+    let before = net.client("S").keyframe_requests;
+    for _ in 0..50 {
+        net.ask_keyframe("B", "S");
+        net.run(Duration::from_millis(20));
+    }
+    let asked = net.client("S").keyframe_requests - before;
+    assert!((1..=3).contains(&asked), "{asked} keyframe requests in a second");
+}
+
+/// The same for a publisher in layers, which are known to the SFU at the first frame after the track opened.
+#[test]
+fn a_viewer_that_opens_a_simulcast_track_gets_a_keyframe_at_once() {
+    let mut net = Net::new();
+    net.join("B", false);
+    net.run(secs(1));
+    net.hold_offers = Some("B".into());
+    net.join("A", true);
+    net.run(secs(1));
+    assert!(net.client("A").connected);
+    let now = net.now;
+    net.sfu.request_keyframes(now, ROOM);
+    net.run(Duration::from_millis(100));
+    let opened = net.now;
+    net.answer_held("B");
+    net.run(secs(1));
+    let first = net.client("B").video_after("A", opened, |_| true).expect("A's video");
+    let waited = first - opened;
+    assert!(
+        waited <= Duration::from_millis(120),
+        "B waited {waited:?} for a keyframe"
+    );
+}
+
+/// A viewer that joins again and again, its tracks opening each time, has a publisher asked for a few keyframes a second
+/// and no more.
+#[test]
+fn a_viewer_that_opens_its_tracks_over_and_over_does_not_get_a_keyframe_each_time() {
+    let mut net = Net::new();
+    net.join("A", false);
+    net.join("B", false);
+    net.run(secs(1));
+    let before = net.client("A").keyframe_requests;
+    for _ in 0..50 {
+        net.rejoin("B");
+        net.run(Duration::from_millis(20));
+    }
+    let asked = net.client("A").keyframe_requests - before;
+    assert!((1..=11).contains(&asked), "{asked} keyframe requests in a second");
+}
+
 #[test]
 fn native_screen_bitrate_follows_the_highest_viewer_request() {
     let mut net = Net::new();
