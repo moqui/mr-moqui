@@ -201,7 +201,7 @@ fn token() -> Result<String, String> {
 /// Start `moqui browser-worker` as a child on a loopback port it opens itself, with a token of its own, and dial it;
 /// start it again when it exits. For development: a child runs as this node's user (§2.2).
 fn start_child(factory: &Arc<ExecutionContextFactory>, presenter: &Arc<Presenter>) {
-    if moqui_core::context::conf_env::setting("instance@instance-purpose").trim() == "production" {
+    if moqui_core::context::conf_env::instance_purpose() == "production" {
         tracing::warn!(
             "Assist presenter: the browser worker runs as a child of this node, as its user, with its files in reach; \
              in production run it under a user of its own or in a container (plans/archive/Assist-Presenter.md §2.2)"
