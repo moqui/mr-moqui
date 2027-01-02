@@ -184,10 +184,11 @@ object LocationRules {
 
     /**
      * The notification's text: "Sharing your location with Sam and 2 others until 15:30" for one share; for more, with
-     * the first's audience and the latest end. `until` is the end as the phone shows times.
+     * the first's audience and the latest end. `until` is the end as the phone shows times. The audiences' names are
+     * others' words, so each is shown as the confirmation shows it ([confirmWhom]).
      */
     fun notificationText(audiences: List<String>, until: String): String {
-        val named = audiences.map { it.trim() }.filter { it.isNotEmpty() }
+        val named = audiences.mapNotNull { confirmWhom(it) }
         val whom = when {
             named.isEmpty() -> "the people you chose"
             named.size == 1 -> named[0]

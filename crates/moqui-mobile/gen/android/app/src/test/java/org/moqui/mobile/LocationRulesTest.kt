@@ -152,6 +152,8 @@ class LocationRulesTest {
             LocationRules.notificationText(listOf("Sam", "Pat"), "18:00"))
         assertEquals("Sharing your location with the people you chose until 9:05",
             LocationRules.notificationText(listOf(""), "9:05"))
+        assertEquals("the names as the confirmation shows them", "Sharing your location with Sam (sam) until 9:05",
+            LocationRules.notificationText(listOf("Sam\u202E (sam)\u200B"), "9:05"))
     }
 
     @Test
