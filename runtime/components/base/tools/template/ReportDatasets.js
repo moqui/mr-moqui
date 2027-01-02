@@ -341,8 +341,10 @@ function view(p) {
         totalText: queried.out.totalRelation === "gte" ? "at least " + total : String(total)
     })
 }
+// a cell a spreadsheet would read as a formula is text, a plain number as it is (moqui_lib::string::csv_formula_guarded)
 function csvCell(value) {
-    const cell = value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value)
+    let cell = value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value)
+    if (/^[\t\r\0]/.test(cell) || (/^\s*[=+\-@]/.test(cell) && !/^\s*[+-]?[\d,]*\.?\d+$/.test(cell))) cell = "'" + cell
     return /[",\n\r]/.test(cell) ? '"' + cell.replace(/"/g, '""') + '"' : cell
 }
 // The export of the rows the viewer reads: through query#Documents with the dataset's row filter, to the cap, as CSV or
