@@ -437,6 +437,8 @@ pub struct Session {
     terminal_rows: u16,
     /// The lines an approval's box had room for when it was drawn last, and those it has.
     pub(crate) confirm_room: ConfirmRoom,
+    /// The pages that PgDn (PgUp, less than 0) asked the open dialog to move by, which the view takes: it knows its rows.
+    dialog_pages: isize,
     /// When Enter was last pressed on an approval or a worker's answer, or to open one, with no other key since: one that
     /// is held decides nothing.
     decision_enter: Option<Instant>,
@@ -577,6 +579,7 @@ impl Session {
             columns: 0,
             terminal_rows: 0,
             confirm_room: ConfirmRoom::default(),
+            dialog_pages: 0,
             decision_enter: None,
             extras: Vec::new(),
             tray_tab: 0,
@@ -1903,6 +1906,8 @@ impl Session {
             Action::Info => self.overlays.push(Overlay::Info),
             Action::Prompt => self.prompt(),
             Action::Refresh => self.refresh(),
+            Action::PagePrev if self.pages_dialog() => self.dialog_pages -= 1,
+            Action::PageNext if self.pages_dialog() => self.dialog_pages += 1,
             Action::PagePrev => self.turn_page(-1),
             Action::PageNext => {
                 // A wizard with no list to page: PgDn is Next.

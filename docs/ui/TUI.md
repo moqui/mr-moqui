@@ -501,6 +501,10 @@ each section starts its own line.
 Leaving a changed form (a link, Back, Ctrl+Q) asks: Stay, Discard or Save. A button or link with a `confirmation` asks
 No or Yes, starting at No.
 
+A dialog with more rows than the screen has room for scrolls with its focus, and by PgUp, PgDn (where no list in it has more pages) and the
+wheel; `▲` and `▼` on its frame say there is more above or below. It starts at the `focus-field` of its first form that has one,
+else at its first item.
+
 A form in a dialog closes the dialog when it saves, and the screen loads again or goes where the answer says. A dialog
 with `keep-open` (plans/archive/MR-Upgrade-Framework.md F7), for a run of entries, stays: the form's fields go back to their
 first values but those named in `keep-values` (a party, a date), the form's `focus-field` (else its first field) takes
@@ -612,7 +616,7 @@ browser terminal) until the user turns it off with Alt+P, which is kept as the `
   drop-down list, a menu, the palette, a confirm or the login dialog is open, a click elsewhere does nothing, and a
   click beside a dialog does not close it, so no edits are lost to a stray click.
 - **The wheel** scrolls the screen three rows, until the next key or click; over a text area it scrolls the text, and
-  over an open list or menu it moves the highlight. It never turns a list's page (PgDn does).
+  over an open list or menu it moves the highlight. With a dialog open it scrolls the dialog. It never turns a list's page (PgDn does).
 - **Drag to copy.** A drag selects the screen's text in reading order, or a rectangle with Alt held (a column of a
   list); a double click on plain text takes a word, a triple click the row. On release the text goes to the clipboard
   by OSC 52 (up to 64 KiB) and the message line says how many characters. kitty, WezTerm, Alacritty, foot, Windows

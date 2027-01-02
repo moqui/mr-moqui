@@ -66,6 +66,8 @@ pub struct AppView<L: ScreenLink = FakeLink> {
     pointer: Pointer,
     /// The wheel moved the canvas: it stays there until a key or a click.
     free_scroll: Cell<bool>,
+    /// How far the open dialogs are scrolled.
+    dialogs: RefCell<overlays::Scrolls>,
     reading: RefCell<draw::Reading>,
 }
 
@@ -139,6 +141,7 @@ impl<L: ScreenLink> AppView<L> {
             frame: RefCell::new(Vec::new()),
             pointer: Pointer::default(),
             free_scroll: Cell::new(false),
+            dialogs: RefCell::default(),
             reading: RefCell::default(),
         }
     }
@@ -185,6 +188,7 @@ impl<L: ScreenLink> AppView<L> {
     pub fn on_key(&mut self, press: &KeyPress) -> bool {
         self.pointer_off();
         let quit = self.session.press(press, &self.link);
+        self.page_dialog();
         self.sync_shell();
         quit
     }
@@ -193,7 +197,17 @@ impl<L: ScreenLink> AppView<L> {
     /// the key. Returns true when the client should end.
     pub fn key(&mut self, press: &KeyPress) -> bool {
         self.pointer_off();
-        self.session.on_key(press)
+        let quit = self.session.on_key(press);
+        self.page_dialog();
+        quit
+    }
+
+    /// The pages of the dialog that the last key or click asked for.
+    fn page_dialog(&mut self) {
+        let pages = self.session.take_dialog_pages();
+        if pages != 0 && self.dialogs.borrow_mut().page(pages) {
+            self.free_scroll.set(true);
+        }
     }
 
     fn pointer_off(&mut self) {
@@ -237,7 +251,9 @@ impl<L: ScreenLink> AppView<L> {
                     }
                 }
                 self.free_scroll.set(true);
-                self.scroll.set(self.scroll.get().saturating_add_signed(rows));
+                if !self.dialogs.borrow_mut().scroll(rows) {
+                    self.scroll.set(self.scroll.get().saturating_add_signed(rows));
+                }
                 true
             }
             MouseKind::Press => {
@@ -285,6 +301,7 @@ impl<L: ScreenLink> AppView<L> {
                     (Some(pressed), Some(released)) if pressed == released => {
                         self.free_scroll.set(false);
                         self.session.click(&released, count);
+                        self.page_dialog();
                         true
                     }
                     // Text that is no target: a double click selects the word and copies it, a triple the row.
@@ -429,6 +446,7 @@ impl<L: ScreenLink> View for AppView<L> {
             draw::Kept {
                 scroll: &self.scroll,
                 free_scroll: &self.free_scroll,
+                dialogs: &self.dialogs,
                 reading: &self.reading,
                 hits: &mut hits,
             },

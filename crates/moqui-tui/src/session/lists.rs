@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::Session;
+use super::{Overlay, Session};
 use crate::forms::FocusKind;
 use crate::keys::{Key, KeyPress, KeyScheme};
 use crate::layout::PAGE_ROWS;
@@ -184,6 +184,20 @@ impl Session {
 
     pub(super) fn has_paged_list(&self) -> bool {
         self.index.lists.values().any(|list| page_count_of(list) > 1)
+    }
+
+    /// Whether PgUp and PgDn scroll the open dialog: one is, with no list of more pages in it.
+    pub(super) fn pages_dialog(&self) -> bool {
+        let is_open = matches!(
+            self.overlays.last(),
+            Some(Overlay::Dialog(_) | Overlay::Find(_) | Overlay::Row(..))
+        );
+        is_open && self.target_list().is_none_or(|list| self.page_count(&list) <= 1)
+    }
+
+    /// The pages that the open dialog is to move by since this was last called: the view scrolls it, as it knows its rows.
+    pub fn take_dialog_pages(&mut self) -> isize {
+        std::mem::take(&mut self.dialog_pages)
     }
 
     pub(super) fn turn_page(&mut self, delta: isize) {
