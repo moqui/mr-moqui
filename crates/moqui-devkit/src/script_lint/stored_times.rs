@@ -169,7 +169,23 @@ fn bindings(masked: &[u8], rows: &[Rows]) -> Scoped<Bound> {
                     );
                 }
             }
-            _ => {}
+            "if" | "for" | "while" | "switch" | "with" => {}
+            // a method of an object or a class, and a catch
+            name => {
+                let open = lex::skip_trivia(masked, at + name.len());
+                let body = match masked.get(open) {
+                    Some(b'(') => lex::skip_trivia(masked, lex::skip_group(masked, open)),
+                    _ => continue,
+                };
+                if masked.get(body) == Some(&b'{') {
+                    let end = lex::skip_group(masked, body);
+                    entries.extend(
+                        parameters(masked, open)
+                            .into_iter()
+                            .map(|name| (name, open, end, Bound::Other)),
+                    );
+                }
+            }
         }
     }
     for (at, pair) in masked.windows(2).enumerate() {
@@ -177,7 +193,30 @@ fn bindings(masked: &[u8], rows: &[Rows]) -> Scoped<Bound> {
             entries.extend(arrow_parameters(masked, rows, at));
         }
     }
+    let assigned: Vec<Entry> = lex::identifiers(masked)
+        .filter(|(name, at)| is_assigned(masked, name, *at))
+        .filter_map(|(name, at)| {
+            // from there to the end of the name's own scope
+            let scopes = entries
+                .iter()
+                .filter(|(entry, from, end, _)| entry == name && *from < at && at < *end);
+            let (_, _, end, _) = scopes.max_by_key(|(_, from, _, _)| *from)?;
+            Some((name.to_string(), at, *end, Bound::Other))
+        })
+        .collect();
+    entries.extend(assigned);
     Scoped { entries }
+}
+
+/// Whether the name at `at` is given another value there (`rows = ...`), not where it is declared.
+fn is_assigned(masked: &[u8], name: &str, at: usize) -> bool {
+    let equals = lex::skip_trivia(masked, at + name.len());
+    masked.get(equals) == Some(&b'=')
+        && !matches!(masked.get(equals + 1), Some(b'=' | b'>'))
+        && before(masked, at).is_none_or(|last| masked[last] != b'.')
+        && !["const", "let", "var"]
+            .iter()
+            .any(|keyword| find_maps::preceded_by(masked, at, keyword.as_bytes()))
 }
 
 type Entry = (String, usize, usize, Bound);

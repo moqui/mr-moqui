@@ -94,6 +94,15 @@ const party = member.party
 new Date(party.fromDate)
 const draft = one("app.Draft", {draftId})
 new Date(draft.fromDate)
+let times = ec.entity.find("app.Member").list()
+new Date(times[0].fromDate)
+times = times.map(one => ({fromDate: ec.user.timestampMillis(one.fromDate)}))
+times.forEach(one => new Date(one.fromDate))
+let first = ec.entity.find("app.Member").one()
+if (first.fromDate == null) first = {fromDate: 5}
+new Date(first.fromDate)
+const shown = {text(member) { return new Date(member.fromDate) }}
+if (member) { new Date(member.fromDate) }
 "#;
     let (findings, _) = lint_text("app/Spec.js", text, Source::Js, &model());
     assert!(findings.iter().all(|one| one.level == Level::Warning), "{findings:?}");
@@ -101,7 +110,7 @@ new Date(draft.fromDate)
         .iter()
         .map(|one| format!("{} {}", one.key.replace("app/Spec.js ", ""), one.line))
         .collect();
-    let expected: Vec<String> = [2, 3, 9, 11, 12, 13, 14]
+    let expected: Vec<String> = [2, 3, 9, 11, 12, 13, 14, 24, 31]
         .iter()
         .map(|line| format!("new-date-of-stored-time app.Member fromDate {line}"))
         .collect();
