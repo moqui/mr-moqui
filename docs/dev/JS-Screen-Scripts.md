@@ -294,6 +294,7 @@ none: the `screen` tool works those. `agent-skill`, `agent-tool` and `agent-tool
   their keys. For a value that the text does not have whole the card says "more than is said above", which is for what the
   user would miss and not for every call. So a preview whose words tell a value in their own way (a record by its title, a
   time by its day) returns `{words, tells}`: the text, and the names of the parameters that it tells in full in this call.
+  Name a yes or no (`notify`) that the text says in words: it never counts as said otherwise.
   Leave out the name of one that was cut, or that the call gives and the text says nothing of. Test an ordinary call with
   [`agentTool`](JS-Testkit.md#agenttool) and `{ untold: true }`: it has none. A preview that returns nothing or an empty
   text is none.

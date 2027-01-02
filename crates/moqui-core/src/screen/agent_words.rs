@@ -51,11 +51,12 @@ impl Words {
         }
     }
 
-    /// Whether the words tell the `value` of the parameter `name` in full: they have each text and number in it, and the
-    /// name of a yes or no; or the preview says that they do.
+    /// Whether the words tell the `value` of the parameter `name` in full: the preview says that they do, or they have each
+    /// text and number in it, and the name of a yes or no within it. A parameter that is itself a yes or no is told only
+    /// where the preview says so: its name among the words does not say which of the two it is.
     #[must_use]
     pub fn tell(&self, name: &str, value: &Json) -> bool {
-        self.tells.iter().any(|told| told == name) || has_all(&self.text, name, value)
+        self.tells.iter().any(|told| told == name) || (!value.is_boolean() && has_all(&self.text, name, value))
     }
 }
 
@@ -163,6 +164,12 @@ mod tests {
         assert!(words.tell("eventId", &json!("100123")));
         assert!(!words.tell("start", &json!("2026-12-17 12:00")));
         assert!(!answer(json!("Moves it")).unwrap().tell("eventId", &json!("100123")));
+        // a yes or no of its own is told where the preview names it
+        let words = answer(json!({"words": "Moves it and will notify all", "tells": ["notify"]})).unwrap();
+        assert!(words.tell("notify", &json!(true)));
+        assert!(!answer(json!("Moves it and will notify all"))
+            .unwrap()
+            .tell("notify", &json!(true)));
         assert_eq!(answer(json!("  ")), Some(Words::default()));
         assert_eq!(answer(json!({"count": 2})), None);
         assert_eq!(answer(Json::Null), None);
