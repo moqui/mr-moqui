@@ -187,6 +187,8 @@ function putBack(row, attemptCount) {
 function run(p) {
   const row = videoOf(p.llmVideoId)
   if (!row || row.statusId !== 'LvdMaking') return {}
+  // the drain runs it as its user, unless their account is closed: it has no place to go then
+  if (row.userId !== ec.user.userId) return fail(row, 'notAllowed', 'The requester is unavailable')
   // not begun: this server has no model or media helper now
   if (!provider().available) return putBack(row, attempts(row) - 1)
   const base = `${WORK}/${row.llmVideoId}`

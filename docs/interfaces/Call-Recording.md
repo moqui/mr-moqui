@@ -139,7 +139,8 @@ Recordings screen offers the files to download.
   helper; when every helper is busy it waits again and the drain tries later. `compose#Recording` reports its
   progress to the row (`note#ExportProgress`) every two seconds. `get#RecordingExports` lists the user's exports with
   their state (pending, running, done, failed), progress and saved file; the Recordings screen polls it while one is
-  being made and offers the saved file's download (`get#ExportFile`, its requester only). A user has one export
+  being made and offers the saved file's download (`get#ExportFile`, its requester only). One whose requester's account
+  was closed while it waited fails, and nothing is made. A user has one export
   waiting or running at a time, of any recording (`exportRunning`). Any failure marks the export failed with its
   reason and removes what it wrote; the hourly `expire#Recordings` fails an export that waited a day or ran past its
   time limit (a server stopped under it, `stale`) and wakes the drain for the exports still waiting.

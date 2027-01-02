@@ -1241,6 +1241,8 @@ function runExport(p) {
   const id = p.callRecordingExportId
   const row = id ? one(EXPORT, { callRecordingExportId: id }) : null
   if (!row || row.statusId !== 'CreRunning') return {}
+  // the drain runs it as its requester, unless their account is closed: nobody would be there to open the file
+  if (row.userId !== ec.user.userId) return exportFailed(id, 'notAllowed', 'The requester is unavailable')
   let planned = null
   try {
     return makeExport(id, row, (location) => { planned = location })
