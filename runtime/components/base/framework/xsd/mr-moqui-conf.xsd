@@ -3544,6 +3544,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="changes-keep-days" type="non-neg-int-expandable" default="30"/>
             <xs:attribute name="edit-window-minutes" type="non-neg-int-expandable" default="1440"/>
             <xs:attribute name="link-previews" type="boolean-expandable" default="true"/>
+            <xs:attribute name="link-previews-per-day" type="non-neg-int-expandable" default="500">
+                <xs:annotation><xs:documentation>The messages and edits of one sender a day whose links are read for
+                    previews; past it a message goes without them. 0 for no limit.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="link-preview-service" type="xs:string"/>
             <xs:attribute name="agent-entry-services" type="xs:string" default="org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"/>
             <xs:attribute name="held-overdue-days" type="non-neg-int-expandable" default="7"/>

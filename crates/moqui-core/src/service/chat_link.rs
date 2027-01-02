@@ -21,9 +21,9 @@
 //!   own too, as nothing is fetched.
 //! - `fetch#LinkPage` reads the head of one page and answers its title, description and site name: with the SSRF guard
 //!   of [`moqui_lib::http::RestClient`] (no internal address, also after a redirect), 5 seconds, the first 512 KB, 3
-//!   redirects to any host, `text/html` only. Text only: no image is read, so a reader's address never reaches a third
-//!   party. The property `chat@link-preview-service` names a service to ask in place of the network (for tests): it gets
-//!   `url` and answers `status`, `contentType` and `body`.
+//!   redirects to any host, each to an address that is itself one to preview, `text/html` only. Text only: no image is
+//!   read, so a reader's address never reaches a third party. The property `chat@link-preview-service` names a service to
+//!   ask in place of the network (for tests): it gets `url` and answers `status`, `contentType` and `body`.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -52,7 +52,11 @@ const MAX_LINKS: usize = 3;
 const MAX_LISTED_LINKS: usize = 50;
 /// The part of a page read for its head.
 const MAX_PAGE_BYTES: u64 = 512 * 1024;
+/// The time for a page, its redirects included.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// The redirects followed from a link to its page.
+#[cfg(feature = "http")]
+const MAX_REDIRECTS: usize = 3;
 const MAX_TITLE: usize = 200;
 const MAX_DESCRIPTION: usize = 300;
 const MAX_SITE_NAME: usize = 80;
@@ -428,8 +432,39 @@ fn ask_service(service: &str, url: &str) -> Result<Page, String> {
     })
 }
 
+/// Where a redirect from `url` to `location` goes, or `None` when that is not previewed: an address that a link itself is
+/// not previewed at ([`extract_urls`]), or http after https.
+#[cfg(feature = "http")]
+fn redirect_target(url: &str, location: &str) -> Option<String> {
+    let target = url::Url::parse(url).ok()?.join(location.trim()).ok()?;
+    if url.starts_with("https://") && target.scheme() != "https" {
+        return None;
+    }
+    previewable(target.as_str())
+}
+
+/// The page at `url`, through at most [`MAX_REDIRECTS`] redirects ([`redirect_target`]).
 #[cfg(feature = "http")]
 fn fetch(url: &str) -> Result<Page, String> {
+    let until = std::time::Instant::now() + TIMEOUT;
+    let mut url = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err("its redirects took too long".to_string());
+        }
+        let (page, location) = fetch_one(&url, left)?;
+        let Some(location) = location.filter(|_| matches!(page.status, 301 | 302 | 303 | 307 | 308)) else {
+            return Ok(page);
+        };
+        url = redirect_target(&url, &location).ok_or("it redirects to an address that is not previewed")?;
+    }
+    Err("too many redirects".to_string())
+}
+
+/// What `url` itself answers within `timeout`, and the address it redirects to.
+#[cfg(feature = "http")]
+fn fetch_one(url: &str, timeout: std::time::Duration) -> Result<(Page, Option<String>), String> {
     crate::entity::fence::check_effect(crate::entity::fence::Effect::RemoteCall, "a link preview")
         .map_err(|err| err.message().to_string())?;
     static CLIENT: OnceLock<moqui_lib::http::RestClient> = OnceLock::new();
@@ -439,13 +474,14 @@ fn fetch(url: &str) -> Result<Page, String> {
             .timeout(TIMEOUT)
             .max_response_bytes(MAX_PAGE_BYTES)
             .truncate_body(true)
-            .redirects(3, true)
+            .redirects(0, false)
     });
     let mut traced = crate::outbound::ClientCall::start("GET", url);
     // A preview URL comes from a chat message and points at any public site, so it gets a span but no
     // `traceparent`: trace ids stay inside the system and the services it is configured to call.
     let request = client
         .get(url)
+        .timeout(timeout)
         .header("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1")
         .header("user-agent", "Mozilla/5.0 (compatible; MoquiLinkPreview/1.0)");
     let response = request.send(false).map_err(|err| {
@@ -453,17 +489,18 @@ fn fetch(url: &str) -> Result<Page, String> {
         err.to_string()
     })?;
     traced.status(response.status());
-    let content_type = response
-        .response_headers()
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
-        .map(|(_, value)| value.clone())
-        .unwrap_or_default();
-    Ok(Page {
+    let header = |wanted: &str| {
+        let mut headers = response.response_headers().iter();
+        headers
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map(|(_, value)| value.clone())
+    };
+    let page = Page {
         status: response.status(),
-        content_type,
+        content_type: header("content-type").unwrap_or_default(),
         bytes: response.bytes().to_vec(),
-    })
+    };
+    Ok((page, header("location")))
 }
 
 #[cfg(not(feature = "http"))]
@@ -475,6 +512,27 @@ fn fetch(_url: &str) -> Result<Page, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A redirect is followed to what is itself a link to preview, and never from https to http.
+    #[cfg(feature = "http")]
+    #[test]
+    fn a_redirect_goes_where_a_link_is_previewed() {
+        let to = |location: &str| redirect_target("https://example.com/a/b", location);
+        assert_eq!(to("/c?d=1").as_deref(), Some("https://example.com/c?d=1"));
+        assert_eq!(to("c").as_deref(), Some("https://example.com/a/c"));
+        assert_eq!(
+            to("https://www.example.org/").as_deref(),
+            Some("https://www.example.org/")
+        );
+        assert_eq!(to("http://example.com/c"), None);
+        assert_eq!(to("https://example.com:8443/c"), None);
+        assert_eq!(to("https://ann@example.com/c"), None);
+        assert_eq!(to("/qapps/Hub"), None);
+        assert_eq!(
+            redirect_target("http://example.com/", "https://example.com/").as_deref(),
+            Some("https://example.com/")
+        );
+    }
 
     #[test]
     fn the_links_to_preview_are_http_on_the_default_port_with_no_user_and_not_our_own() {

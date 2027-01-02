@@ -100,7 +100,9 @@
         Spam, each room on its own; 0 keeps everything.
         attachment-root: where a room's files are kept; attachment-max-bytes, the largest file, and attachment-daily-bytes,
         what one user may send in a day. changes-keep-days: how long a user's change log is kept for a client to read.
-        edit-window-minutes: how long after sending a message may be edited. link-previews false makes none;
+        edit-window-minutes: how long after sending a message may be edited. link-previews false makes none, and
+        link-previews-per-day: the messages and edits of one sender a day whose links are read, past which a message goes
+        without previews (0: no limit);
         link-preview-service: a service that fetches a link's page in place of the server. agent-entry-services: the
         services a message to an agent goes to, comma separated (handle#ChatMessage for an agent of this server,
         deliver#ChatTurn for a remote member, docs/ai/Assist.md "Remote members"). held-overdue-days: a held message due longer is failed
@@ -144,7 +146,7 @@
     <chat server-name="localhost" store-key-secret="CHANGEME" to-device-retention-days="30" device-active-days="90"
             device-auto-expire-days="30" spam-purge-days="0" attachment-root="dbresource://chat"
             attachment-max-bytes="26214400" attachment-daily-bytes="1073741824" changes-keep-days="30"
-            edit-window-minutes="1440" link-previews="true" link-preview-service=""
+            edit-window-minutes="1440" link-previews="true" link-previews-per-day="500" link-preview-service=""
             agent-entry-services="org.moqui.agent.AgentServices.handle#ChatMessage,org.moqui.agent.RemoteAgentServices.deliver#ChatTurn"
             held-overdue-days="7"
             schedule-user-per-run="20" groupme-node-max="50" groupme-self-service="true" imessage-self-service="true" sim-sync="true" sim-send-wait-hours="72"
@@ -600,6 +602,8 @@
         <cache name="moqui.security.hmac.replay" type="distributed" expire-time-live="300" max-elements="10000" value-type="Boolean"/>
         <!-- TURN credentials handed to XMPP apps (XmppServices.get#IceServers), counted by user and hour -->
         <cache name="moqui.xmpp.turn.issued" type="distributed" expire-time-live="3600" max-elements="10000" value-type="Long"/>
+        <!-- the messages with links whose previews were queued (ChatServices.queue#LinkPreviews), counted by sender and day -->
+        <cache name="moqui.chat.link.previews.queued" type="distributed" expire-time-live="86400" max-elements="100000" value-type="Long"/>
         <!-- the numbers a user asked names of (SmsServices.find#PhoneNames), counted by user and hour -->
         <cache name="moqui.sms.names.asked" type="distributed" expire-time-live="3600" max-elements="10000" value-type="Long"/>
         <!-- the people a user asked the encryption default of (ChatKeyServices.get#EncryptionDefault): a slot per person, by

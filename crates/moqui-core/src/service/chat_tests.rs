@@ -2949,6 +2949,14 @@ fn the_links_of_a_message_get_text_previews_after_the_commit() {
     ctx.factory().service_pools().run_pending();
     assert!(maps(one_event(&chat, off).get("linkPreviews")).is_empty());
     assert_eq!(maps(one_event(&chat, on).get("linkPreviews")).len(), 1);
+    // past the messages with links of a sender in a day (one so far) the message goes without previews
+    moqui_lib::env::set_property("moqui_conf__chat__link_previews_per_day", "2");
+    let second = send(&chat, "<p>https://example.com/five</p>");
+    let third = send(&chat, "<p>https://example.com/six</p>");
+    ctx.factory().service_pools().run_pending();
+    moqui_lib::env::clear_property("moqui_conf__chat__link_previews_per_day");
+    assert_eq!(maps(one_event(&chat, second).get("linkPreviews")).len(), 1);
+    assert!(maps(one_event(&chat, third).get("linkPreviews")).is_empty());
     moqui_lib::env::clear_property("moqui_conf__chat__link_preview_service");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3417,7 +3425,11 @@ fn agents_keep_out_of_a_room_with_a_guarded_account() {
         row(
             &facade,
             "moqui.chat.ChatRoomMember",
-            &[("chatRoomId", text("GDHOME")), ("chatActorId", text(member)), ("userId", text(member))],
+            &[
+                ("chatRoomId", text("GDHOME")),
+                ("chatActorId", text(member)),
+                ("userId", text(member)),
+            ],
         );
     }
     login("gdcarol");

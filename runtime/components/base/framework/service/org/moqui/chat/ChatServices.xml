@@ -5593,8 +5593,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="queue" noun="LinkPreviews" allow-remote="false">
         <description>Internal (send#Message, edit#Message): once the transaction commits, fetch the previews of the message's
             links (fetch#LinkPreviews, asynchronously), unless the property chat@link-previews is false, the sender's
-            preference CHAT_LINK_PREVIEWS is N, or the body has no link. Failure tolerant: a fetch that cannot be queued is
-            logged.</description>
+            preference CHAT_LINK_PREVIEWS is N, or the body has no link. Past chat@link-previews-per-day messages and edits
+            with links of one sender in a day (0 for no limit) a message goes without previews. Failure tolerant: a fetch that
+            cannot be queued is logged.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
             <parameter name="eventSeq" type="Integer" required="true"/>
@@ -5610,6 +5611,16 @@ along with this software (see the LICENSE.md file). If not, see
                         .disableAuthz().one()
                 const value = pref ? String(pref.preferenceValue || '').trim() : ''
                 if (value === 'N' || value === 'false') return
+            }
+            // the server asks other people's sites for its senders: at most chat@link-previews-per-day messages a sender a day
+            // (counted on the distributed cache moqui.chat.link.previews.queued by sender and day)
+            const perDay = Number(ec.factory.getConfValue('chat@link-previews-per-day') || 500)
+            if (perDay > 0) {
+                const queued = ec.cache.getCache('moqui.chat.link.previews.queued')
+                const dayKey = (senderUserId || chatRoomId) + ':' + Math.floor(Number(ec.user.nowTimestamp) / 86400000)
+                const count = Number(queued.get(dayKey) || 0)
+                if (count >= perDay) return
+                queued.put(dayKey, count + 1)
             }
             try {
                 ec.service.special().name('org.moqui.chat.ChatServices.fetch#LinkPreviews').parameters({chatRoomId: chatRoomId, eventSeq: eventSeq}).registerOnCommit()
