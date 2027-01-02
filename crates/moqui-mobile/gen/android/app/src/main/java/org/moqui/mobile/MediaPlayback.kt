@@ -32,9 +32,6 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 
 /**
@@ -48,8 +45,6 @@ import java.util.concurrent.Executors
  */
 object MediaPlayback {
     const val TAG = "moqui-media"
-    /** The most bytes of an artwork image. */
-    private const val ARTWORK_MAX = 4 * 1024 * 1024
     /** The longest side of the artwork kept. */
     private const val ARTWORK_SIDE = 512
 
@@ -319,8 +314,7 @@ object MediaPlayback {
         if (url != null && url != s.artworkUrl) {
             s.artworkUrl = url
             s.artwork = null
-            // the server's own comes from Rust, which asks for it with the account's key ([artwork])
-            if (!url.startsWith("/")) loadArtwork(url, currentGeneration)
+            // the picture comes from Rust, which asks the account's server for it with the account's key ([artwork])
         }
         if (action == "start" && !active) {
             stopWhenStarted = false
@@ -343,51 +337,18 @@ object MediaPlayback {
     /** A video plays: the app goes to picture-in-picture when the user leaves it. */
     fun pipWanted(): Boolean = active && state.playing && state.video
 
-    /** The artwork from its https URL (Rust checked it), at most [ARTWORK_MAX] bytes, scaled to [ARTWORK_SIDE]. */
-    private fun loadArtwork(url: String, generation: Long) {
-        loader.execute {
-            val bitmap = try {
-                val connection = URL(url).openConnection() as HttpURLConnection
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 10_000
-                connection.instanceFollowRedirects = false
-                try {
-                    if (connection.responseCode != 200) null else {
-                        val bytes = ByteArrayOutputStream()
-                        connection.inputStream.use { input ->
-                            val buffer = ByteArray(16 * 1024)
-                            while (true) {
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                bytes.write(buffer, 0, n)
-                                if (bytes.size() > ARTWORK_MAX) throw IllegalStateException("artwork too large")
-                            }
-                        }
-                        decode(bytes.toByteArray())
-                    }
-                } finally {
-                    connection.disconnect()
-                }
-            } catch (err: Exception) {
-                Log.i(TAG, "No artwork: ${err.message}")
-                null
-            }
-            show(bitmap, url) { sessionGuard.isCurrent(generation) }
-        }
-    }
-
     /**
      * The picture at [path] of the account's server, which Rust asked for as the app (src/media.rs). It is held in memory
      * and handed to the system as a bitmap: no address of it goes out, and no file of it is written.
      */
     @JvmStatic
     fun artwork(path: String, data: ByteArray) {
-        loader.execute { show(try { decode(data) } catch (err: Exception) { null }, path) { true } }
+        loader.execute { show(try { decode(data) } catch (err: Exception) { null }, path) }
     }
 
-    private fun show(bitmap: Bitmap?, url: String, isCurrent: () -> Boolean) {
+    private fun show(bitmap: Bitmap?, url: String) {
         if (bitmap != null) main.post {
-            if (isCurrent() && state.artworkUrl == url) {
+            if (state.artworkUrl == url) {
                 state.artwork = bitmap
                 service?.refresh()
             }

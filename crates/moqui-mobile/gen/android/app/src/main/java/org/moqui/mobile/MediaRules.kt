@@ -154,7 +154,7 @@ internal class MediaCallPause(private val resumeAfterCall: Boolean = false) {
  * Monotonic session generation guard.
  *
  * Advancing [generation] on session start and invalidating on session stop ensures stale asynchronous callbacks
- * (delayed route-ready notifications, artwork loads, deferred audio focus callbacks) from an earlier generation
+ * (delayed route-ready notifications, deferred audio focus callbacks) from an earlier generation
  * are ignored.
  */
 internal class MediaSessionGuard(initialGeneration: Long = 0L) {

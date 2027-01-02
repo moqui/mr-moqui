@@ -1142,7 +1142,7 @@ A server page has six more members on `moquiDesktop` (`src/bridge.js`), checked 
   `nexttrack`, `previoustrack`). The service stops at `stop()`, when the page goes, or when the app is swiped away.
   - `artworkUrl` is a path of the account's server (`/apps/mediaFile?...&size=960`), for a private picture: the app asks for
     it with the account's key, up to four times while the server is still drawing it (503), and hands the system a bitmap. No public
-    address is needed and no file is written. An `https` URL is fetched with no sign-in, for media of the web.
+    address is needed and no file is written. A picture at any other address is not shown: the phone fetches none for a page.
   - **On the lock screen** what plays is named, with its artwork, unless the phone's owner hides private notification content there (for
     all apps, or for the app's media channel). Then the controls say "Playing" and still work, from when the screen goes off until the phone
     is opened. Android's own media controls show a session as it is, so the session names nothing meanwhile, and a car
@@ -1260,9 +1260,6 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   webroot's requests.
 - SSO is checked to the hand-back's intent and its refusal of an unknown sign-in; a sign-in through a provider waits
   for a server with one.
-- A media notification's artwork is fetched from any https host the page names (`MediaPlayback.kt`), not only the
-  account's media hosts and with no address check. The fetch is blind (the page never reads it) and bounded (4 MiB,
-  10 s, no redirects), but it reaches the phone's network.
 
 ## The default phone app (phone APK)
 
