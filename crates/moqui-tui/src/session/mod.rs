@@ -401,6 +401,8 @@ pub struct Session {
     views: BTreeMap<String, String>,
     /// A list put aside while its board or calendar shows, by list id.
     view_lists: BTreeMap<String, Node>,
+    /// The `row-selection` actions of those lists, by their ids: put aside with them.
+    view_actions: BTreeMap<String, Node>,
     typed_number: String,
     drawer: Option<bool>,
     /// The mouse (Alt+P, `TUI_MOUSE`): None until chosen or read from the shell, and on then. `mouse_told` is the
@@ -553,6 +555,7 @@ impl Session {
             frames_out: Vec::new(),
             views: BTreeMap::new(),
             view_lists: BTreeMap::new(),
+            view_actions: BTreeMap::new(),
             typed_number: String::new(),
             drawer: None,
             mouse: None,

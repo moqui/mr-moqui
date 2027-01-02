@@ -343,62 +343,96 @@ impl Session {
     }
 
     /// Each list with views as its chosen view: the list itself, or the board, calendar, tree or lanes component of its rows. A list
-    /// that shows a view is put aside, and comes back when the list is chosen again.
+    /// that shows a view is put aside, and comes back when the list is chosen again. So are its `row-selection` actions, as no
+    /// row can be selected in a view.
     pub(super) fn apply_views(&mut self) {
-        let stash = &mut self.view_lists;
-        let chosen = &self.views;
+        let mut swap = Swap {
+            chosen: &self.views,
+            lists: &mut self.view_lists,
+            actions: &mut self.view_actions,
+            shown: Vec::new(),
+        };
         for model in self.nav.models_mut() {
-            swap_views(&mut model.c, chosen, stash);
+            swap.nodes(&mut model.c);
         }
     }
 }
 
-/// See [`Session::apply_views`]: a view's component goes back to its list first, then a list becomes the component of
-/// its chosen view.
-fn swap_views(nodes: &mut [Node], chosen: &BTreeMap<String, String>, stash: &mut BTreeMap<String, Node>) {
-    for node in nodes.iter_mut() {
-        if let Node::Component { props, .. } = node {
-            if let Some(list) = props
-                .get("viewOf")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-            {
-                if let Some(kept) = stash.remove(&list) {
-                    *node = kept;
+/// See [`Session::apply_views`].
+struct Swap<'a> {
+    chosen: &'a BTreeMap<String, String>,
+    lists: &'a mut BTreeMap<String, Node>,
+    actions: &'a mut BTreeMap<String, Node>,
+    /// The lists that show a view.
+    shown: Vec<String>,
+}
+
+/// What stands in the place of an action put aside.
+const PUT_ASIDE: &str = "~aside";
+
+impl Swap<'_> {
+    /// A view's component goes back to its list first, then a list becomes the component of its chosen view. Its actions, which
+    /// are after it, go the same way.
+    fn nodes(&mut self, nodes: &mut [Node]) {
+        for node in nodes.iter_mut() {
+            let kept = match node {
+                Node::Component { props, .. } => props
+                    .get("viewOf")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|list| self.lists.remove(list)),
+                Node::Fragment { id, .. } => id
+                    .strip_suffix(PUT_ASIDE)
+                    .and_then(|action| self.actions.remove(action)),
+                _ => None,
+            };
+            if let Some(kept) = kept {
+                *node = kept;
+            }
+            let swap = match node {
+                Node::FormList { list } => self.view_of(list),
+                Node::Form { id, list, .. } | Node::Dialog { id, list, .. } if self.shown.contains(list) => {
+                    Some(Node::Fragment {
+                        id: format!("{id}{PUT_ASIDE}"),
+                        c: Vec::new(),
+                    })
                 }
+                _ => None,
+            };
+            let Some(instead) = swap else {
+                self.nodes(node.children_mut());
+                continue;
+            };
+            let aside = std::mem::replace(node, instead);
+            let id = aside.id().to_string();
+            if matches!(aside, Node::FormList { .. }) {
+                self.shown.push(id.clone());
+                self.lists.insert(id, aside);
+            } else {
+                self.actions.insert(id, aside);
             }
         }
-        let swap = match node {
-            Node::FormList { list } => list.views.as_deref().and_then(|views| {
-                let want = chosen.get(&list.id).map_or(views.chosen.as_str(), String::as_str);
-                let props = match want {
-                    "board" => &views.board,
-                    "calendar" => &views.calendar,
-                    "tree" => &views.tree,
-                    "lanes" => &views.lanes,
-                    _ => return None,
-                };
-                let mut props = props.clone();
-                if let Some(object) = props.as_object_mut() {
-                    object.insert("viewOf".to_string(), serde_json::Value::String(list.id.clone()));
-                }
-                Some(Node::Component {
-                    id: format!("{}~{want}", list.id),
-                    name: want.to_string(),
-                    props,
-                    base: String::new(),
-                })
-            }),
-            _ => None,
+    }
+
+    /// The component of the view chosen for a list; None for the list itself.
+    fn view_of(&self, list: &FormList) -> Option<Node> {
+        let views = list.views.as_deref()?;
+        let want = self.chosen.get(&list.id).map_or(views.chosen.as_str(), String::as_str);
+        let props = match want {
+            "board" => &views.board,
+            "calendar" => &views.calendar,
+            "tree" => &views.tree,
+            "lanes" => &views.lanes,
+            _ => return None,
         };
-        match swap {
-            Some(component) => {
-                let list = std::mem::replace(node, component);
-                if let Node::FormList { list: inner } = &list {
-                    stash.insert(inner.id.clone(), list.clone());
-                }
-            }
-            None => swap_views(node.children_mut(), chosen, stash),
+        let mut props = props.clone();
+        if let Some(object) = props.as_object_mut() {
+            object.insert("viewOf".to_string(), serde_json::Value::String(list.id.clone()));
         }
+        Some(Node::Component {
+            id: format!("{}~{want}", list.id),
+            name: want.to_string(),
+            props,
+            base: String::new(),
+        })
     }
 }

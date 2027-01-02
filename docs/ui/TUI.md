@@ -473,7 +473,8 @@ on open and its moves are not in the terminal yet). The lanes are the steps in o
 fields and a line for each arrow (`→`, or `⇢` for a dotted one, with its label and the step it leads to), but a plain arrow to the
 next step, which is the `↓` after its number. `m` picks a step up, Left and Right choose its lane, Up and Down its place, Enter posts
 the move and Escape leaves it; the highlight stays on the step. A step picked up in a list that is read again without it is put down.
-Its arrows and new steps are changed in the browser. `v` goes to the next view.
+Its arrows and new steps are changed in the browser. `v` goes to the next view. The actions of the
+selected rows (`row-selection`) are there with the list alone, as no row is selected in a view.
 
 A `status-bar` is a row of its stages and a link per transition the user may take, each posting the new status after a
 confirmation; the stages, the current status's text, the links and their confirmations take the bar's `labels` (an
