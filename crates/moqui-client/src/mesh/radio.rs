@@ -434,6 +434,14 @@ fn heard(
         link.note(|heard| heard.server_heard_ms = Some(now_ms()));
         from_server(client, link, &config, &own, server_key, sent_at, text)
     } else if let Some((peer, key)) = config.peer(&prefix) {
+        if peer.encrypted {
+            // as sending leaves it out: nothing in an end-to-end encrypted room comes past its encryption
+            tracing::info!(
+                "Mesh radio of {}: a message from {prefix} is left out, as its room is end-to-end encrypted",
+                link.account
+            );
+            return;
+        }
         // the other app's message carries its reference first (`~<ref> text`); a person's own app's does not
         let (reference, text) = match text.strip_prefix('~').and_then(|rest| rest.split_once(' ')) {
             Some((reference, rest))

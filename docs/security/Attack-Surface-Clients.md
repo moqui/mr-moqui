@@ -189,7 +189,7 @@ local network (`.local`, `.lan`, `.home.arpa`, `.internal`, or one with no dot),
 (`radio::LocalTcp`); the dialog says that anyone on that network can use the radio. What the radio hears is read only
 from the server's radios and the direct rooms' people the server named (`server.features.mesh`), each resolved by its
 key's prefix to one key among those the server named, and stored as text the pages show as text; a line that names a room the radio does not follow
-is dropped. A link is the code the server made over IP, sent from the radio, so a key alone links nothing. The radio
+is dropped, and so is a person's message for a direct room that is end-to-end encrypted. A link is the code the server made over IP, sent from the radio, so a key alone links nothing. The radio
 closes when the account signs out.
 
 The Android app's radio (CM10, `crates/moqui-mobile/src/radio.rs`, `MeshRadio.kt`) is the same moqui-client code on two
