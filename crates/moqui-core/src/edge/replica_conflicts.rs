@@ -62,6 +62,11 @@ impl Owners {
         self.active.iter().filter(|other| *other != node).cloned().collect()
     }
 
+    /// Whether there is more than one owner, so that records are checked at all.
+    fn several(&self) -> bool {
+        self.all_in_one || self.active.len() > 1
+    }
+
     /// Whether a record of `node` can claim anything another owner holds.
     fn checks(&self, node: &str) -> bool {
         self.all_in_one || self.active.iter().any(|other| other != node)
@@ -70,37 +75,48 @@ impl Owners {
 
 /// The owners of the current context's node when it takes links and has more than one owner: an all-in-one node (the
 /// server and its pairings), or a dedicated edge node with several active pairings. `None` otherwise, when nothing is
-/// checked. A list of pairings that cannot be read is logged, and the server alone is checked.
-pub(super) fn owners(facade: &EntityFacade) -> Option<Owners> {
-    let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
-    let mut owners = owners_of(&factory, facade)?;
-    owners.factory = Some(factory);
-    (owners.all_in_one || owners.active.len() > 1).then_some(owners)
+/// checked.
+///
+/// # Errors
+///
+/// As [`owners_of`]: the batch is then refused before anything of it is applied, and its sender sends it again.
+pub(super) fn owners(facade: &EntityFacade) -> Result<Option<Owners>, Error> {
+    let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
+        return Ok(None);
+    };
+    let owners = owners_of(&factory, facade)?;
+    Ok(owners.filter(Owners::several).map(|owners| Owners {
+        factory: Some(factory),
+        ..owners
+    }))
 }
 
 /// The owners on `factory`'s node, `None` on a node that takes no links.
-fn owners_of(factory: &ExecutionContextFactory, facade: &EntityFacade) -> Option<Owners> {
+///
+/// # Errors
+///
+/// The pairings cannot be read, or the copies of a node with several owners have not all their mail addresses: who holds
+/// an item cannot be told.
+fn owners_of(factory: &ExecutionContextFactory, facade: &EntityFacade) -> Result<Option<Owners>, Error> {
     let settings = super::super::settings(factory);
     if !settings.takes_links() {
-        return None;
+        return Ok(None);
     }
-    let active = match claims::active_nodes(facade) {
-        Ok(active) => active,
-        Err(error) => {
-            tracing::error!(
-                "Edge replication: the paired nodes were not read, so other pairings are not checked: {error}"
-            );
-            Vec::new()
-        }
-    };
-    if let Err(error) = claims::index_mail_copies(facade) {
-        tracing::error!("Edge replication: the copies' mail addresses were not indexed, so none is taken: {error}");
-    }
-    Some(Owners {
+    let owners = Owners {
         factory: None,
         all_in_one: settings.all_in_one(),
-        active,
-    })
+        active: claims::active_nodes(facade)
+            .map_err(|error| Error::new("the paired nodes could not be read").with_source(error))?,
+    };
+    if let Err(error) = claims::index_mail_copies(facade) {
+        let error = Error::new("the copies' mail addresses could not be indexed").with_source(error);
+        if owners.several() {
+            return Err(error);
+        }
+        // with one owner nothing is looked up by them yet
+        tracing::error!("Edge replication: {error}");
+    }
+    Ok(Some(owners))
 }
 
 /// A record of a paired node's set not applied for a claim of the server's own item.
@@ -134,8 +150,11 @@ fn conflict_of(row: &EntityValue) -> Conflict {
 }
 
 /// The holder other than `node` of the item a record claims, or `None`: the server's (on an all-in-one node), else
-/// another pairing's ("paired node local-b"). A check that fails is a holder too, logged: the record waits as a
-/// conflict until a check reads.
+/// another pairing's ("paired node local-b").
+///
+/// # Errors
+///
+/// Returns the database's error: whether another holds it cannot be told, so the record is neither applied nor put aside.
 fn held(
     factory: &ExecutionContextFactory,
     owners: &Owners,
@@ -143,33 +162,22 @@ fn held(
     node: &str,
     kind: ClaimKind,
     key: &str,
-) -> Option<String> {
+) -> Result<Option<String>, Error> {
+    let unread = |who: &str, error: Error| {
+        Error::new(format!("whether {who} holds {} {key} could not be read", kind.label())).with_source(error)
+    };
     if owners.all_in_one {
-        match claims::own_claim(factory, facade, kind, key) {
-            Ok(Some(holder)) => return Some(holder),
-            Ok(None) => {}
-            Err(error) => {
-                tracing::error!(
-                    "Edge replication: whether the server holds {} {key} could not be read: {error}",
-                    kind.label()
-                );
-                return Some(format!("the server (the check failed: {error})"));
-            }
+        let own = claims::own_claim(factory, facade, kind, key).map_err(|error| unread("the server", error))?;
+        if own.is_some() {
+            return Ok(own);
         }
     }
     if kind == ClaimKind::ChatBridge {
-        return None;
+        return Ok(None);
     }
-    match claims::claim_among(facade, kind, key, &owners.others(node)) {
-        Ok(holder) => holder.map(|other| format!("paired node {other}")),
-        Err(error) => {
-            tracing::error!(
-                "Edge replication: whether another pairing holds {} {key} could not be read: {error}",
-                kind.label()
-            );
-            Some(format!("another pairing (the check failed: {error})"))
-        }
-    }
+    let other = claims::claim_among(facade, kind, key, &owners.others(node))
+        .map_err(|error| unread("another pairing", error))?;
+    Ok(other.map(|other| format!("paired node {other}")))
 }
 
 fn conflict_find(
@@ -194,7 +202,7 @@ fn conflict_find(
 ///
 /// # Errors
 ///
-/// Returns the database's error writing the rows.
+/// Returns the database's error checking the claim or writing the rows.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn skipped(
     owners: &Owners,
@@ -213,7 +221,7 @@ pub(super) fn skipped(
     });
     let holder = match (&owners.factory, claim.as_ref().filter(|_| owners.checks(node))) {
         (Some(factory), Some((kind, key))) => {
-            held(factory, owners, facade, node, *kind, key).map(|holder| (*kind, key, holder))
+            held(factory, owners, facade, node, *kind, key)?.map(|holder| (*kind, key, holder))
         }
         _ => None,
     };
@@ -339,14 +347,15 @@ pub(super) fn recheck_in(
             kind,
             &conflict.item_key,
         ) {
-            Some(holder) if holder == conflict.owner_text => Ok(false),
-            Some(holder) => {
+            Err(error) => Err(error),
+            Ok(Some(holder)) if holder == conflict.owner_text => Ok(false),
+            Ok(Some(holder)) => {
                 let mut row = row.clone();
                 row.set("ownerText", Value::string(&holder));
                 row.set("lastDate", now.clone());
                 row.update(facade).map(|_| false)
             }
-            None => apply_value(facade, row, &now).map(|()| true),
+            Ok(None) => apply_value(facade, row, &now).map(|()| true),
         };
         match done {
             Ok(true) => {
@@ -410,13 +419,13 @@ fn apply_value(facade: &EntityFacade, conflict: &EntityValue, now: &Value) -> Re
 ///
 /// # Errors
 ///
-/// Returns the transaction's error.
+/// Returns the transaction's error, or that who holds the items cannot be told ([`owners_of`]): nothing is checked then.
 pub fn recheck_conflicts(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
     paired_node_id: Option<&str>,
 ) -> Result<usize, Error> {
-    let Some(owners) = owners_of(factory, facade) else {
+    let Some(owners) = owners_of(factory, facade)? else {
         return Ok(0);
     };
     let applied = transaction(facade, CONFLICT, TransactionAttribute::ForceNew, || {

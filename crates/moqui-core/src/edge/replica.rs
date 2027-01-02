@@ -784,8 +784,8 @@ fn apply_batch_rows(
     caps: Option<&super::EdgeSettings>,
 ) -> Result<Result<BatchAnswer, super::caps::Verdict>, Error> {
     // a record that claims an item the server (on an all-in-one node, §10) or another pairing (Edge-Node2 §4.1)
-    // holds is not applied
-    let owners = conflicts::owners(facade);
+    // holds is not applied; while the owners cannot be read nothing of the batch is, and its sender sends it again
+    let owners = conflicts::owners(facade)?;
     transaction(facade, VALUE, TransactionAttribute::ForceNew, || {
         // the pairing's row first, then the count: no other batch of the pairing between the count and the apply
         if let Some(settings) = caps.filter(|settings| settings.takes_links()) {
