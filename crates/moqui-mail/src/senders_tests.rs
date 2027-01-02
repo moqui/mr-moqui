@@ -402,11 +402,28 @@ fn a_notice_that_could_not_be_mailed_is_kept_without_its_words() {
             .email_message_save(false)
             .send()
             .unwrap();
-        note.email_message_id_by_user_id().get(&user).cloned()
+        // the daily digest takes only a notice whose row names no mail
+        let on_its_row = facade
+            .find(MESSAGE_USER)
+            .unwrap()
+            .eq(
+                "notificationMessageId",
+                Value::string(note.notification_message_id().unwrap()),
+            )
+            .one()
+            .unwrap()
+            .unwrap();
+        assert_eq!(text(&on_its_row, "emailMessageId"), "");
+        assert!(note.email_message_id_by_user_id().is_empty());
+    };
+    let stored = || {
+        let found = facade.find("moqui.basic.email.EmailMessage").unwrap();
+        found.eq("toUserId", Value::string(&user)).list().unwrap()
     };
     {
         let sink = crate::SinkGuard::install();
-        assert_eq!((notify(), sink.sent().len()), (None, 1), "sent, and not stored");
+        notify();
+        assert_eq!((stored().len(), sink.sent().len()), (0, 1), "sent, and not stored");
     }
     // nothing listens there any more
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -417,14 +434,9 @@ fn a_notice_that_could_not_be_mailed_is_kept_without_its_words() {
     server.set("smtpHost", Value::string("127.0.0.1"));
     server.set("smtpPort", Value::string(port.to_string()));
     server.update(&facade).unwrap();
-    let kept = notify().expect("the failed mail is kept");
-    let row = facade
-        .find("moqui.basic.email.EmailMessage")
-        .unwrap()
-        .eq("emailMessageId", Value::string(&kept))
-        .one()
-        .unwrap()
-        .expect("EmailMessage");
+    notify();
+    let kept = stored();
+    let row = kept.iter().next().expect("the failed mail is kept");
     assert_eq!(
         [
             "statusId",
@@ -434,7 +446,7 @@ fn a_notice_that_could_not_be_mailed_is_kept_without_its_words() {
             "emailServerId",
             "emailTemplateId"
         ]
-        .map(|name| text(&row, name)),
+        .map(|name| text(row, name)),
         [
             "ES_READY",
             "retryable",
@@ -444,14 +456,15 @@ fn a_notice_that_could_not_be_mailed_is_kept_without_its_words() {
             "NOTE_MAIL"
         ]
     );
-    assert!(!text(&row, "sendError").is_empty());
+    assert!(!text(row, "sendError").is_empty());
     for name in ["subject", "body", "bodyText"] {
-        assert_eq!(text(&row, name), "", "{name}");
+        assert_eq!(text(row, name), "", "{name}");
     }
     // no mail server set up is no failure
     server.set("smtpHost", Value::string(""));
     server.update(&facade).unwrap();
-    assert_eq!(notify(), None);
+    notify();
+    assert_eq!(stored().len(), 1);
 }
 
 /// The daily digest: one email per user of the unviewed notifications on the topics they get as a digest (the topic's
