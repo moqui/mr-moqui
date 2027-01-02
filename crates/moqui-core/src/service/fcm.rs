@@ -293,8 +293,6 @@ pub(crate) enum Kind {
 
 /// The collapse key of a contacts change: the device's pushes of it collapse into one.
 const CONTACTS_COLLAPSE_KEY: &str = "contactsChanged";
-/// The collapse key of a SIM bridge's sends, before its id: a bridge's pushes collapse into one.
-const SIM_SEND_COLLAPSE_PREFIX: &str = "simSend:";
 
 /// What a push says: what Web Push carries (title, link, topic, tag; never a message's body), and a ring's call.
 #[derive(Debug, Default, Clone)]
@@ -348,8 +346,8 @@ fn data_bytes(data: &serde_json::Map<String, serde_json::Value>) -> usize {
 }
 
 /// The `messages:send` body for the device with `token`: a data message (every value a string), so the app's own code
-/// gets it and shows it, a ring as an incoming call. `kind` is `notification`, `ring` or `ringEnded`. A tag collapses an
-/// earlier push of the same tag that the device has not yet received, so a ring's end replaces a ring not yet given.
+/// gets it and shows it, a ring as an incoming call. `kind` is `notification`, `ring` or `ringEnded`. [`device_message`]
+/// adds what is the device's own.
 pub(crate) fn message(token: &str, notice: &Notice) -> serde_json::Value {
     let mut data = serde_json::Map::new();
     let mut put = |name: &str, value: &str, max: usize| {
@@ -404,19 +402,24 @@ pub(crate) fn message(token: &str, notice: &Notice) -> serde_json::Value {
             data.insert(name.to_string(), shorter.into());
         }
     }
-    let mut android = serde_json::json!({
+    let android = serde_json::json!({
         "priority": if notice.high { "HIGH" } else { "NORMAL" },
         "ttl": format!("{}s", notice.ttl),
     });
-    if matches!(notice.kind, Kind::ContactsChanged) {
-        android["collapse_key"] = CONTACTS_COLLAPSE_KEY.into();
-    } else if let Kind::SimSend { chat_bridge_id } = &notice.kind {
-        let key = format!("{SIM_SEND_COLLAPSE_PREFIX}{chat_bridge_id}");
-        android["collapse_key"] = cut_bytes(&key, MAX_FIELD_BYTES).into();
-    } else if !notice.tag.is_empty() {
-        android["collapse_key"] = cut_bytes(&notice.tag, MAX_FIELD_BYTES).into();
-    }
     serde_json::json!({"message": {"token": token, "data": data, "android": android}})
+}
+
+/// The collapse key of `notice` for the registration `device`, none without a tag: it replaces an earlier push of the same
+/// tag that the device has not yet received, so a ring's end replaces a ring not yet given, and a SIM bridge's sends
+/// collapse into one. A digest, as Google reads it.
+fn collapse_key(device: &str, notice: &Notice) -> Option<String> {
+    use super::chat_push::notice_collapse_key;
+    match &notice.kind {
+        Kind::ContactsChanged => Some(CONTACTS_COLLAPSE_KEY.to_string()),
+        Kind::SimSend { chat_bridge_id } => Some(notice_collapse_key(device, "simSend", chat_bridge_id)),
+        _ if notice.tag.is_empty() => None,
+        _ => Some(notice_collapse_key(device, "tag", &notice.tag)),
+    }
 }
 
 /// What FCM's answer means for the device.
@@ -685,8 +688,8 @@ pub(crate) enum Attempt {
 /// Nothing readable goes through Google (plans/archive/Comms-Messaging.md §7.2 rule 5, COM-UI-031): to a device that gave its
 /// push keys (`keys`: its public key and auth secret) every field but `kind` and `pushId` is in `enc`, encrypted to the
 /// device (RFC 8291, base64url): a notification's title and link, and a ring's caller and call, which the app opens
-/// before it rings. A device that gave none (an app before its keys) gets a notification's kind, topic and tag only,
-/// and a ring as it was.
+/// before it rings, and the collapse key is a digest ([`collapse_key`]). A device that gave none (an app before its keys)
+/// gets a notification's kind, topic and tag only, and a ring as it was.
 pub(crate) fn device_message(
     token: &str,
     device: &str,
@@ -695,6 +698,9 @@ pub(crate) fn device_message(
     now: i64,
 ) -> serde_json::Value {
     let mut body = message(token, notice);
+    if let Some(key) = collapse_key(device, notice) {
+        body["message"]["android"]["collapse_key"] = key.into();
+    }
     if let Some(data) = body["message"]["data"].as_object_mut() {
         if matches!(notice.kind, Kind::Notification) {
             data.insert("title".to_string(), cut_bytes(&notice.title, 400).into());

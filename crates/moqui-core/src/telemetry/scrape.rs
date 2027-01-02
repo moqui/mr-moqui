@@ -534,6 +534,22 @@ fn authority(url: &str) -> String {
         .to_string()
 }
 
+/// A target's bearer token is sent over https, or to this machine itself; one with no token may have any http address
+/// (`TelemetryTargets.js` refuses the same at the save).
+fn check_token_url(url: &str) -> Result<(), Error> {
+    let parts = moqui_lib::net::url_parts(url);
+    let kept = parts.is_some_and(|parts| {
+        parts.scheme == "https" || parts.host.as_deref().is_some_and(moqui_lib::net::loopback_host)
+    });
+    if kept {
+        Ok(())
+    } else {
+        Err(Error::new(
+            "the bearer token is not sent over plain http: use an https address or clear the token",
+        ))
+    }
+}
+
 /// One scrape: the body's families, the scrape's own `up`, `scrape_duration_seconds` and `scrape_samples_scraped`
 /// gauges, then decode and queue. Returns the points written and the status text, which counts the points skipped.
 fn scrape_one(ec: &ExecutionContext, row: &crate::entity::EntityValue) -> Result<(usize, String), Error> {
@@ -546,6 +562,7 @@ fn scrape_one(ec: &ExecutionContext, row: &crate::entity::EntityValue) -> Result
     let started = Instant::now();
     let response = row.secret_text("bearerToken").and_then(|token| {
         if let Some(token) = token {
+            check_token_url(url)?;
             headers.push(("Authorization".into(), format!("Bearer {token}")));
         }
         crate::outbound::check_listed(url)?;
@@ -1013,5 +1030,19 @@ after_eof 1
     fn authority_drops_credentials_and_path() {
         assert_eq!(authority("http://u:p@host:9100/metrics?x=1"), "host:9100");
         assert_eq!(authority("https://example.com"), "example.com");
+    }
+
+    #[test]
+    fn a_bearer_token_goes_over_https_or_to_this_machine() {
+        for url in [
+            "https://metrics.example.com/metrics",
+            "http://localhost:9100/metrics",
+            "http://127.0.0.1:9100/metrics",
+            "http://[::1]:9100/metrics",
+        ] {
+            assert!(check_token_url(url).is_ok(), "{url}");
+        }
+        let refused = check_token_url("http://metrics.example.com/metrics").unwrap_err();
+        assert!(refused.message().contains("use an https address or clear the token"));
     }
 }

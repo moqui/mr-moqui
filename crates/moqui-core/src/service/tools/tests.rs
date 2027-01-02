@@ -530,7 +530,7 @@ fn a_spreadsheet_loads_into_an_entity_through_the_auto_service() {
             book.cell(&[(Value::string(value), String::new())], Default::default())
                 .unwrap();
         }
-        book.end_row();
+        book.end_row().unwrap();
     }
     let mut call = BTreeMap::new();
     call.insert("entityName".to_string(), Value::string("moqui.basic.Uom"));

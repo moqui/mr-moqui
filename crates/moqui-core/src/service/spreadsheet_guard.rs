@@ -23,7 +23,8 @@
 //!   shared strings (`si`, and an xlsb's `BrtSSTItem` records), sheets, defined names and relationships are counted in
 //!   all of them, and the book is refused past [`MAX_STYLES`] of a kind, [`MAX_SHARED_STRINGS`], [`MAX_SHEETS`],
 //!   [`MAX_DEFINED_NAMES`] or [`MAX_RELATIONSHIPS`]: a 5-byte `<xf/>` is a style of a couple of hundred bytes. The
-//!   workbook part the package's relationships name is read as XML whatever its name ends with.
+//!   workbook part the package's relationships name is read as XML whatever its name ends with, but for an xlsb's, which
+//!   begins with a binary workbook's first record ([`BINARY_WORKBOOK`]).
 //! - **An ods.** A row or cell says how many times it repeats (`table:number-rows-repeated`, `number-columns-repeated`),
 //!   and calamine makes each copy, with a second grid of formula text; a `text:s` adds the spaces its `text:c` asks for.
 //!   So `content.xml` is read as calamine reads it, and the book is refused when the cells calamine would make pass the
@@ -120,6 +121,9 @@ pub fn is_slot_busy(err: &LibError) -> bool {
 
 /// The first bytes of an OLE compound file, which an xls is.
 const COMPOUND_FILE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+/// The first bytes of an xlsb's workbook part: the record `BrtBeginBook` (type 131, no body; MS-XLSB 2.4.20).
+const BINARY_WORKBOOK: [u8; 3] = [0x83, 0x01, 0x00];
 
 /// calamine's caps on an ods sheet: the rows a table's repeats reach, the cells one row's repeats reach.
 const ODS_MAX_ROWS: u64 = 1_048_576;
@@ -396,9 +400,9 @@ fn named_parts(archive: &mut zip::ZipArchive<Cursor<&[u8]>>) -> Result<Vec<Strin
 
 /// Refuse a book whose XML parts do not read cleanly, or that holds more of what [`COUNTED`] lists than its cap (and,
 /// for the engine, more than `engine_cells` cells or `engine_elements` elements); every XML part is read (every part
-/// ending `.xml` or `.rels`, and the workbook the relationships name), an xlsb's shared-string and workbook parts, and
-/// for the engine every other part outside `media/` and `embeddings/` ([`engine_part`]). What the parts' names say the
-/// book loses ([`lost_part`]) is answered.
+/// ending `.xml` or `.rels`, and the workbook the relationships name unless it is a binary one), an xlsb's shared-string
+/// and workbook parts, and for the engine every other part ([`engine_part`]). What the parts' names say the book loses
+/// ([`lost_part`]) is answered.
 fn check_parts(
     archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
     counts: &mut [u64; COUNTED.len()],
@@ -416,7 +420,18 @@ fn check_parts(
         if let Some(what) = lost_part(&name).filter(|what| !lost.contains(what)) {
             lost.push(what);
         }
-        if name.ends_with(".xml") || name.ends_with(".rels") || named.contains(&name) {
+        let by_name = name.ends_with(".xml") || name.ends_with(".rels");
+        let named = !by_name && named.contains(&name);
+        let mut head = Vec::new();
+        if named {
+            (&mut entry)
+                .take(BINARY_WORKBOOK.len() as u64)
+                .read_to_end(&mut head)
+                .map_err(|err| LibError::new(format!("Could not read spreadsheet: {err}")))?;
+        }
+        let binary = head == BINARY_WORKBOOK;
+        let mut entry = Cursor::new(head).chain(entry);
+        if by_name || (named && !binary) {
             let mut reader = quick_xml::Reader::from_reader(BufReader::new(&mut entry));
             let config = reader.config_mut();
             config.check_end_names = true;
@@ -451,13 +466,14 @@ fn check_parts(
             let [strings] = binary_records(&mut entry, [0x0013], &name)?;
             counts[STRINGS] = counts[STRINGS].saturating_add(strings);
             refuse_counts(counts, engine_cells)?;
-        } else if name == "xl/workbook.bin" {
+        } else if name == "xl/workbook.bin" || binary {
             let [sheets, names] = binary_records(&mut entry, [0x009C, 0x0027], &name)?;
             counts[SHEETS] = counts[SHEETS].saturating_add(sheets);
             counts[NAMES] = counts[NAMES].saturating_add(names);
             refuse_counts(counts, engine_cells)?;
-        } else if engine_elements != u64::MAX && !name.contains("media/") && !name.contains("embeddings/") {
-            // the engine follows a relationship to a part of any name (a worksheet `s1.dat`) and builds its tree
+        } else if engine_elements != u64::MAX {
+            // the engine follows a relationship to a part of any name (a worksheet `s1.dat`, or one in `xl/media/`) and
+            // builds its tree
             engine_part(&mut entry, counts, &mut elements, engine_cells, engine_elements)?;
         }
     }

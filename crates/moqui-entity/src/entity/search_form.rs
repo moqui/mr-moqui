@@ -434,6 +434,10 @@ impl EntityFind {
     }
 }
 
+/// The most values a form finds a field by (`_op` `in`). A json key has up to four conditions for each, and with that many
+/// a statement stays below the number of values Postgres takes.
+const MAX_IN_VALUES: usize = 10_000;
+
 /// The condition for `name`, `name_op`, `name_not`, and `name_ic`. `None` when the value is empty.
 fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Value>) -> Option<Condition> {
     let on = field.on.as_str();
@@ -522,6 +526,10 @@ fn text_condition(name: &str, field: &SearchField, input: &BTreeMap<String, Valu
             if items.is_empty() {
                 return None;
             }
+            if items.len() > MAX_IN_VALUES {
+                let refused = format!("{}: more than {MAX_IN_VALUES} values to find by", shown_name(field));
+                return reported(field, Err(refused));
+            }
             if not {
                 or_null(on, Condition::not_in(on, items))
             } else {
@@ -587,12 +595,16 @@ fn not_valid(text: &str, field: &SearchField) -> String {
         "Boolean" => "true or false",
         other => other,
     };
-    let name = field.label.clone().unwrap_or_else(|| {
+    format!("{}: '{text}' is not a valid {kind}", shown_name(field))
+}
+
+/// A field as a message names it: its label, else its name in words.
+fn shown_name(field: &SearchField) -> String {
+    field.label.clone().unwrap_or_else(|| {
         moqui_lib::string::camel_case_to_pretty(
             JsonKey::split(&field.name).map_or(&*field.name, |(_, rest)| rest.split(':').next().unwrap_or_default()),
         )
-    });
-    format!("{name}: '{text}' is not a valid {kind}")
+    })
 }
 
 /// The converted value, or None after adding the message as a validation error of `field`.

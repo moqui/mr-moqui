@@ -65,7 +65,7 @@ no text a visitor types reaches them:
   a repository the community shows. A visitor still writes internal knowledge sources and pages, in a space of their own, and
   drafts of forms and events.
 - **Whatever writes the row.** The entity rules hold for a REST call, a note or an import as for the forms: a forum
-  post's row takes a generated text alone.
+  post's row takes a generated text alone. A record that the sites show is not deleted either.
 
 The demo data's own services write as they are. Still a visitor's own: a Shop customer's review, which nobody can
 approve, and what only its writer sees (a cart, an account). `test/AddonGrants.js` lists every permission the add-ons

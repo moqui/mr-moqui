@@ -229,8 +229,8 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 .unwrap_or_default();
             let staged = context
                 .root(&root)
-                .map(|root| staged_beside(&context, root, &files))
-                .unwrap_or_default();
+                .map_err(|err| ToolError::new("no_root", err.to_string()))
+                .and_then(|root| staged_beside(&context, root, &files))?;
             let mut facts = Json::Null;
             if approval::mode::judging(ctx) && place != ActPlace::Worktree {
                 facts = commit_facts(&context, &root, &files);
@@ -270,7 +270,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 target_kind: TargetKind::Tool,
                 target_name: format!("git commit in {root}"),
                 classification: Classification::Write,
-                args: json!({"action": "commit", "root": root, "files": files, "summary": summary,
+                args: json!({"action": "commit", "root": root, "files": files, "staged": staged, "summary": summary,
                     "body": arg(args, "body").unwrap_or("")}),
                 summary: said,
                 changes,
@@ -434,11 +434,15 @@ fn main_of(context: &crate::workspace::Context, id: &str) -> Result<String, Tool
 const STAGED_NAMED: usize = 200;
 
 /// The files that are staged in `root` beside `files`, which a commit takes too.
-fn staged_beside(context: &crate::workspace::Context, root: &crate::roots::Root, files: &[String]) -> Vec<String> {
+fn staged_beside(
+    context: &crate::workspace::Context,
+    root: &crate::roots::Root,
+    files: &[String],
+) -> Result<Vec<String>, ToolError> {
     let staged = context
         .git()
         .read(&root.path, &["diff", "--cached", "--name-only", "-z"])
-        .unwrap_or_default();
+        .map_err(|why| ToolError::new("git", why.to_string()))?;
     // a folder that is named has its files in it
     let named = |file: &str| {
         files.iter().any(|one| {
@@ -447,7 +451,27 @@ fn staged_beside(context: &crate::workspace::Context, root: &crate::roots::Root,
         })
     };
     let others = staged.split('\0').filter(|file| !file.is_empty() && !named(file));
-    others.map(str::to_string).collect()
+    Ok(others.map(str::to_string).collect())
+}
+
+/// Whether what is staged in `root` beside the files of an approved commit is still what its approval showed.
+fn still_staged(
+    context: &crate::workspace::Context,
+    root: &str,
+    files: &[String],
+    args: &Json,
+) -> Result<(), ToolError> {
+    let root = context
+        .root(root)
+        .map_err(|err| ToolError::new("no_root", err.to_string()))?;
+    if json!(staged_beside(context, root, files)?) == args["staged"] {
+        return Ok(());
+    }
+    Err(ToolError::new(
+        "staged_changed",
+        "Other files are staged now than the approval showed, and a commit takes all that is staged: nothing was committed. \
+         Call commit again, which asks with the files staged now.",
+    ))
 }
 
 /// What the server knows of a commit, for Auto-approve: the state of each file named, what is staged beside them, and the
@@ -480,7 +504,7 @@ fn commit_facts(context: &crate::workspace::Context, root: &str, files: &[String
     args.extend(files.iter().map(String::as_str));
     json!({
         "status": status,
-        "alsoStaged": staged_beside(context, root, files).into_iter().take(STAGED_NAMED).collect::<Vec<_>>(),
+        "alsoStaged": staged_beside(context, root, files).unwrap_or_default().into_iter().take(STAGED_NAMED).collect::<Vec<_>>(),
         "size": read(&args).trim(),
     })
 }
@@ -533,18 +557,21 @@ pub(super) fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json
                 .filter_map(Json::as_str)
                 .map(str::to_string)
                 .collect();
-            service("stage#Files", &[("rootId", root.clone()), ("paths", files.join(","))]).and_then(|_| {
-                service(
-                    "commit#Changes",
-                    &[
-                        ("rootId", root.clone()),
-                        ("summary", args["summary"].as_str().unwrap_or("").to_string()),
-                        ("body", args["body"].as_str().unwrap_or("").to_string()),
-                        // a signature is its owner's word for the commit, which nobody has given for this one
-                        ("unsigned", (!approval::decided_by_person(approval_id)).to_string()),
-                    ],
-                )
-            })
+            session_context(ctx, Tier::View)
+                .and_then(|context| still_staged(&context, &root, &files, args))
+                .and_then(|()| service("stage#Files", &[("rootId", root.clone()), ("paths", files.join(","))]))
+                .and_then(|_| {
+                    service(
+                        "commit#Changes",
+                        &[
+                            ("rootId", root.clone()),
+                            ("summary", args["summary"].as_str().unwrap_or("").to_string()),
+                            ("body", args["body"].as_str().unwrap_or("").to_string()),
+                            // a signature is its owner's word for the commit, which nobody has given for this one
+                            ("unsigned", (!approval::decided_by_person(approval_id)).to_string()),
+                        ],
+                    )
+                })
         }
         "publish" => {
             let activities: Vec<&str> = args["activities"]

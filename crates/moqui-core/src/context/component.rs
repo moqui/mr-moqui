@@ -16,8 +16,8 @@
 //!
 //! A component may load only on some instance purposes (plans/archive/design-dev-aide.md 3.1): `purpose` on a `component-dir`
 //! restricts every component found in it, and `purpose` on a `component` element or a `component.xml` root restricts
-//! that component. On another purpose the component is left out with a WARN naming it. A component that loads on every
-//! purpose may not depend on a restricted one, and one whose `depends-on` names a component that is not there is left
+//! that component. Marks one inside the other all hold: an inner one narrows an outer one and never widens it. On another
+//! purpose the component is left out with a WARN naming it. A component that loads on every purpose may not depend on a restricted one, and one whose `depends-on` names a component that is not there is left
 //! out with an error; the others load.
 
 use std::cell::RefCell;
@@ -237,6 +237,30 @@ impl Discovery<'_> {
         );
         false
     }
+
+    /// Whether `info` loads on this instance's purpose by every mark over it, each asked in turn: those of the
+    /// directories it is in (`dirs`, the outermost first), then its own, which `own` names. It has the innermost after.
+    fn allows_in(&self, info: &mut ComponentInfo, dirs: &[DirMark], own: &str) -> bool {
+        let own_purposes = std::mem::take(&mut info.purposes);
+        for dir in dirs {
+            info.purposes.clone_from(&dir.purposes);
+            if !self.allows(info, &dir.source) {
+                return false;
+            }
+        }
+        if own_purposes.is_empty() {
+            return true;
+        }
+        info.purposes = own_purposes;
+        self.allows(info, own)
+    }
+}
+
+/// The purposes a `component-dir` names, and where, for the log.
+#[derive(Clone)]
+struct DirMark {
+    purposes: Vec<String>,
+    source: String,
 }
 
 /// The `instance` `purpose` the components are chosen for: the merged default and runtime conf's, with its
@@ -303,13 +327,9 @@ fn add_component_dir(
     base: &Path,
     node: &MNode,
     discovery: &Discovery<'_>,
-    outer_purposes: &[String],
+    outer: &[DirMark],
 ) -> Result<(), Error> {
     let framework_dir = discovery.framework_dir;
-    let mut dir_purposes = purposes_of(node);
-    if dir_purposes.is_empty() {
-        dir_purposes = outer_purposes.to_vec();
-    }
     let location = node
         .attribute("location")
         .filter(|value| !value.is_empty())
@@ -325,6 +345,12 @@ fn add_component_dir(
             dir.display()
         )));
     }
+    let mut marks = outer.to_vec();
+    let purposes = purposes_of(node);
+    if !purposes.is_empty() {
+        let source = format!("its component directory {}", dir.display());
+        marks.push(DirMark { purposes, source });
+    }
     let manifest = dir.join("components.xml");
     if vfs::is_file(&manifest) {
         let list = MNode::parse_file(&manifest)?;
@@ -332,14 +358,11 @@ fn add_component_dir(
             match &*child.name_rc() {
                 "component" => {
                     let mut info = component_from_element(&dir, &child)?;
-                    if !info.is_restricted() {
-                        info.purposes.clone_from(&dir_purposes);
-                    }
-                    if discovery.allows(&info, "its component directory, component element or component.xml") {
+                    if discovery.allows_in(&mut info, &marks, "its component element or component.xml") {
                         found.insert(info)?;
                     }
                 }
-                "component-dir" => add_component_dir(found, &dir, &child, discovery, &dir_purposes)?,
+                "component-dir" => add_component_dir(found, &dir, &child, discovery, &marks)?,
                 _ => {}
             }
         }
@@ -380,18 +403,8 @@ fn add_component_dir(
         let Some(mut info) = discovery.readable(&path, component_from_dir(&path, None))? else {
             continue;
         };
-        let manifest_purposes = std::mem::take(&mut info.purposes);
-        // Both marks hold: a component in a restricted directory, and one whose component.xml names purposes, loads
-        // only on a purpose each allows.
-        info.purposes.clone_from(&dir_purposes);
-        if !discovery.allows(&info, &format!("its component directory {}", dir.display())) {
+        if !discovery.allows_in(&mut info, &marks, "its component.xml") {
             continue;
-        }
-        if !manifest_purposes.is_empty() {
-            info.purposes = manifest_purposes;
-            if !discovery.allows(&info, "its component.xml") {
-                continue;
-            }
         }
         // The framework component is registered from the boot directory before this scan. components/base
         // contains that directory, and a symlink in a test runtime is the same place with another path.
@@ -878,6 +891,32 @@ mod tests {
         );
         let list = MNode::parse_file(sets.join("components.xml")).unwrap();
         assert_eq!(unlisted_children(&sets, &list), [sets.join("stray")]);
+    }
+
+    /// A mark inside another narrows it, whatever it names: a set in a set, and a component a `components.xml` lists.
+    #[test]
+    fn a_nested_purpose_narrows_the_outer_one() {
+        let root = scratch("nested");
+        component(&root.0, "framework", "", &[]);
+        let outer = root.0.join("components");
+        std::fs::create_dir_all(outer.join("inner")).unwrap();
+        std::fs::write(
+            outer.join("components.xml"),
+            r#"<components><component-dir location="inner" purpose="test, production"/>
+                <component location="listed" purpose="dev, production"/><component location="plain"/></components>"#,
+        )
+        .unwrap();
+        component(&outer.join("inner"), "fixtures", "", &[]);
+        component(&outer, "listed", "", &[]);
+        component(&outer, "plain", "", &[]);
+        let conf = MNode::parse_text(
+            "conf",
+            r#"<moqui-conf><component-list><component-dir location="components" purpose="dev, test"/></component-list></moqui-conf>"#,
+        )
+        .unwrap();
+        assert_eq!(names(&root.0, &conf, "production"), ["framework"]);
+        assert_eq!(names(&root.0, &conf, "test"), ["framework", "fixtures", "plain"]);
+        assert_eq!(names(&root.0, &conf, "dev"), ["framework", "listed", "plain"]);
     }
 
     #[test]

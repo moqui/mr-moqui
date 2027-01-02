@@ -350,6 +350,20 @@ fn removal_refusal(facade: &EntityFacade, set: &DataSet, country: Option<&str>) 
     None
 }
 
+/// Lock the data set rows of `set`'s source key in the caller's transaction: what an import's start and a removal's take
+/// before they ask whether another is under way ([`running_refusal`]), so that only one of two at once begins.
+fn lock_sets(facade: &EntityFacade, set: &DataSet) -> Result<(), LibError> {
+    load::uncached(facade, DATA_SET)?
+        .condition(Condition::In(
+            "dataSetId".into(),
+            set.owned_set_ids.iter().map(Value::string).collect(),
+        ))
+        .order_by("dataSetId", false)
+        .for_update(true)
+        .list()?;
+    Ok(())
+}
+
 /// Set (`mark`, for `country`, none for every country) or clear the mark of a removal of `set` under way on its row,
 /// in a transaction of its own. With `claim`, first the data set rows of its source key are locked and the mark is set
 /// only when no run of the scope and no other removal is under way ([`running_refusal`]), so two Removes, or a Remove
@@ -365,14 +379,7 @@ fn mark_removal(
         .transactions_for(DATA_SET)?
         .run(TransactionAttribute::ForceNew, None, || {
             if claim {
-                load::uncached(facade, DATA_SET)?
-                    .condition(Condition::In(
-                        "dataSetId".into(),
-                        set.owned_set_ids.iter().map(Value::string).collect(),
-                    ))
-                    .order_by("dataSetId", false)
-                    .for_update(true)
-                    .list()?;
+                lock_sets(facade, set)?;
                 if let Some(refusal) = running_refusal(facade, set, country, "") {
                     return Ok(Some(refusal));
                 }
@@ -868,9 +875,6 @@ fn preflight(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Res
         )));
     }
     let max_bytes = max_bytes().map_err(refuse_set)?;
-    if let Some(refusal) = running_refusal(facade, &set, country_id.as_deref(), &pending_id) {
-        return Err(refuse(refusal));
-    }
     let source_url = if url.is_empty() {
         String::new()
     } else {
@@ -918,15 +922,9 @@ fn preflight(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Res
         ("rowsRetired", Value::I64(0)),
         ("rowsRejected", Value::I64(0)),
     ];
-    let run_id = match &pending {
-        Some(run_id) => {
-            write_run(facade, run_id, fields);
-            run_id.clone()
-        }
-        None => {
-            create_run(facade, fields).map_err(|err| refuse(format!("Could not create the Geo data import: {err}")))?
-        }
-    };
+    let run_id = start_run(facade, &set, country_id.as_deref(), &pending_id, fields)
+        .map_err(|err| refuse(format!("Could not start the Geo data import: {err}")))?
+        .map_err(refuse)?;
     Ok(Plan {
         run_id,
         row,
@@ -940,16 +938,41 @@ fn preflight(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Res
     })
 }
 
-fn create_run(facade: &EntityFacade, fields: Vec<(&str, Value)>) -> Result<String, LibError> {
+/// Write the row of a run that starts, the pending `pending_id` or a new one, unless another run or a removal of `set`'s
+/// source key for `country` is under way: the refusal then. The check and the row are of one transaction, behind
+/// [`lock_sets`].
+fn start_run(
+    facade: &EntityFacade,
+    set: &DataSet,
+    country: Option<&str>,
+    pending_id: &str,
+    fields: Vec<(&str, Value)>,
+) -> Result<Result<String, String>, LibError> {
     let tx = facade.transactions_for(IMPORT)?;
     tx.run(TransactionAttribute::ForceNew, None, || {
-        let mut row = facade.make_value(IMPORT)?;
-        row.set_sequenced_id_primary(facade)?;
+        lock_sets(facade, set)?;
+        if let Some(refusal) = running_refusal(facade, set, country, pending_id) {
+            return Ok(Err(refusal));
+        }
+        let mut row = if pending_id.is_empty() {
+            let mut row = facade.make_value(IMPORT)?;
+            row.set_sequenced_id_primary(facade)?;
+            row
+        } else {
+            match read_run(facade, pending_id)?.filter(|run| text_of(run, "statusId") == PENDING) {
+                Some(run) => run,
+                None => return Ok(Err(format!("Geo data import {pending_id} is not pending"))),
+            }
+        };
         for (field, value) in fields {
             row.set(field, value);
         }
-        row.create(facade)?;
-        Ok(text_of(&row, "geoDataImportId"))
+        if pending_id.is_empty() {
+            row.create(facade)?;
+        } else {
+            row.update(facade)?;
+        }
+        Ok(Ok(text_of(&row, "geoDataImportId")))
     })
 }
 

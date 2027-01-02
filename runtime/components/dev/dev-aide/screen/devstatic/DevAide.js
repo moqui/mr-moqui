@@ -105,11 +105,13 @@
         return String((error && error.message) || error || "failed");
     };
 
-    // A storage key of a root's state in the browser.
-    pure.storageKey = (rootId, what) => "moqui.devAide." + what + "." + rootId;
+    // A storage key of a user's state of a root in the browser: another who signs in there has keys of their own, and so
+    // has another server's page in the desktop client (scopedKey).
+    const stateKeys = () => moqui.scopedKey("moqui.devAide.of.");
+    pure.storageKey = (userId, rootId, what) => stateKeys() + encodeURIComponent(userId || "") + "|" + what + "." + rootId;
     // The key of a buffer's draft: a tab's by its path; a view's companion buffer by its path in its tab's (`owner`), so
     // a companion and a tab of the same file keep drafts of their own.
-    pure.draftKey = (rootId, buffer) => pure.storageKey(rootId, "draft:" + buffer.path + (buffer.owner ? "|in:" + buffer.owner : ""));
+    pure.draftKey = (userId, rootId, buffer) => pure.storageKey(userId, rootId, "draft:" + buffer.path + (buffer.owner ? "|in:" + buffer.owner : ""));
     // The name under the cursor for go to definition: the attribute value around `column` (0-based) of a line, else
     // the word of name characters there (letters, digits, . _ # : / -).
     pure.valueAt = (text, column) => {
@@ -594,10 +596,18 @@
     // for the views: what they keep in the browser, by the same rules
     devAide.store = store;
 
-    // The keys of the unsaved drafts kept in localStorage (`storageKey(rootId, "draft:" + path)`: an earlier version's,
-    // a browser's with no IndexedDB, and those pagehide writes), which move to IndexedDB; not Assist's hand-off of a
-    // proposal (`moqui.devAide.draft:component://...`, which WebrootAssistCanvas.js writes there for the builder to take).
-    pure.isDraftKey = (key) => typeof key === "string" && key.startsWith("moqui.devAide.draft:") && !key.startsWith("moqui.devAide.draft:component://");
+    // The keys of the unsaved drafts kept in localStorage (`draftKey`: a browser's with no IndexedDB, and those pagehide
+    // writes), which move to IndexedDB.
+    pure.isDraftKey = (key) => {
+        if (typeof key !== "string" || !key.startsWith(stateKeys())) return false;
+        const of = key.slice(stateKeys().length);
+        return of.slice(of.indexOf("|") + 1).startsWith("draft:");
+    };
+    // An earlier version's drafts and open tabs, whose keys do not say whose they are: nobody is offered them, and they are
+    // removed. Not Assist's hand-off of a proposal (`moqui.devAide.draft:component://...`, which WebrootAssistCanvas.js
+    // writes for the builder to take).
+    pure.isOwnerlessKey = (key) => typeof key === "string" && (key.startsWith("moqui.devAide.tabs.") ||
+        (key.startsWith("moqui.devAide.draft:") && !key.startsWith("moqui.devAide.draft:component://")));
     pure.draftKeysToMove = (keys) => (keys || []).filter(pure.isDraftKey);
     // Whether a draft from localStorage takes the place of the one IndexedDB has: when it has none, or an older one (a
     // draft without a time is the oldest).
@@ -739,7 +749,7 @@
         });
     };
 
-    // The unsaved drafts (a whole file each, by root and path) in IndexedDB, where a few large files do not fill the
+    // The unsaved drafts (a whole file each, by user, root and path) in IndexedDB, where a few large files do not fill the
     // origin's few MB of localStorage: store's API, each call a promise (set and drop answer whether they were written).
     // With no IndexedDB (a private window, blocked site data) they stay in localStorage. An IndexedDB opened takes in
     // the drafts localStorage has, each only where IndexedDB has none or an older one (each draft has its time, `at`),
@@ -755,15 +765,27 @@
             tx.onerror = () => reject(tx.error);
             tx.onabort = () => reject(tx.error);
         });
-        // the drafts localStorage has, each put where IndexedDB's is absent or older, in one transaction; then removed
-        // from localStorage
-        const migrate = (db) => {
-            let keys = [];
+        const localKeys = () => {
+            const keys = [];
             try {
                 const local = root.localStorage;
                 if (local) for (let index = 0; index < local.length; index++) keys.push(local.key(index));
-            } catch (err) { return Promise.resolve(0); }
-            keys = pure.draftKeysToMove(keys);
+            } catch (err) { return []; }
+            return keys;
+        };
+        // an earlier version's, in both places
+        const dropOwnerless = (db) => {
+            localKeys().filter(pure.isOwnerlessKey).forEach((key) => store.drop(key));
+            return db ? each(db, "readwrite", (drafts) => {
+                const all = drafts.getAllKeys();
+                all.onsuccess = () => all.result.filter(pure.isOwnerlessKey).forEach((key) => drafts.delete(key));
+                return null;
+            }).catch((err) => console.warn("Dev AIDE: an earlier version's drafts were not removed", err)) : Promise.resolve();
+        };
+        // the drafts localStorage has, each put where IndexedDB's is absent or older, in one transaction; then removed
+        // from localStorage
+        const migrate = (db) => {
+            const keys = pure.draftKeysToMove(localKeys());
             if (!keys.length) return Promise.resolve(0);
             const moving = keys.map((key) => [key, store.get(key)]).filter(([, value]) => value && typeof value.text === "string");
             let moved = 0;
@@ -785,7 +807,7 @@
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => resolve(null);
             request.onblocked = () => resolve(null);
-        }).then((db) => db ? migrate(db).then(() => db, (err) => { console.warn("Dev AIDE: the drafts in localStorage were not moved", err); return db; }) : null));
+        }).then((db) => dropOwnerless(db).then(() => db)).then((db) => db ? migrate(db).then(() => db, (err) => { console.warn("Dev AIDE: the drafts in localStorage were not moved", err); return db; }) : null));
         const stamped = (value) => Object.assign({}, value, { at: (value && value.at) || Date.now() });
         return {
             ready: () => open().then((db) => !!db),
@@ -1087,7 +1109,7 @@
                 this.tabs = []; this.active = null; this.status = null; this.diff = null; this.log = []; this.commitDetail = null;
                 this.treeKey++;
                 if (this.rail === "tasks") this.loadTasks();
-                const kept = store.get(pure.storageKey(id, "tabs"));
+                const kept = store.get(pure.storageKey(this.$root.userId, id, "tabs"));
                 if (kept && Array.isArray(kept.paths)) {
                     if (!this.guided) kept.paths.forEach((path) => this.openFile(path, 0, true));
                     this.active = kept.active || null;
@@ -1099,11 +1121,11 @@
             },
             remember() {
                 if (!this.rootId) return;
-                if (!this.guided) store.set(pure.storageKey(this.rootId, "tabs"), { paths: this.tabs.map((tab) => tab.path), active: this.active });
+                if (!this.guided) store.set(pure.storageKey(this.$root.userId, this.rootId, "tabs"), { paths: this.tabs.map((tab) => tab.path), active: this.active });
                 const written = this.draftsWritten || new Map();
                 const pending = this.draftsPending || (this.draftsPending = new Map());
                 const keep = (rootId, buffer) => {
-                    const key = pure.draftKey(rootId, buffer);
+                    const key = pure.draftKey(this.$root.userId, rootId, buffer);
                     if (this.draftsOffered && this.draftsOffered.has(key)) return;
                     const text = buffer.text !== buffer.saved ? buffer.text : null;
                     if ((written.has(key) && written.get(key) === text) || (pending.has(key) && pending.get(key) === text)) return;
@@ -1125,7 +1147,7 @@
             rememberLocally() {
                 if (!this.rootId) return;
                 const keep = (rootId, buffer) => {
-                    const key = pure.draftKey(rootId, buffer);
+                    const key = pure.draftKey(this.$root.userId, rootId, buffer);
                     // a draft offered back waits for the user's answer, as remember leaves it
                     if (this.draftsOffered && this.draftsOffered.has(key)) return;
                     if (buffer.text !== buffer.saved) drafts.setNow(key, { base: buffer.base, text: buffer.text });
@@ -1138,7 +1160,7 @@
             },
             // The unsaved text an earlier visit left of `buffer`, offered back.
             offerDraft(buffer, rootId) {
-                const key = pure.draftKey(rootId, buffer);
+                const key = pure.draftKey(this.$root.userId, rootId, buffer);
                 this.draftsOffered.add(key);
                 return drafts.get(key).then((draft) => {
                     if (!draft || typeof draft.text !== "string" || draft.text === buffer.text || buffer.readOnly) { this.draftsOffered.delete(key); return; }

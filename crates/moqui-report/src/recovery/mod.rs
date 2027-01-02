@@ -1086,6 +1086,7 @@ fn store_adapter(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> 
             row.set(name, given.clone());
         }
     }
+    execute::check_status_url(&field(&row, "statusUrl"), field(&row, "allowInternal") == "Y")?;
     if fresh {
         row.create(&entity)?;
     } else {

@@ -325,6 +325,49 @@ fn a_batched_run_keeps_the_batches_before_the_one_that_failed() {
     );
 }
 
+#[test]
+fn a_flat_xml_source_is_read_from_the_start_row_for_as_many_rows_as_asked() {
+    let (ctx, facade) = setup();
+    let _entered = ctx.enter();
+    let ids = ["EtlX1", "EtlX2", "EtlX3", "EtlX4"];
+    for id in ids {
+        enum_type(&facade, id);
+    }
+    let records: String = ids.iter().map(|id| format!(r#"<row id="{id}" name="new"/>"#)).collect();
+    let field =
+        |target: &str, source: &str| Value::Map(map(&[("targetField", text(target)), ("sourceColumn", text(source))]));
+    let mapping = Mapping::from_map(&map(&[
+        ("sourceTypeEnumId", text("EtlsFlatXml")),
+        ("targetTypeEnumId", text("EtltEntity")),
+        ("targetName", text("moqui.basic.EnumerationType")),
+        ("loadModeEnumId", text("EtllUpdate")),
+        (
+            "fields",
+            Value::List(vec![field("enumTypeId", "id"), field("description", "name")]),
+        ),
+    ]))
+    .unwrap();
+    let outcome = run(
+        &facade,
+        &mapping,
+        &RunOptions {
+            source: SourceOptions {
+                content: Some(format!("<rows>{records}</rows>").into_bytes()),
+                start_row: 2,
+                max_rows: Some(2),
+                ..SourceOptions::default()
+            },
+            ..RunOptions::default()
+        },
+    );
+    assert_eq!(outcome.load_count, 2, "{outcome:?}");
+    assert_eq!(
+        ids.map(|id| description(&facade, id)),
+        ["EtlX1", "new", "new", "EtlX4"],
+        "{outcome:?}"
+    );
+}
+
 /// With a batch size and `stopOnError`, a transform error ends the run as failed with its row reported, and the batch
 /// it was in is rolled back: only the batches committed before it stay.
 #[test]

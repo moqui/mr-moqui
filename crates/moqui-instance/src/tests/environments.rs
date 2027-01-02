@@ -176,6 +176,17 @@ fn an_environment_with_an_approver_group_is_its_members_to_change_and_two_loosen
     login("bob");
     call("cancel#InstanceEnvironmentChange", &[("environmentChangeId", change)]).unwrap();
     assert_eq!(environment(&facade, "requiredPipeline"), "nightly");
+
+    // a time limit of the leases, or a shorter one, is a member's to set; a longer one, or none, waits
+    for (minutes, waits) in [("60", false), ("30", false), ("90", true), ("", true)] {
+        let stored = call(
+            "store#InstanceEnvironment",
+            &[("environmentId", "prod"), ("leaseLimitMinutes", minutes)],
+        )
+        .unwrap();
+        assert_eq!(stored.contains_key("environmentChangeId"), waits, "{minutes:?}");
+    }
+    assert_eq!(environment(&facade, "leaseLimitMinutes"), "30");
 }
 
 #[test]

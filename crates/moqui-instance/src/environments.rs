@@ -203,8 +203,8 @@ fn put_right(facade: &EntityFacade, stored: &EntityValue, given: &Given) -> Resu
 }
 
 /// The fields of `new` that let more happen with fewer people than `stored`: another or no approver group, recovery
-/// group, vault, required pipeline or unseal method, and a person alone, machine access, automatic recovery or an
-/// automatic unseal turned on.
+/// group, vault, required pipeline or unseal method, a longer time limit of its leases or none, and a person alone,
+/// machine access, automatic recovery or an automatic unseal turned on.
 fn loosened(stored: &EntityValue, new: &EntityValue) -> Vec<&'static str> {
     let changed = |name: &&'static str| field(stored, name) != field(new, name);
     let mut fields: Vec<&'static str> = [
@@ -225,6 +225,11 @@ fn loosened(stored: &EntityValue, new: &EntityValue) -> Vec<&'static str> {
     );
     if unseals_alone(&field(new, "unsealPolicyEnumId")) && !unseals_alone(&field(stored, "unsealPolicyEnumId")) {
         fields.push("unsealPolicyEnumId");
+    }
+    if let Some(had) = crate::plan::lease_limit(stored) {
+        if crate::plan::lease_limit(new).is_none_or(|limit| limit > had) {
+            fields.push("leaseLimitMinutes");
+        }
     }
     fields
 }

@@ -738,6 +738,24 @@ fn refused_by_decision(
     Ok((!allowed).then(|| format!("decision {decision_id} is not approved")))
 }
 
+/// Whether an adapter's status URL may be asked, at its store and before each poll: its answer settles the action, so it is
+/// an https URL without credentials, or an http one for an adapter that may reach private addresses. Empty is none.
+pub(super) fn check_status_url(url: &str, allow_internal: bool) -> Result<(), Error> {
+    if url.is_empty() {
+        return Ok(());
+    }
+    let parts = moqui_lib::net::url_parts(url).filter(|parts| parts.host.is_some() && parts.user_info.is_none());
+    match parts.as_ref().map(|parts| parts.scheme.as_str()) {
+        Some("https") => Ok(()),
+        Some("http") if allow_internal => Ok(()),
+        Some("http") => Err(fail(
+            "statusUrl is an https URL, as its answer says whether the action succeeded; http is for an adapter that \
+             allows private addresses",
+        )),
+        _ => Err(fail("statusUrl is an https URL without credentials")),
+    }
+}
+
 /// Move an active action on: try a webhook again, poll a controller's status, time out past the deadline.
 pub(crate) fn advance(
     ec: &ExecutionContext,
@@ -801,7 +819,9 @@ pub(crate) fn advance(
                 field(row, "recoveryActionId"),
                 field(row, "idempotencyKey")
             );
-            let response = moqui_core::outbound::check_listed(&url).and_then(|()| {
+            let asked = check_status_url(&adapter.status_url, adapter.allow_internal)
+                .and_then(|()| moqui_core::outbound::check_listed(&url));
+            let response = asked.and_then(|()| {
                 let _suppressed = moqui_core::telemetry::suppress();
                 moqui_core::outbound::send(moqui_core::outbound::Request {
                     method: moqui_core::outbound::Method::Get,

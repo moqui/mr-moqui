@@ -3556,7 +3556,8 @@ the requests of the call's hosts. Turned on by `calls/presenter@enabled` ([Run-D
   call; it pauses while no host is in the call and goes on when one is back.
 - **Requests** come from the call's hosts and the directors a host names (`grant#`, `revoke#PresenterDirector`): a
   mention of the presenter's chat user in the call's room (`handle#ChatMessage` hands it to the presenter, which
-  answers anyone else with how to ask), or `request#Presenter`. Anyone else signed in to the call uses `ask#Presenter`;
+  answers anyone else with how to ask), or `request#Presenter`. Anyone else signed in to the call uses `ask#Presenter`
+  (at most 4,000 characters, and five asks of a person waiting in a session);
   a host decides it (`decide#PresenterAsk`: `once`, `director`, `decline`), drops a waiting one
   (`drop#PresenterRequest`) or cancels the running one (`cancel#PresenterRequest`). A person's waiting and running
   requests end when a host takes back their leave to direct; an ask a host approved goes on. Once they are out of the call

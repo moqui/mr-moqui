@@ -2843,7 +2843,8 @@ notification socket whose topic starts with a `refreshOn` `topicPrefix` and whos
 ([Maps, Live location](../tools/Maps.md#live-location)).
 
 A push service answering 404 or 410 disables the subscription; so do 5 failures in a row. The next page load of a user
-who turned notifications on subscribes again.
+who turned notifications on subscribes again. A user keeps at most `push/web@max-subscriptions` (10), browsers and
+UnifiedPush apps together; a new one past it deletes the longest unregistered, which subscribes again when it is next used.
 
 **Push is a hint.** The notification list and counts are the server's: a page that comes back, or gets a push while
 open, reads them again. Push carries no phone ring and no background media: a call invitation reaches a closed app only

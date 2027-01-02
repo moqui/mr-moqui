@@ -271,8 +271,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="recoveryUserGroupId" type="id" enable-audit-log="true"><description>The group whose members hold its instances' recovery shares,
             one each, in their personal vaults; a holder's key is taken only with a key check by an approver the instance
             pinned (M6, plans/archive/Vault-Instances.md §4.5)</description></field>
-        <field name="transportEnumId" type="id"/>
-        <field name="leaseLimitMinutes" type="number-integer"><description>A lease's time limit for its operations; at most
+        <field name="transportEnumId" type="id" enable-audit-log="true"/>
+        <field name="leaseLimitMinutes" type="number-integer" enable-audit-log="true"><description>A lease's time limit for its operations; at most
             vault@lease-max-hours</description></field>
         <field name="singlePersonDeploy" type="text-indicator" enable-audit-log="true" default="'N'"><description>Y: with an approver group, a deploy by
             hand that opens no vault item (or runs under machine access) runs as its requester asks; N (the default):

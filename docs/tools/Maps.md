@@ -949,7 +949,7 @@ a [registered archive](#archives) (`NO_ARCHIVE` without one). A COG layer is not
 
 **How it is built.** The estimate reads each archive's directories for the region's tiles, their distinct contents and
 their bytes, with no tile read (`MapSourceServices.estimate#PackageExtract`, in Rust, `moqui-tools` `maps_extract.rs`),
-and counts the postal and Overture rows. Build (`create#Package`) records the archives' registered revisions and a random
+one archive after another against what is left of the package's tiles and bytes (`estimate#PackageArchives`), and counts the postal and Overture rows. Build (`create#Package`) records the archives' registered revisions and a random
 build key, and the `MapPackageBuild` ServiceJob runs it when the installation has room (`maps@package-concurrent-builds`
 at once; another waits, "Waiting for its turn", and starts when one ends). The run is signed in as the package's owner,
 whoever's request or build's end started it, and cuts only what the owner may see: for each archive and zoom the
@@ -1014,7 +1014,7 @@ queued place: the screen saves it at once online and needs a connection offline.
 | A user's packages together: 8 GiB (`TOO_LARGE_FOR_USER`) | `maps@package-user-max-bytes` |
 | Builds at once on the installation: 1 | `maps@package-concurrent-builds` |
 | A package's file kept after its last build or download: 30 days | `maps@package-keep-days` |
-| A region of at most 4,000,000 tiles (`TOO_MANY_TILES`), zooms 0 to 16; 50 packages a user (`TOO_MANY_PACKAGES`), one of them pending or building (`PACKAGE_BUSY`) | fixed |
+| A package of at most 4,000,000 tiles, its region counted once for each archive it is cut from (`TOO_MANY_TILES`), zooms 0 to 16; one estimate of a user's at a time (`ESTIMATE_BUSY`); 50 packages a user (`TOO_MANY_PACKAGES`), one of them pending or building (`PACKAGE_BUSY`) | fixed |
 | 50,000 postal codes and 200,000 rows of each Overture theme a package; a member past 2 GiB is refused by the apps (Android's WebView reads a body's length as 32 bits) | fixed |
 | An account's packages on a device: 4096 MB, and a download starts only with room for its rest, its unpacked copy and 64 MB more | `<client-conf packages-max-mb>` ([Desktop-Client](../ui/Desktop-Client.md#device-modes-and-client-conf)) |
 

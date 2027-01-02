@@ -530,10 +530,19 @@ impl Presence {
     }
 
     /// `client` of `user_id` is at `area` (`row`, `column`, `width`, `height`) of `sheet` in `document`, or only there
-    /// with no sheet. Kept for [`PRESENCE_TTL`].
-    pub fn set(&self, document: &str, client: &str, user_id: &str, name: &str, sheet: Option<u32>, area: Json) {
+    /// with no sheet. Kept for [`PRESENCE_TTL`]. False, and nothing is kept, when another user's view has that client id
+    /// in the document and was seen within that time: a browser makes up the id, and its view is that user's.
+    #[must_use]
+    pub fn set(&self, document: &str, client: &str, user_id: &str, name: &str, sheet: Option<u32>, area: Json) -> bool {
         let mut all = lock(&self.by_document);
-        all.entry(document.to_string()).or_default().insert(
+        let peers = all.entry(document.to_string()).or_default();
+        if peers
+            .get(client)
+            .is_some_and(|peer| peer.user_id != user_id && peer.seen.elapsed() < PRESENCE_TTL)
+        {
+            return false;
+        }
+        peers.insert(
             client.to_string(),
             Peer {
                 user_id: user_id.to_string(),
@@ -543,17 +552,22 @@ impl Presence {
                 seen: Instant::now(),
             },
         );
+        true
     }
 
-    /// `client` left `document`.
-    pub fn leave(&self, document: &str, client: &str) {
+    /// `client` of `user_id` left `document`. False when the client id is another user's view there, which stays.
+    pub fn leave(&self, document: &str, client: &str, user_id: &str) -> bool {
         let mut all = lock(&self.by_document);
         if let Some(peers) = all.get_mut(document) {
+            if peers.get(client).is_some_and(|peer| peer.user_id != user_id) {
+                return false;
+            }
             peers.remove(client);
             if peers.is_empty() {
                 all.remove(document);
             }
         }
+        true
     }
 
     /// Every view of `user_id` left `document`: they may no longer read it.

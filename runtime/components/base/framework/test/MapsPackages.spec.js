@@ -377,6 +377,47 @@ feature("a package past maps@package-max-bytes is refused at its estimate, and n
     }
 })
 
+feature("a package's archives are estimated one after another, each against what those before it left", {
+    when() {
+        const source = location => {
+            const stat = ec.resource.getLocationReference(location)
+            return {location, tag: "spec", size: Number(stat.getSize()), modifiedMillis: Number(stat.getLastModified())}
+        }
+        const box = Object.assign({}, REGION)
+        const asked = location => ({parameters: Object.assign(source(location), box)})
+        const walk = (maxBytes, archives) =>
+            ec.service.sync().name(S + "estimate#PackageArchives").parameters({userId: OWNER, maxBytes, archives}).disableAuthz().call().results
+        const both = walk(1e9, [asked(VISIBLE_LOCATION), asked(HIDDEN_LOCATION)])
+        const first = Number(both[0].bytes)
+        return {both, cut: walk(first + 1, [asked(VISIBLE_LOCATION), asked(HIDDEN_LOCATION)])}
+    },
+    then({both, cut}) {
+        both.length == 2 && both[0].valid == true && both[1].valid == true
+        cut.length == 2 && cut[0].valid == true && cut[1].valid == false && cut[1].reasonCode == "TOO_LARGE"
+    }
+})
+
+feature("one estimate of a user's at a time: another while one reads the archives is refused, and goes on after", {
+    when() {
+        const asked = Object.assign({name: "Spec region", profileId: PROFILE, basemapLayerIds: [VISIBLE]}, REGION)
+        // the lease a running estimate of the owner's holds
+        const service = S + "estimate#PackageArchives"
+        const lease = {lockScope: "ServiceSemaphore", lockKey: "s" + service.length + ":" + service + OWNER}
+        make("moqui.server.NamedLock", Object.assign({leaseOwner: "spec", leaseToken: "spec", claimedDate: new Date(),
+            leaseExpireDate: new Date(Date.now() + 60000)}, lease))
+        try {
+            return {busy: as(OWNER, () => invoke(S + "estimate#Package", asked)), other: as(OTHER, () => invoke(S + "estimate#Package", asked))}
+        } finally {
+            ec.entity.find("moqui.server.NamedLock").condition(lease).deleteAll()
+        }
+    },
+    then({busy, other}) {
+        busy.applied == false && busy.reasonCode == "ESTIMATE_BUSY"
+        other.applied == true
+        as(OWNER, () => invoke(S + "estimate#Package", Object.assign({name: "Spec region", profileId: PROFILE, basemapLayerIds: [VISIBLE]}, REGION))).applied == true
+    }
+})
+
 feature("one build at a time: a user's second refused, another user's waits its turn, a cancel ends a build, and a replaced archive fails one", {
     when() {
         const out = {}

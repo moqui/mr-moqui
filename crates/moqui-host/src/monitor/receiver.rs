@@ -223,6 +223,8 @@ pub(crate) struct Authorized {
     pub(crate) username: String,
     /// The key sends client events and attempts, and nothing else.
     pub(crate) client_only: bool,
+    /// The size the request named, already counted for the key's share of the load ([`record_bytes`] adds the rest).
+    pub(crate) declared_bytes: u64,
 }
 
 pub(crate) fn receiver_enabled(factory: &ExecutionContextFactory) -> bool {
@@ -317,6 +319,7 @@ pub(crate) async fn authorize(
             source,
             username,
             client_only,
+            declared_bytes,
         })
     })
     .await

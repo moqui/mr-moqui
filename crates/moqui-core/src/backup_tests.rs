@@ -166,6 +166,13 @@ fn a_remote_name_already_promoted_is_not_renamed_again() {
     assert_eq!(plan.deletes, vec!["moqui-20260311T020000Z-d.dump".to_string()]);
 }
 
+#[test]
+fn a_mirror_with_nothing_to_keep_leaves_the_remote_archives() {
+    let remote = vec!["moqui-20260311T020000Z-w.dump".to_string()];
+    let plan = mirror_plan(&[], &remote, &[], &[], is_archive_name);
+    assert!(plan.renames.is_empty() && plan.uploads.is_empty() && plan.resends.is_empty() && plan.deletes.is_empty());
+}
+
 /// An incremental whose parent was promoted has a new sidecar: the remote copy is sent again, after the renames, by
 /// its new name. One the remote lacks is an upload, and one no longer kept is not sent.
 #[test]

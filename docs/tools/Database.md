@@ -288,7 +288,8 @@ modes a key typed on a cell opens it with that key in place of its content, and 
   server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
   naming the document (or the room of one not saved) and the time. The formulas of a calculation may take `calc@max-ms`
-  (2 seconds; the conditional formats are drawn after them and may take as long again): past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
+  (2 seconds; the conditional formats are drawn after them and may take as long again; the export of a saved document has
+  two minutes, and is refused when its formulas take longer): past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
   it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
   calculation; a save still calculates the stored form under the lock. A text that a
   formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, or that would take
@@ -714,7 +715,7 @@ Load into… call.
 - **Runs** (`Etl/Runs.xml`, `get#EtlRuns`): the latest runs, newest first. These are the user's own, or everyone's with
   `DATABASE_ADMIN`; with `mappingId`, one mapping's.
 - **Run** (`Etl/Run.xml`, `get#EtlRun`): the status and counts as the run goes, the first errors, and the error file
-  of every failed row as a download. Rerun (`rerun#EtlRun`, from `nextStartRow`; see below) is offered only when
+  of the failed rows as a download. Rerun (`rerun#EtlRun`, from `nextStartRow`; see below) is offered only when
   `canRerun` says it would be taken.
 - **Value Maps** (`Etl/ValueMaps.xml`): the value maps, each changed or deleted by its owner or a `DATABASE_ADMIN`
   holder.
@@ -742,7 +743,8 @@ Load into… call.
   - **The `EtlRun` row** has the counts, written every 1,000 rows: `extractCount` rows read, `loadCount` rows committed,
     `errorCount` rows with an error. The first 1,000 errors are `EtlRunError` rows.
   - **The error file** is `dbresource://moqui/etl-run/<userId>/<runId>/errors.csv`. It is read through `get#EtlRun`
-    with `includeErrorFile`, by the run's user or a `DATABASE_ADMIN` holder.
+    with `includeErrorFile`, by the run's user or a `DATABASE_ADMIN` holder. It has a line for each error up to 32 MB;
+    its last line then says how many are left out.
 - **Batches and `nextStartRow`:**
   - With no batch size the run is one transaction: any error rolls it back. Every extract and transform error is
     reported, and the first database error ends the loading.
@@ -1195,7 +1197,8 @@ cancel, table maintenance or entity sources.
   each slow calculation once, at warn, with the document and the time. Read at each calculation; a value that is not a
   positive number keeps 250. The environment sets it as `moqui_conf__calc__slow_ms`.
 - **`calc@max-ms`** (default `2000`, `0` for no limit): how long the formulas of an open document, a save or a refresh
-  may take. The conditional formats are drawn after them and may take as long again; the rules not come to by then are
+  may take. It is not the limit of a saved document's export (Reports, a scheduled report), which is two minutes: one whose
+  formulas take longer is refused with the reason, and no workbook is sent. The conditional formats are drawn after them and may take as long again; the rules not come to by then are
   not drawn. A refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
   work and those after it, hold `#CALC!` with the note "Not calculated in time", and so does a formula that reads one
   (IFERROR and COUNT do not make a value of it); the others keep their values, so one slow formula holds up the others

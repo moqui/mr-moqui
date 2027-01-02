@@ -525,7 +525,7 @@ feature("a visitor changes nothing the public sites show", {
         const wrong = refused.map(([name, parameters]) => [name, errorsOf(name, parameters)])
             .filter(([, errors]) => errors != REFUSED).map(([name, errors]) => `${name}: ${errors}`)
         // a product's name: free until a store publishes it, as the demo data's store does its own (where that is loaded)
-        let hidden = null, shown = null, listed = null, stock = null, variant = null
+        let hidden = null, shown = null, listed = null, stock = null, variant = null, unlisted = null, removed = null
         if (loaded("create#mantle.product.Product")) {
             ec.artifactExecution.disableAuthz()
             try {
@@ -540,7 +540,9 @@ feature("a visitor changes nothing the public sites show", {
                         { productId: listed, toProductId: productId, productAssocTypeEnumId: "PatVariant" })
                     // and what no visitor reads there still changes
                     stock = errorsOf("update#mantle.product.Product", { productId: listed, requireInventory: "Y" })
+                    removed = errorsOf("delete#mantle.product.Product", { productId: listed })
                 }
+                unlisted = errorsOf("delete#mantle.product.Product", { productId })
             } finally {
                 ec.artifactExecution.enableAuthz()
             }
@@ -565,12 +567,14 @@ feature("a visitor changes nothing the public sites show", {
                 ec.artifactExecution.enableAuthz()
             }
         }
-        return { wrong, hidden, shown, listed, stock, variant, topic, rows, REFUSED }
+        return { wrong, hidden, shown, listed, stock, variant, unlisted, removed, topic, rows, REFUSED }
     },
-    then({ wrong, hidden, shown, listed, stock, variant, topic, rows, REFUSED }) {
+    then({ wrong, hidden, shown, listed, stock, variant, unlisted, removed, topic, rows, REFUSED }) {
         wrong.join("; ") == ""
         !hidden
         !listed || (shown.includes(REFUSED) && variant.includes(REFUSED))
+        !unlisted
+        !listed || removed.includes(REFUSED)
         !stock
         !topic || [rows.typed, rows.category, rows.profile].every((errors) => errors.includes(REFUSED))
         !rows.generated

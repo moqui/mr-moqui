@@ -185,6 +185,9 @@ pub struct ScreenConf {
     /// `stream-threshold`: the bytes of an html or text render kept before its response is sent as it is written
     /// (docs/ui/Screen-Output.md); 0 keeps every response whole.
     pub stream_threshold: usize,
+    /// `xlsx-max-cells`: the cells a screen's xlsx document may have in all its sheets ([`super::xlsx::XlsxBook`]); 0 is no
+    /// limit but the format's own.
+    pub xlsx_max_cells: usize,
     /// The providers of the conf-answerable hooks registered in `shell-providers` (super::shell::conf_providers_of).
     pub providers: Vec<super::shell::ProviderDecl>,
     /// What the custom fields of a user or a party are records of.
@@ -193,6 +196,9 @@ pub struct ScreenConf {
 
 /// The default `stream-threshold`, 64 KiB.
 const STREAM_THRESHOLD: usize = 64 * 1024;
+
+/// The default `xlsx-max-cells`.
+const XLSX_MAX_CELLS: usize = 2_000_000;
 
 /// The render mode name the macros see: `xsl-fo` is `html-print`.
 pub fn canonical_render_mode(mode: &str) -> &str {
@@ -211,6 +217,7 @@ impl ScreenConf {
             default_paginate_rows: 20,
             default_autocomplete_rows: 20,
             stream_threshold: STREAM_THRESHOLD,
+            xlsx_max_cells: XLSX_MAX_CELLS,
             ..Self::default()
         };
         let Ok(root) = MNode::parse_shared("moqui-conf", conf_text) else {
@@ -227,6 +234,19 @@ impl ScreenConf {
             match text.trim().parse() {
                 Ok(bytes) => conf.stream_threshold = bytes,
                 Err(_) => tracing::warn!("screen-facade stream-threshold {text} is not a number of bytes; using 65536"),
+            }
+        }
+        if let Some(text) = facade
+            .attribute("xlsx-max-cells")
+            .filter(|text| !text.trim().is_empty())
+        {
+            match text.trim().parse() {
+                Ok(cells) => conf.xlsx_max_cells = cells,
+                Err(_) => {
+                    tracing::warn!(
+                        "screen-facade xlsx-max-cells {text} is not a number of cells; using {XLSX_MAX_CELLS}"
+                    )
+                }
             }
         }
         if let Some(rows) = facade

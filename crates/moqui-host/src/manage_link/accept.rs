@@ -1451,15 +1451,29 @@ impl Manager for Service {
         self.begin(Call::Bootstrap)?;
         self.require_pinned().await?;
         let _ = request;
-        let Some(values) = moqui_instance::link::take_bundle(&self.conn.instance) else {
+        let Some(taken) = moqui_instance::link::take_bundle(&self.conn.instance) else {
             return Ok(Response::new(BootstrapReply { sealed: Vec::new() }));
         };
         let sealed =
-            super::bundle::seal(&self.conn.bundle_key, &self.conn.instance, &values).map_err(Status::internal)?;
-        let instance = self.conn.instance.clone();
-        self.server
-            .on_pool(move |facade| moqui_instance::link::note_bootstrap(facade, &instance))
-            .await?;
+            super::bundle::seal(&self.conn.bundle_key, &self.conn.instance, &taken.values).map_err(Status::internal);
+        let noted = match sealed {
+            Ok(sealed) => {
+                let instance = self.conn.instance.clone();
+                self.server
+                    .on_pool(move |facade| moqui_instance::link::note_bootstrap(facade, &instance))
+                    .await
+                    .map(|_| sealed)
+            }
+            Err(status) => Err(status),
+        };
+        let sealed = match noted {
+            Ok(sealed) => sealed,
+            Err(status) => {
+                // not delivered: the instance, which would take an empty answer as its bootstrap done, asks again
+                moqui_instance::link::put_back_bundle(&self.conn.instance, taken);
+                return Err(status);
+            }
+        };
         tracing::info!(
             "Manager link: AppInstance {} took its bootstrap bundle",
             self.conn.instance

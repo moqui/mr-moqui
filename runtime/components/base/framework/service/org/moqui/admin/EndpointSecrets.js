@@ -15,12 +15,17 @@
 // carries over is not, though the rule's value holds it: an update of an entity with an audit-logged field fills in the
 // whole stored row, and a value read and written back holds what it read. Only a
 // seed or install load (an entity data load that is not a request's: UserSecurityChecks.seedLoadRunning) answers for
-// itself; a Tools load or an entity sync, which restrict sensitive entities, and a service with authorization disabled
-// are held to the rule too.
+// itself; a Tools load or an entity sync, which restrict sensitive entities, a snapshot somebody imports (with entity ECA
+// rules off too: moqui-entity load_feed/eca.rs is_kept_under_load) and a service with authorization disabled are held to
+// the rule too.
+const IMPORT = "org.moqui.impl.EntityServices.import#EntityDataSnapshot"
+const answersForItself = () =>
+    UserSecurityChecks.seedLoadRunning() &&
+    !(ec.user.userId && Array.from(ec.artifactExecution.getStack() || []).some(frame => String(frame?.name) === IMPORT))
 const ownedByAdmin = names =>
     new Error("Changing " + names.join(" or ") + " sends the stored secret to another address: an administrator (ADMIN) changes it")
 function moved(entityValue, originalValue, rule) {
-    if (originalValue == null || UserSecurityChecks.seedLoadRunning()) return
+    if (originalValue == null || answersForItself()) return
     const plain = value => (value == null ? "" : String(value))
     // read by the parser the call that sends the secret uses (WebUtilities.urlParts), so no way of writing an address
     // passes for the stored one; text that is no URL with a host is compared as it is
@@ -56,7 +61,7 @@ function moved(entityValue, originalValue, rule) {
 // the row changes, and it is ADMIN's to change as a stored row's is. A row with a key of its own is sent that one, and what it
 // leaves empty stays the conf's; the registry drops the conf's key for another host whoever wrote the row.
 function overConf(entityValue) {
-    if (UserSecurityChecks.seedLoadRunning() || ec.user.isInGroup("ADMIN")) return
+    if (answersForItself() || ec.user.isInGroup("ADMIN")) return
     const plain = value => (value == null ? "" : String(value))
     const id = plain(entityValue.get("llmEndpointId"))
     if (!/^[\w.-]+$/.test(id) || plain(entityValue.get("apiKey")) !== "") return

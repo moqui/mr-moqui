@@ -35,6 +35,10 @@ pub struct XlsxBook {
 }
 
 impl XlsxBook {
+    pub fn new(_max_cells: usize) -> Self {
+        Self::default()
+    }
+
     pub fn start_sheet(&mut self, _name: &str) {
         self.sheets += 1;
         self.row_cells = 0;
@@ -52,8 +56,12 @@ impl XlsxBook {
         Ok(())
     }
 
-    pub fn end_row(&mut self) {
+    /// # Errors
+    ///
+    /// Never; the signature is the built-in one's.
+    pub fn end_row(&mut self) -> Result<(), Error> {
         self.row_cells = 0;
+        Ok(())
     }
 
     pub fn cell_count(&self) -> usize {

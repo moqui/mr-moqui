@@ -20,7 +20,7 @@ use std::time::Instant;
 use moqui_lib::object::Value;
 
 use super::definition::TransitionDef;
-use crate::context::{Error, ExecutionContext};
+use crate::context::{Error, ErrorKind, ExecutionContext};
 use crate::entity::{query_rest, EntityFacade};
 use crate::user::{self, login_user, logout, CODE_NOT_VALID, FACTOR_INFO, SEND_CODE, VALIDATE_CODE};
 use crate::web::{self, WebRequest};
@@ -118,6 +118,7 @@ fn entity_list(
     master: bool,
     items: &[Value],
 ) -> Result<Value, Error> {
+    check_list_size(items)?;
     let mut out = Vec::new();
     for item in items {
         let Value::Map(map) = item else {
@@ -186,7 +187,26 @@ fn service_one(extra: &[String], parameters: &BTreeMap<String, Value>, verb: &st
     crate::service::run(&path, verb, parameters)
 }
 
+/// The most elements a JSON list as the body of a REST request may have, each of them one call: as many as the rows of
+/// one page of entity REST.
+const MAX_LIST_CALLS: usize = 1000;
+
+/// Refuse a list of more than [`MAX_LIST_CALLS`] elements, before its first call.
+pub(super) fn check_list_size(items: &[Value]) -> Result<(), Error> {
+    if items.len() <= MAX_LIST_CALLS {
+        return Ok(());
+    }
+    Err(Error::of_kind(
+        ErrorKind::BadRequest,
+        format!(
+            "The JSON list has {} elements and a request may have {MAX_LIST_CALLS}: send them in several requests",
+            items.len()
+        ),
+    ))
+}
+
 fn service_list(call: &Call<'_>, verb: &str, items: &[Value]) -> Result<Value, Error> {
+    check_list_size(items)?;
     let mut out = Vec::new();
     for item in items {
         let Value::Map(map) = item else {

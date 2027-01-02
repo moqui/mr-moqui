@@ -192,13 +192,23 @@ fn collapse_secret() -> zeroize::Zeroizing<Vec<u8>> {
 /// room, so the push service can neither find a room id from it nor tell that two users' pushes are of one room; at
 /// most 32 characters of the base64url alphabet (RFC 8030 §5.4).
 pub fn collapse_key(device: &str, room_id: &str, clear: bool) -> String {
+    let kind = if clear { "clear" } else { "message" };
+    collapse_digest(&format!("moqui-chat-push-collapse\0{device}\0{kind}\0{room_id}"))
+}
+
+/// The collapse key of a device's other pushes by FCM ([`super::fcm`]): those of one `tag`, or of one SIM bridge. Made as
+/// [`collapse_key`] is, so neither the tag nor that two users' pushes are of one call can be told from it.
+pub(crate) fn notice_collapse_key(device: &str, kind: &str, tag: &str) -> String {
+    collapse_digest(&format!("moqui-push-collapse\0{device}\0{kind}\0{tag}"))
+}
+
+fn collapse_digest(of: &str) -> String {
     use hmac::{KeyInit, Mac};
     let secret = collapse_secret();
     let Ok(mut mac) = hmac::Hmac::<sha2::Sha256>::new_from_slice(&secret) else {
         return String::new();
     };
-    let kind = if clear { "clear" } else { "message" };
-    mac.update(format!("moqui-chat-push-collapse\0{device}\0{kind}\0{room_id}").as_bytes());
+    mac.update(of.as_bytes());
     let digest = mac.finalize().into_bytes();
     let hex: String = digest.iter().take(15).map(|byte| format!("{byte:02x}")).collect();
     format!("c{hex}")

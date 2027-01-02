@@ -505,3 +505,17 @@ fn keys_of_a_json_field_are_searched_by_name() {
         "skipped with its field"
     );
 }
+
+#[test]
+fn a_find_by_a_list_takes_as_many_values_as_its_limit() {
+    let listed = |count: usize| {
+        let ids: Vec<String> = (0..count).map(|at| at.to_string()).collect();
+        conditions(&search(&[("testId", &ids.join(",")), ("testId_op", "in")]))
+    };
+    let Some(Condition::In(_, values)) = listed(super::MAX_IN_VALUES).pop() else {
+        panic!("no condition");
+    };
+    assert_eq!(values.len(), super::MAX_IN_VALUES);
+    // more is told as an error of the field, as a value that is not valid is, and is no condition
+    assert!(listed(super::MAX_IN_VALUES + 1).is_empty());
+}

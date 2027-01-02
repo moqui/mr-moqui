@@ -37,7 +37,7 @@
     <service verb="store" noun="ScrapeTarget">
         <description>Create or update a moqui.monitor.ScrapeTarget (System › Monitor › Checks). allowPrivateNetwork Y lets it
             reach loopback and private addresses; setting Y, or changing the URL of a target that has it, needs
-            MONITOR_PRIVATE_NETWORK.</description>
+            MONITOR_PRIVATE_NETWORK. A bearerToken needs an https url, or one of this machine itself.</description>
         <in-parameters>
             <parameter name="targetId" required="true"/><parameter name="url"/><parameter name="serviceName"/>
             <parameter name="intervalSeconds" type="Integer"/><parameter name="timeoutSeconds" type="Integer"/>

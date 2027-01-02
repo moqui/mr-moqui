@@ -206,6 +206,9 @@ feature("directing: a host or a director requests; anyone else in the call asks 
         const id = "PRESENTER_SPEC_2"
         const notDirector = as(MEMBER, P + "request#Presenter", {presenterSessionId: id, requestText: "open the dashboard"})
         const asked = as(MEMBER, P + "ask#Presenter", {presenterSessionId: id, requestText: "show the west region"})
+        // the text has a limit, and a person has five asks waiting at most
+        const tooLong = as(MEMBER, P + "ask#Presenter", {presenterSessionId: id, requestText: "x".repeat(4001)})
+        const more = [2, 3, 4, 5, 6].map(n => as(MEMBER, P + "ask#Presenter", {presenterSessionId: id, requestText: `ask ${n}`}))
         const memberDecides = as(MEMBER, P + "decide#PresenterAsk", {presenterRequestId: asked.presenterRequestId, decision: "once"})
         const decided = as(HOST, P + "decide#PresenterAsk", {presenterRequestId: asked.presenterRequestId, decision: "director"})
         const again = as(HOST, P + "decide#PresenterAsk", {presenterRequestId: asked.presenterRequestId, decision: "once"})
@@ -221,7 +224,7 @@ feature("directing: a host or a director requests; anyone else in the call asks 
         const stale = as(HOST, P + "revoke#PresenterDirector", revoke)
         const periods = sys(() => Array.from(ec.entity.find("moqui.agent.AgentPresenterDirector").condition(pair).list()))
         const status = requestId => sys(() => ec.entity.find("moqui.agent.AgentPresenterRequest").condition("presenterRequestId", requestId).one().statusId)
-        return {joined, notDirector, asked, memberDecides, decided, again, direct, dropped, hostRequest, revoked, afterRevoke, first, renewal, stale, periods,
+        return {joined, notDirector, asked, tooLong, more, memberDecides, decided, again, direct, dropped, hostRequest, revoked, afterRevoke, first, renewal, stale, periods,
             askStatus: status(asked.presenterRequestId), droppedStatus: status(direct.presenterRequestId),
             hostStatus: status(hostRequest.presenterRequestId)}
     },
@@ -229,6 +232,9 @@ feature("directing: a host or a director requests; anyone else in the call asks 
         r.joined.errors == ""
         r.notDirector.reasonCode == "notFound"
         r.asked.statusId == "AgpqAsked"
+        r.tooLong.reasonCode == "badRequest"
+        r.more.slice(0, 4).every(one => one.statusId == "AgpqAsked")
+        r.more[4].reasonCode == "tooMany"
         r.memberDecides.reasonCode == "notAllowed"
         r.decided.errors == ""
         r.again.reasonCode == "decided"

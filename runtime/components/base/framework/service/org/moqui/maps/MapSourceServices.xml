@@ -418,8 +418,8 @@ along with this software (see the LICENSE.md file). If not, see
             and kept by the tag, as read#ArchiveTile keeps them; no tile is read), their distinct contents and bytes, and
             the archive's size near enough (bytes), with the zooms of the request the archive has. Refused (reasonCode,
             reason): BBOX_INVALID, ZOOMS_INVALID, SOURCE_MISSING, SOURCE_GONE, SOURCE_CHANGED (no longer that tag and size),
-            NO_ZOOMS, TOO_MANY_TILES (the box covers more than maxTiles tiles, at most 4,000,000, counted before anything is
-            read), TOO_LARGE (bytes past maxBytes), NOT_READ (logged). Writes nothing. It reads whatever location it is
+            NO_ZOOMS, TOO_MANY_TILES (the box covers more than maxTiles tiles, 4,000,000 with none given and at most, counted
+            before anything is read; coveredCount says how many it covers), TOO_LARGE (bytes past maxBytes), NOT_READ (logged). Writes nothing. It reads whatever location it is
             given, so no group is granted it and it is not remote: MapPackages.js calls it after its check of the
             owner.</description>
         <in-parameters>
@@ -440,6 +440,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="valid" type="Boolean"/>
             <parameter name="reasonCode"/>
             <parameter name="reason"/>
+            <parameter name="coveredCount" type="Long"/>
             <parameter name="tileCount" type="Long"/>
             <parameter name="contentCount" type="Long"/>
             <parameter name="tileBytes" type="Long"/>
@@ -447,6 +448,24 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="minZoom" type="Integer"/>
             <parameter name="maxZoom" type="Integer"/>
         </out-parameters>
+    </service>
+
+    <service verb="estimate" noun="PackageArchives" allow-remote="false" semaphore="fail" semaphore-parameter="userId"
+            semaphore-ignore="600">
+        <description>The archives of an offline map package of userId's estimated one after another (estimate#PackageExtract),
+            each against what those before it left of the package's 4,000,000 tiles and of maxBytes, ending at the first
+            past either: results, one answer for each archive read, in order. Overlays (isOverlay) come last, and are not
+            read when no basemap archive could be. One run a user at a time (the semaphore): a second fails at once. It
+            reads whatever location it is given, so no group is granted it and it is not remote: MapPackages.js calls it
+            after its check of the owner.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="archives" type="List" required="true"><description>[{isOverlay, parameters}]: the parameters of
+                estimate#PackageExtract but its limits</description></parameter>
+            <parameter name="maxBytes" type="Long" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="results" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/MapPackages.js').execute('estimateArchives', context))</script></actions>
     </service>
 
     <service verb="build" noun="PackageExtract" type="rust" location="moqui_tools::maps_extract::build_package_extract" allow-remote="false" outside-effect="resource">
@@ -564,7 +583,8 @@ along with this software (see the LICENSE.md file). If not, see
             (estimate#PackageExtract); the rest near enough; and what is left out and why (omitted: a layer not offered,
             a provider's remote tiles, record layers, a profile's overlay layers). Refused (applied false, reasonCode,
             reason): BBOX_INVALID, ZOOMS_INVALID, CONFIG_UNAVAILABLE, NO_ARCHIVE (no registered basemap archive can be cut),
-            TOO_MANY_TILES, TOO_LARGE (past maps@package-max-bytes, 2 GiB, with the estimate), TOO_LARGE_FOR_USER (with
+            TOO_MANY_TILES (4,000,000 in all its archives), TOO_LARGE (past maps@package-max-bytes, 2 GiB, with the estimate),
+            ESTIMATE_BUSY (another estimate of theirs still runs, one at a time), TOO_LARGE_FOR_USER (with
             their other packages past maps@package-user-max-bytes, 8 GiB). The postal and Overture rows are counted in the
             region and sized near enough. Changes nothing. MAPS_APP_SERVICES.</description>
         <implements service="org.moqui.maps.MapSourceServices.define#PackageRequest"/>

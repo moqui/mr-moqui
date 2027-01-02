@@ -416,6 +416,15 @@ impl PostgresBackend {
                 Ok(())
             })
         })?;
+        // before the days are read, and some minutes back for a write that began before now and is not committed yet: the last
+        // copy updates a row that is there already
+        let started = self
+            .tx
+            .with_reserve(|conn| conn.query("SELECT (now() - interval '10 minutes')::text AS started", &[]))?
+            .first()
+            .and_then(|row| row.get("started"))
+            .map(to_plain_string)
+            .ok_or_else(|| Error::new("the database did not give its time"))?;
         let day = column(split.day);
         let day_value = format!("COALESCE({day}, indexed_at)");
         let rows = self.tx.with_reserve(|conn| {
@@ -435,13 +444,6 @@ impl PostgresBackend {
         days.extend(self.upcoming_days());
         let days: Vec<Date> = days.into_iter().collect::<HashSet<_>>().into_iter().collect();
         self.add_days(mapping, &new, split, &days);
-        let started = self
-            .tx
-            .with_reserve(|conn| conn.query("SELECT now()::text AS started", &[]))?
-            .first()
-            .and_then(|row| row.get("started"))
-            .map(to_plain_string)
-            .ok_or_else(|| Error::new("the database did not give its time"))?;
         let copy = self.copy_sql(mapping, &old, &new, split);
         // Every row's day is among `days`; a day whose partition could not be made goes to the default partition.
         for day in &days {

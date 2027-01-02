@@ -130,6 +130,11 @@ pub(crate) fn may_direct(facade: &EntityFacade, session: &EntityValue, user_id: 
 pub(crate) const NO_DIRECTOR: &str =
     "the person who asked no longer directs the presenter, or is no longer in the call";
 
+/// The longest text of a request asked from a call, in characters.
+const MAX_ASK_TEXT: usize = 4_000;
+/// The asks of one person that wait for a host in a session at most.
+const MAX_ASKS_WAITING: i64 = 5;
+
 /// Whether `request` may start, or go on: its sender still directs the session, or a host approved it as an ask, which
 /// needs no director, only a sender who is still in the call.
 pub(crate) fn may_go_on(facade: &EntityFacade, session: &EntityValue, request: &EntityValue) -> Result<bool, LibError> {
@@ -282,6 +287,25 @@ fn revoke_presenter_director(parameters: &Parameters, facade: &EntityFacade) -> 
     change_director(parameters, facade, false)
 }
 
+/// Whether `user` has as many asks waiting for a host as one person may. Their session is locked, so that asks at the same
+/// time are counted one after the other.
+fn has_most_asks(facade: &EntityFacade, session_id: &str, user: &str) -> Result<bool, LibError> {
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    facade
+        .find(SESSION)?
+        .eq("presenterSessionId", Value::string(session_id))
+        .for_update(true)
+        .use_cache(false)
+        .one()?;
+    let waiting = facade
+        .find(REQUEST)?
+        .eq("presenterSessionId", Value::string(session_id))
+        .eq("requestedByUserId", Value::string(user))
+        .eq("statusId", Value::string("AgpqAsked"))
+        .count()?;
+    Ok(waiting >= MAX_ASKS_WAITING)
+}
+
 /// `ask#Presenter`: a signed-in participant who does not direct asks; a host decides.
 fn ask_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(session) = session_of(facade, parameters)? else {
@@ -292,6 +316,9 @@ fn ask_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if request_text.is_empty() {
         return refuse("badRequest", "Say what you would like the presenter to do");
     }
+    if request_text.chars().count() > MAX_ASK_TEXT {
+        return refuse("badRequest", "That is too long: say it in fewer words");
+    }
     if text(&session, "statusId") == "AgpnEnded" || !in_call(facade, &session, &user)? {
         return refuse("notFound", "Presenter not found");
     }
@@ -301,6 +328,9 @@ fn ask_presenter(parameters: &Parameters, facade: &EntityFacade) -> Out {
     } else {
         "AgpqAsked"
     };
+    if status == "AgpqAsked" && has_most_asks(facade, &session_id, &user)? {
+        return refuse("tooMany", "Wait until a host has decided what you asked before");
+    }
     let request_id = add_request(facade, &session_id, &user, &request_text, None, status)?;
     if status == "AgpqQueued" {
         if let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) {

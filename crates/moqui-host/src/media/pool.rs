@@ -101,9 +101,14 @@ pub(crate) struct PoolConfig {
     pub require_sandbox: bool,
 }
 
+/// The callers of one user who wait outside the queue at most, each with its request's thread; the next is refused
+/// [`JobError::Busy`].
+const MOST_OUTSIDE_OF_USER: usize = 16;
+
 /// A caller's turn in the queue: how long it waits at most, and whom it is for (a user, or an empty id where no one is
 /// signed in), whose callers together take at most half of the queue, so others are let in beside them: the rest of
-/// theirs wait outside it, in their order. None is the server's own, which has no such share.
+/// theirs, up to [`MOST_OUTSIDE_OF_USER`], wait outside it, in their order. None is the server's own, which has no such
+/// share.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Turn {
     pub wait: Duration,
@@ -875,6 +880,15 @@ impl Pool {
             before || !queue.in_share(who, most)
         });
         let past_share = past_share.cloned();
+        let has_most_outside = past_share.as_ref().is_some_and(|who| {
+            let theirs = queue.outside.iter().filter(|(_, whose)| whose == who);
+            theirs.count() >= MOST_OUTSIDE_OF_USER
+        });
+        if has_most_outside {
+            drop(queue);
+            self.shared.record("busy", &JobError::Busy.message());
+            return Err(JobError::Busy);
+        }
         if past_share.is_none() && queue.waiting.len() >= most {
             // no room to wait: only a helper free now, when no one waits before this caller
             let free = if queue.waiting.is_empty() {

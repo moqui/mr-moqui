@@ -2,7 +2,7 @@
 spec({ server: false, timeout: 60 })
 
 browser.runInPage({
-    scripts: ["/files/component/dev-aide/screen/devstatic/DevAide.js"],
+    scripts: ["/js/MoquiLib.js", "/files/component/dev-aide/screen/devstatic/DevAide.js"],
     test: "/files/component/dev-aide/test/client/pages/DevAide.page.js",
 })
 

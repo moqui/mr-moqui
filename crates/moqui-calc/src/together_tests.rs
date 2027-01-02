@@ -577,16 +577,16 @@ fn a_room_opened_after_a_save_follows_rule_edits_and_their_undo_by_its_own_ids()
 #[test]
 fn the_others_in_a_document_are_seen_by_name_and_place_and_one_who_left_is_not() {
     let presence = Presence::default();
-    presence.set(
+    assert!(presence.set(
         "doc-1",
         "c1",
         "ann",
         "Ann",
         Some(1),
         json!({"row": 2, "column": 3, "width": 1, "height": 1}),
-    );
-    presence.set("doc-1", "c2", "otto", "Otto", Some(0), json!(null));
-    presence.set("doc-2", "c3", "vic", "Vic", None, json!(null));
+    ));
+    assert!(presence.set("doc-1", "c2", "otto", "Otto", Some(0), json!(null)));
+    assert!(presence.set("doc-2", "c3", "vic", "Vic", None, json!(null)));
     let seen = presence.peers("doc-1", "c1");
     assert_eq!(seen.len(), 1, "not oneself, nor another document's");
     assert_eq!(seen[0]["name"], "Otto");
@@ -596,7 +596,12 @@ fn the_others_in_a_document_are_seen_by_name_and_place_and_one_who_left_is_not()
         (ann["userId"].as_str(), ann["area"]["column"].as_i64()),
         (Some("ann"), Some(3))
     );
-    presence.leave("doc-1", "c2");
+    // a client id is its user's in the document, who may take it again; in another document it is free
+    assert!(!presence.set("doc-1", "c2", "ann", "Ann", None, json!(null)));
+    assert!(presence.set("doc-1", "c2", "otto", "Otto", Some(2), json!(null)));
+    assert!(presence.set("doc-2", "c2", "ann", "Ann", None, json!(null)));
+    assert_eq!(presence.peers("doc-1", "c1")[0]["sheet"], 2);
+    presence.leave("doc-1", "c2", "otto");
     assert!(presence.peers("doc-1", "c1").is_empty());
 }
 

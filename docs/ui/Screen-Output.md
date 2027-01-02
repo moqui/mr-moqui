@@ -54,12 +54,16 @@ What is kept whole:
 Streaming the output bounds the response's memory; the rows of a long list are bounded by reading them as they are
 written:
 
-- **A csv, text or xml form-list** is read a row at a time: its `entity-find` opens the find's iterator
+- **A csv, text, xml or xlsx form-list** is read a row at a time: its `entity-find` opens the find's iterator
   (`EntityFind.iterator()`), and each row's `row-actions` and field `from` run when the row is written. A csv export
   of every row (`pageNoLimit`, the list's csv link) holds one row at a time. A form-list over a list from the screen's
   actions reads the list, but makes its rows as it writes them.
-- **Kept whole:** an html, qvt or tui form-list, which reads its rows more than once (row forms, then rows), an
-  aggregated one (`group-by`, `sub-list`, `show-total`), and xlsx, which sizes its columns to their text.
+- **Kept whole:** an html, qvt or tui form-list, which reads its rows more than once (row forms, then rows),
+  and an aggregated one (`group-by`, `sub-list`, `show-total`).
+- **An xlsx workbook** is kept whole until it is sent, since its columns are sized to their text. It may have
+  `screen-facade@xlsx-max-cells` cells (2,000,000 by default, 0 for no limit) in all its sheets, each 100 bytes of a text
+  counted as one more, and 1,048,576 rows in a sheet. An export past either fails with an error that says so and sends no
+  file; the csv export has no such limit.
 - **`use-iterator`** in an `entity-find` makes the list a cursor for the screen's own actions too: `iterate` and an
   unpaginated `section-iterate` read it a row at a time. A page with a limit is still a list. A form-list's row
   count (`_formListResultCount`) is known once its last row is written.

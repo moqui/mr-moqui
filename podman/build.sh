@@ -138,6 +138,7 @@ if [ "$agent_image" -eq 1 ]; then
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT
     mkdir "$stage/chromium" "$stage/theseus"
+    cp -a "$root/podman/rustup.sh" "$stage/rustup.sh"
     rust_version=
     if [ "$rust" -eq 1 ]; then
         rust_version=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' "$root/rust-toolchain.toml")
@@ -259,6 +260,7 @@ fi
 if [ "$build_image" -eq 1 ]; then
     build=$stage/build
     mkdir -p "$build/tree"
+    cp -a "$root/podman/rustup.sh" "$build/rustup.sh"
     cp -a "$binary" "$build/moqui"
     chmod 755 "$build/moqui"
     cp -a "$ml_helper" "$build/moqui-ml-helper"

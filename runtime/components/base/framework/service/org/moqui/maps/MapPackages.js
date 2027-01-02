@@ -41,6 +41,9 @@ const STALE_MS = 60 * 60 * 1000
 // keeps no start and no end) is judged lost after this long since its ServiceJobRun row was written
 const QUEUED_STALE_MS = 6 * 60 * 60 * 1000
 const MAX_PACKAGES = 50
+// the tiles a package's region may cover in all its archives together, each counted before its directories are read
+// (moqui-tools maps_extract.rs MAX_TILES is the same, the most of one archive)
+const MAX_TILES = 4000000
 const MAX_ZOOM = 16
 const DEFAULT_MAX_BYTES = 2147483648
 const DEFAULT_USER_MAX_BYTES = 8589934592
@@ -345,8 +348,35 @@ function userBytes(exceptPackageId) {
     return total
 }
 
+// estimate#PackageArchives: the walk of a package's archives, each with what those before it left of the tiles and bytes:
+// {results}, estimate#PackageExtract's answer for each (with an error's text in error), ending at the first past either
+// limit. Overlays come after the basemaps, and are not read when no basemap could be
+function estimateArchives(p) {
+    let tilesLeft = MAX_TILES
+    let bytesLeft = Number(p.maxBytes)
+    let basemaps = 0
+    const results = []
+    for (const archive of Array.from(p.archives || [])) {
+        if (archive.isOverlay && !basemaps) break
+        const errors = []
+        // 0 bytes would be no limit
+        const limits = {maxTiles: tilesLeft, maxBytes: Math.max(1, bytesLeft)}
+        const out = probe(S + "estimate#PackageExtract", Object.assign({}, archive.parameters, limits), errors) || {}
+        results.push({valid: !!out.valid, reasonCode: out.reasonCode, reason: out.reason, error: errors[0], bytes: out.bytes,
+            tileCount: out.tileCount, minZoom: out.minZoom, maxZoom: out.maxZoom})
+        if (pastLimit(out)) break
+        if (!out.valid) continue
+        tilesLeft -= Number(out.coveredCount) || 0
+        bytesLeft -= Number(out.bytes) || 0
+        if (!archive.isOverlay) basemaps++
+    }
+    return {results}
+}
+const pastLimit = out => ["TOO_LARGE", "TOO_MANY_TILES"].includes(text(out?.reasonCode))
+
 // What the package would hold, from the archives' directories and counts of the lookup rows: {ok, estimate, revisions}
-// or a refusal: NO_ARCHIVE (no registered basemap archive to cut), TOO_LARGE past maps@package-max-bytes, TOO_LARGE_FOR_USER
+// or a refusal: NO_ARCHIVE (no registered basemap archive to cut), ESTIMATE_BUSY while another estimate of the user's
+// reads the archives, TOO_MANY_TILES past MAX_TILES in all, TOO_LARGE past maps@package-max-bytes, TOO_LARGE_FOR_USER
 // past maps@package-user-max-bytes with the user's other packages (exceptPackageId, the one updated, left out)
 function estimateOf(fields, exceptPackageId) {
     const config = effectiveConfig(fields.mapProfileId)
@@ -358,28 +388,49 @@ function estimateOf(fields, exceptPackageId) {
     let bytes = 0
     let tileCount = 0
     const limit = maxBytes()
-    const estimateOne = (id, label, source) => {
+    const walks = archives.map(archive => ({
+        id: archive.layerIds[0],
+        label: archive.entries.map(entry => entry.label).join(", "),
+        source: archive.source
+    }))
+    for (const entry of archives.length ? overlaysOf(fields, box) : []) {
+        if (entry.tilesStatus === "ready") {
+            const source = sources().packageOverlayArchive(entry.overlayId)
+            if (source.ok) walks.push({id: "overlay:" + entry.overlayId, label: entry.label, source, isOverlay: true})
+            else omitted.push({id: "overlay:" + entry.overlayId, kind: "overlay", reason: text(source.reason)})
+        } else bytes += Math.max(1024, (Number(entry.featureCount) || 0) * 200)
+    }
+    let results = []
+    if (walks.length) {
         const errors = []
-        const out = probe(S + "estimate#PackageExtract", Object.assign(extractParameters(source, fields), {maxBytes: limit}), errors)
-        if (!out || !out.valid) {
-            if (text(out?.reasonCode) === "TOO_LARGE" || text(out?.reasonCode) === "TOO_MANY_TILES") return out
-            if (errors.length) ec.logger.warn("Map package estimate: " + id + " not estimated: " + errors[0])
+        const walked = probe(S + "estimate#PackageArchives", {
+            userId: ec.user.userId,
+            archives: walks.map(walk => ({isOverlay: !!walk.isOverlay, parameters: extractParameters(walk.source, fields)})),
+            maxBytes: limit
+        }, errors)
+        // the service's semaphore: one of the user's at a time
+        if (!walked && text(errors[0]).includes("service semaphore"))
+            return refused("ESTIMATE_BUSY", L("Another estimate of an offline map of yours is still running: try again when it has ended"))
+        if (!walked) throw new Error(errors[0] || L("the map archive could not be read"))
+        results = Array.from(walked.results || [])
+    }
+    for (const [i, out] of results.entries()) {
+        const {id, label, source} = walks[i]
+        if (pastLimit(out)) return refused(text(out.reasonCode), reasonOf(out))
+        if (!out.valid) {
+            if (out.error) ec.logger.warn("Map package estimate: " + id + " not estimated: " + out.error)
             omitted.push({id, kind: "archive", reason: reasonOf(out)})
-            return null
+            continue
         }
         layers.push({id, label, bytes: Number(out.bytes) || 0, tileCount: Number(out.tileCount) || 0,
             minZoom: Number(out.minZoom), maxZoom: Number(out.maxZoom)})
         revisions[id] = source.revision
         bytes += Number(out.bytes) || 0
         tileCount += Number(out.tileCount) || 0
-        return null
     }
-    for (const archive of archives) {
-        const stop = estimateOne(archive.layerIds[0], archive.entries.map(entry => entry.label).join(", "), archive.source)
-        if (stop) return refused(text(stop.reasonCode), reasonOf(stop))
+    for (const archive of archives)
         if (revisions[archive.layerIds[0]] !== undefined)
             for (const id of archive.layerIds.slice(1)) revisions[id] = archive.source.revision
-    }
     // a package needs a basemap archive of this server: a provider's tiles are not packaged
     if (!layers.length)
         return refused(
@@ -387,17 +438,6 @@ function estimateOf(fields, exceptPackageId) {
             L("No map archive of this server can be cut for this region: an offline map needs a basemap registered under Maps › Configuration › Archives"),
             {estimate: {omitted}}
         )
-    for (const entry of overlaysOf(fields, box)) {
-        if (entry.tilesStatus === "ready") {
-            const source = sources().packageOverlayArchive(entry.overlayId)
-            if (!source.ok) {
-                omitted.push({id: "overlay:" + entry.overlayId, kind: "overlay", reason: text(source.reason)})
-                continue
-            }
-            const stop = estimateOne("overlay:" + entry.overlayId, entry.label, source)
-            if (stop) return refused(text(stop.reasonCode), reasonOf(stop))
-        } else bytes += Math.max(1024, (Number(entry.featureCount) || 0) * 200)
-    }
     bytes += lookupBytes(fields, box) + mapAssetBytes(archives.filter(archive => revisions[archive.layerIds[0]] !== undefined))
     // record layers and a profile's other overlay layers are not packaged in this build
     for (const layer of Array.from(config.recordLayers || []))
@@ -551,16 +591,25 @@ function userBusy(exceptPackageId) {
             .disableAuthz()
             .list()
     )
-    const other = rows.find(row => String(row.packageId) !== String(exceptPackageId || "") && !endStale(row))
-    return other
+    return busyWith(rows.find(row => String(row.packageId) !== String(exceptPackageId || "") && !endStale(row)))
+}
+const busyWith = other =>
+    other
         ? refused("PACKAGE_BUSY", say("Your offline map ${name} is being built: wait for it to end, or cancel it", {name: text(other.name)}))
         : null
-}
+// The same read with no lock and ending nothing, before the estimate: userBusy decides after it
+const userBusyNow = exceptPackageId =>
+    busyWith(
+        Array.from(find(PACKAGE, {ownerUserId: ec.user.userId}).condition("statusId", "in", BUSY).orderBy("createdDate,packageId").list())
+            .find(row => String(row.packageId) !== String(exceptPackageId || "") && !runEnded(row))
+    )
 
 function createPackage(p) {
     if (!text(ec.user.userId)) throw new Error(L("Sign in to make an offline map"))
     const request = requestOf(p)
     if (!request.ok) return request
+    const building = userBusyNow(null)
+    if (building) return building
     // the estimate reads the archives' directories, slowly for a large region: before the user's row is locked
     const found = estimateOf(request.fields)
     if (!found.ok) return found
@@ -654,6 +703,8 @@ function updatePackage(p) {
     // the estimate first, unlocked; then under the user's and the package's locks the checks again
     const request = requestOf(asked.getMap())
     if (!request.ok) return request
+    const building = userBusyNow(asked.packageId)
+    if (building) return building
     const found = estimateOf(request.fields, asked.packageId)
     if (!found.ok) return found
     lockUser()
@@ -1645,6 +1696,7 @@ function cleanPackages() {
 const operations = {
     schedulePackageBuilds,
     estimatePackage,
+    estimateArchives,
     createPackage,
     updatePackage,
     cancelPackage,

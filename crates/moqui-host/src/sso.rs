@@ -894,6 +894,11 @@ impl SsoClient for HuskarlSso {
         let Some(end_session) = end_session else {
             return Ok(None);
         };
+        // the address gets the ID token, so it is held to what the provider's other endpoints are
+        if let Err(err) = secure_url(&end_session, "end session endpoint") {
+            tracing::warn!(flow = %flow.auth_flow_id, "Single sign-out at the provider left out: {err}");
+            return Ok(None);
+        }
         let mut query = form_urlencoded::Serializer::new(String::new());
         if let Some(hint) = id_token_hint {
             query.append_pair("id_token_hint", hint);

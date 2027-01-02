@@ -51,7 +51,8 @@ use crate::group_db::{number, text, Out};
 use crate::maps_tiles::{archive_directory, archive_header, content_key, decompress, read_exact, TILE_MAX};
 
 const PACKAGE: &str = "moqui.maps.MapPackage";
-/// The most tiles one extract may cover (the box's tiles over its zooms, counted before anything is read). One zoom is
+/// The most tiles one extract may cover, and a package's extracts together (MapPackages.js MAX_TILES): the box's tiles
+/// over its zooms, counted before anything is read. One zoom is
 /// found and written at a time: its tile IDs (8 bytes each) are held while it is, each tile found (a [`Located`], 24
 /// bytes) is handed on as it is found, and the writer keeps a directory entry (24 bytes) for each tile that is not part
 /// of a run and a bounded map of the contents it may share.
@@ -227,6 +228,8 @@ pub(crate) struct Located {
 /// cut (those of the request the source has).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Estimate {
+    /// The tiles the box covers at the zooms, whether the source has them or not: what was looked up
+    pub covered: u64,
     pub tiles: u64,
     pub contents: u64,
     pub tile_bytes: u64,
@@ -263,7 +266,7 @@ fn covered(cut: &Cut, (low, high): (u8, u8)) -> Result<u64, Refusal> {
         return Err(refused(
             "TOO_MANY_TILES",
             format!(
-                "the region covers {covered} tiles at zooms {low} to {high}, more than the {} a package may: choose a smaller region or fewer zooms",
+                "the region covers {covered} tiles at zooms {low} to {high}, more than the {} left to the package: choose a smaller region or fewer zooms",
                 cut.max_tiles
             ),
         ));
@@ -367,8 +370,8 @@ pub(crate) fn estimate(
     }
     let content = content_key(tag, size);
     let header = archive_header(source, &content, size)?;
-    let zooms = match zooms_of(&header, cut).and_then(|zooms| covered(cut, zooms).map(|_| zooms)) {
-        Ok(zooms) => zooms,
+    let (zooms, covered) = match zooms_of(&header, cut).and_then(|zooms| Ok((zooms, covered(cut, zooms)?))) {
+        Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
     // A clustered archive stores its contents in tile ID order, a shared one at its first tile's place: a content past
@@ -398,6 +401,7 @@ pub(crate) fn estimate(
         })?;
     }
     let found = Estimate {
+        covered,
         tiles,
         contents,
         tile_bytes,
@@ -762,7 +766,7 @@ fn zoom(parameters: &BTreeMap<String, Value>, key: &str, default: u8) -> u8 {
 }
 
 /// The cut a request asks: its box (west, south, east, north), zooms (minZoom, maxZoom), maxTiles (at most
-/// [`MAX_TILES`]) and maxBytes (none when 0 or absent).
+/// [`MAX_TILES`], and that with none) and maxBytes (none when 0 or absent).
 fn cut_of(parameters: &BTreeMap<String, Value>) -> Result<Cut, Refusal> {
     let side = |key: &str| float(parameters, key).unwrap_or(f64::NAN);
     let bbox = Bbox::new(side("west"), side("south"), side("east"), side("north"))
@@ -777,7 +781,6 @@ fn cut_of(parameters: &BTreeMap<String, Value>) -> Result<Cut, Refusal> {
     }
     let max_tiles = number(parameters, "maxTiles")
         .and_then(|value| u64::try_from(value).ok())
-        .filter(|value| *value > 0)
         .map_or(MAX_TILES, |value| value.min(MAX_TILES));
     let max_bytes = number(parameters, "maxBytes")
         .and_then(|value| u64::try_from(value).ok())
@@ -849,6 +852,7 @@ fn source_of(parameters: &BTreeMap<String, Value>) -> Result<(String, String, u6
 
 /// `estimate#PackageExtract`: what cutting the box and zooms of a request from the archive at `location` (pinned as
 /// `tag` of `size` bytes, a file on disk by `modifiedMillis` too) would make, from its directories alone. Out: `valid`,
+/// `coveredCount` (the tiles looked up),
 /// `tileCount`, `contentCount`, `tileBytes`, `bytes` (the archive's size near enough), `minZoom` and `maxZoom` (the
 /// zooms of the request the archive has); refused (`reasonCode`, `reason`): BBOX_INVALID, ZOOMS_INVALID,
 /// SOURCE_MISSING, SOURCE_GONE, SOURCE_CHANGED, NO_ZOOMS, TOO_MANY_TILES, TOO_LARGE (past `maxBytes`). An archive that
@@ -878,6 +882,7 @@ pub(crate) fn estimate_package_extract(
     };
     let mut out = out;
     out.insert("valid".to_string(), Value::Bool(true));
+    out.insert("coveredCount".to_string(), count(estimated.covered));
     out.insert("tileCount".to_string(), count(estimated.tiles));
     out.insert("contentCount".to_string(), count(estimated.contents));
     out.insert("tileBytes".to_string(), count(estimated.tile_bytes));

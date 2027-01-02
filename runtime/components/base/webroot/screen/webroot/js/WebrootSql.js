@@ -137,8 +137,10 @@
     sql.tsv = (columns, records) => [columns.map(tsvCell).join("\t")]
         .concat((records || []).map((record) => record.map(tsvCell).join("\t"))).join("\n");
 
+    // a cell a spreadsheet would read as a formula is text, a plain number as it is (moqui_lib::string::csv_formula_guarded)
     const csvCell = (value) => {
-        const text = cellText(value);
+        let text = cellText(value);
+        if (/^[\t\r\0]/.test(text) || (/^\s*[=+\-@]/.test(text) && !/^\s*[+-]?[\d,]*\.?\d+$/.test(text))) text = "'" + text;
         return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
     };
     sql.csv = (columns, records) => [columns.map(csvCell).join(",")]

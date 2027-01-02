@@ -1406,7 +1406,7 @@ mod tests {
             let qty_value = if id.is_empty() { Value::Null } else { Value::F64(qty) };
             book.cell(&[(id_value, String::new())], Default::default()).unwrap();
             book.cell(&[(qty_value, String::new())], Default::default()).unwrap();
-            book.end_row();
+            book.end_row().unwrap();
         }
         let bytes = book.to_bytes().unwrap();
         let mut parameters = BTreeMap::new();
@@ -1918,6 +1918,16 @@ mod tests {
             r#"<table:table table:name="Word"><table:table-row table:number-rows-repeated="many"><table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell></table:table-row></table:table>"#,
         );
         every_entry_point_refuses(&word, "is not a number");
+    }
+
+    /// An xlsb's workbook part is read as records though the package's relationships name it, and its sheets are counted.
+    #[test]
+    fn an_xlsbs_named_workbook_part_is_read_as_its_records() {
+        let package = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.bin"/></Relationships>"#;
+        // BrtBeginBook and BrtEndBook, neither with a body
+        let workbook = [0x83, 0x01, 0x00, 0x84, 0x01, 0x00];
+        let bytes = xlsx_with_parts(&[("_rels/.rels", package), ("xl/workbook.bin", &workbook)]);
+        check_book(&bytes, MAX_SHEET_CELLS).unwrap();
     }
 
     /// An xlsx as a spreadsheet program writes it (`import_book`), with one of its parts put in place of its own.

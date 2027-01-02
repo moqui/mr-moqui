@@ -359,3 +359,18 @@ fn a_controllers_report_has_one_refusal_for_every_reason() {
     }
     report("CB_ACTIVE", "the-callback-token").unwrap();
 }
+
+/// SEC-TLS-244: a status URL's answer settles an action, so it is https, or http for an adapter that allows private addresses.
+#[test]
+fn a_status_url_is_https_unless_the_adapter_allows_private_addresses() {
+    for allow_internal in [false, true] {
+        assert!(super::check_status_url("", allow_internal).is_ok());
+        assert!(super::check_status_url("https://deploy.example.test/status?kind=a", allow_internal).is_ok());
+        assert!(super::check_status_url("https://user:word@deploy.example.test/status", allow_internal).is_err());
+        assert!(super::check_status_url("deploy.example.test/status", allow_internal).is_err());
+        assert_eq!(
+            super::check_status_url("http://10.0.0.5/status", allow_internal).is_ok(),
+            allow_internal
+        );
+    }
+}

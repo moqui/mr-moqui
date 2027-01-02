@@ -553,9 +553,11 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- hemp: framework:process/NotifyUsers -->
     <service verb="store" noun="WebPushSubscription" type="rust" location="moqui_core::service::web_push::store_subscription">
         <description>Store the current user's browser subscription (the PushSubscription's endpoint and its p256dh and
-            auth keys, base64url). The endpoint must be https and the keys a P-256 point and 16 bytes. An endpoint stored
-            before, for this user or another, becomes this user's and is enabled again, so a browser never gets another
-            account's pushes after a sign-in. Refuses with an error when no user is signed in or push is not built.</description>
+            auth keys, base64url). The endpoint must be https, of 4096 characters at most, and the keys a P-256 point and
+            16 bytes. An endpoint stored before, for this user or another, becomes this user's and is enabled again, so a
+            browser never gets another account's pushes after a sign-in. Past push/web@max-subscriptions of the user's,
+            browsers and UnifiedPush apps together, the longest unregistered is deleted. Refuses with an error when no user
+            is signed in or push is not built.</description>
         <in-parameters>
             <parameter name="endpoint" required="true"/>
             <parameter name="p256dhKey" required="true"/>
@@ -650,7 +652,7 @@ along with this software (see the LICENSE.md file). If not, see
             unexpired device key of the user's (one with a deviceName), so the registration always ends with its device:
             revoke#UserDeviceKey or logout with revokeLoginKey deletes it, renew#UserDeviceKey moves it to the new key. A
             token stored before, for this user or another, becomes this registration and is enabled again; an older token
-            of the same device key is replaced.</description>
+            of the same device key is replaced. UnifiedPush registrations count toward push/web@max-subscriptions.</description>
         <in-parameters>
             <parameter name="provider" required="true"><description>fcm or unifiedpush</description></parameter>
             <parameter name="token" required="true"><description>The FCM registration token, or the UnifiedPush endpoint (an

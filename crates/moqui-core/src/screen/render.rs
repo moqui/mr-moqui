@@ -524,7 +524,7 @@ impl RenderState {
             mode_by_option: Cell::new(false),
             output_kind,
             binary,
-            xlsx: RefCell::new(super::xlsx::XlsxBook::default()),
+            xlsx: RefCell::new(super::xlsx::XlsxBook::new(facade.conf().xlsx_max_cells)),
             macro_location,
             screen_path_index: Cell::new(0),
             page_path: std::cell::OnceCell::new(),
@@ -710,8 +710,8 @@ pub fn send_redirect_and_stop_render(url: &str) {
 /// another character outside the URI set — becomes `/` too, as Java's catch does. With an `http-host`
 /// the absolute target is sent, as Java sends it.
 ///
-/// A target that is not a path of this site and not an `http(s)` URL — a protocol-relative one, or another
-/// scheme — goes to the root. Java sends those as they are; the port does not, and the difference is
+/// A target that is not a path of this site and not an `http(s)` URL — a protocol-relative one, another scheme, or
+/// a path with a `\` or a tab in it — goes to the root. Java sends those as they are; the port does not, and the difference is
 /// recorded in `plans/Parity-Diffs.md`.
 pub(super) fn http_redirect_location(factory: &ExecutionContextFactory, location: &str) -> String {
     let reduce = factory.webapp_setting(WEBAPP, "http-host").is_empty();
@@ -740,7 +740,9 @@ fn redirect_location(location: &str, reduce_http: bool) -> String {
         }
         return clean.to_string();
     }
-    if clean.starts_with("//") || has_scheme(clean) {
+    // a browser reads a `\` in a path as a `/` and leaves a tab out
+    let path = clean.split(['?', '#']).next().unwrap_or(clean);
+    if clean.starts_with("//") || has_scheme(clean) || path.contains(['\\', '\t']) {
         return "/".to_string();
     }
     clean.to_string()
@@ -1378,6 +1380,14 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
     let info = &state.url_info;
     let defs = &info.path_defs;
     let last = defs.len().saturating_sub(1);
+    // A screen that the user is not in the group of runs none of its actions, and the request is refused before any runs.
+    // The default screens under the one a qvt request names are not refused here: the client asks for each level on its
+    // own, so the parent still renders, and the level below is refused when it is asked for.
+    let available = available_screens(info);
+    let defaults = info.full_path.len().saturating_sub(info.minimal_path.len());
+    if state.render_mode != "qvt" || available < defs.len().saturating_sub(defaults) {
+        path_items_available(info, defs.len())?;
+    }
     // The saved find of the request or the user's default for the target, before any action reads its parameters.
     super::saved_finds::apply_on_render(state)?;
     // before the path's actions run, as a default is chosen for a page asked for
@@ -1395,7 +1405,11 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
         for (index, def) in defs.iter().enumerate() {
             frames.enter_screen(def, index == last)?;
             state.screen_path_index.set(index);
-            if let Some(actions) = def.always_actions.as_ref().filter(|_| !path_error_since(mark)) {
+            if let Some(actions) = def
+                .always_actions
+                .as_ref()
+                .filter(|_| index < available && !path_error_since(mark))
+            {
                 let _required = require_if_proposed(def);
                 actions.run()?;
             }
@@ -1447,7 +1461,11 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
             frames.enter_screen(def, index == last)?;
             if index >= first_pre {
                 state.screen_path_index.set(index);
-                if let Some(actions) = def.pre_actions.as_ref().filter(|_| !path_error_since(mark)) {
+                if let Some(actions) = def
+                    .pre_actions
+                    .as_ref()
+                    .filter(|_| index < available && !path_error_since(mark))
+                {
                     let _required = require_if_proposed(def);
                     actions.run()?;
                 }
@@ -1504,24 +1522,31 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
     Ok(())
 }
 
+/// How many screens of the path, from the root, are there for the user: those before the first whose subscreens item is
+/// limited to a user group the user is not in.
+fn available_screens(info: &ScreenUrlInfo) -> usize {
+    let mut steps = info.path_defs.iter().zip(&info.full_path);
+    let refused = steps.position(|(def, name)| {
+        let item = def.subscreens.get(name);
+        item.is_some_and(|item| !item.is_valid_in_current_context())
+    });
+    refused.map_or(info.path_defs.len(), |above| above + 1)
+}
+
 /// Refuse a path whose screens before `count` include a subscreens item limited to a user group the user is not in
 /// (`SubscreensItem.userGroupId`, `isValidInCurrentContext`): the screens a render starts above or at, and every screen
 /// of a transition's path.
 pub(super) fn path_items_available(info: &ScreenUrlInfo, count: usize) -> Result<(), Error> {
-    let defs = &info.path_defs;
-    for index in 1..count.min(defs.len()) {
-        let item = info
-            .full_path
-            .get(index - 1)
-            .and_then(|name| defs[index - 1].subscreens.get(name));
-        if item.is_some_and(|item| !item.is_valid_in_current_context()) {
-            return Err(Error::of_kind(
-                ErrorKind::Unauthorized,
-                format!("The screen {} is not available", defs[index].screen_name),
-            ));
-        }
+    match info
+        .path_defs
+        .get(available_screens(info)..count.min(info.path_defs.len()))
+    {
+        Some([refused, ..]) => Err(Error::of_kind(
+            ErrorKind::Unauthorized,
+            format!("The screen {} is not available", refused.screen_name),
+        )),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Render the first screen to render, which renders the ones below it through `sri.renderSubscreen`.

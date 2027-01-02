@@ -217,6 +217,16 @@ fn sql_literals_are_redacted() {
     assert!(!redact_sql("SELECT 1 -- private secret").contains("secret"));
     assert!(!redact_text("Authorization: Bearer password123 password='another secret'").contains("password123"));
     assert!(!redact_text("Authorization: Bearer password123 password='another secret'").contains("another secret"));
+    // the whole value of an authorization, whatever its scheme, and only that line or quoted text
+    assert_eq!(
+        redact_text("Authorization: Basic dXNlcjpwYXNz\nAccept: text/plain"),
+        "Authorization: \"[redacted]\"\nAccept: text/plain"
+    );
+    assert_eq!(
+        redact_text(r#"{"authorization":"Digest username=x, response=y","status":401}"#),
+        r#"{"authorization":"[redacted]","status":401}"#
+    );
+    assert_eq!(redact_text("token=abc next step"), "token=\"[redacted]\" next step");
     assert!(!sensitive_key("gen_ai.usage.input_tokens"));
     assert!(sensitive_key("access_token"));
 }
@@ -371,6 +381,31 @@ fn cumulative_histogram_extremes_are_only_kept_for_fresh_intervals() {
         )
         .unwrap();
     assert_eq!(number(&reset.documents[0], "min"), 5.0);
+}
+
+#[test]
+fn a_rollup_at_its_limit_of_series_goes_on_with_those_it_has() {
+    let point = |series: &str, start: i64| {
+        Document::from_iter([
+            ("series_fingerprint".into(), Value::string(series)),
+            ("bucket_start".into(), Value::I64(start)),
+            ("count".into(), Value::I64(1)),
+            ("sum".into(), Value::F64(1.0)),
+        ])
+    };
+    let input = vec![
+        point("a", 0),
+        point("b", 0),
+        point("c", 60_000),
+        point("a", 120_000),
+        point("b", 120_000),
+    ];
+    let result = maintenance::rollup_limited(input, "hour", 3_600_000, 2).unwrap();
+    let totals: Vec<(String, f64)> = result
+        .iter()
+        .map(|document| (text(document, "series_fingerprint"), number(document, "count")))
+        .collect();
+    assert_eq!(totals, [("a".to_string(), 2.0), ("b".to_string(), 2.0)]);
 }
 
 #[test]

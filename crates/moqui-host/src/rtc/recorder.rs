@@ -324,7 +324,8 @@ impl Spool for FileSpool {
     type File = std::io::BufWriter<std::fs::File>;
 
     fn create(&mut self, name: &str) -> std::io::Result<Self::File> {
-        Ok(std::io::BufWriter::new(std::fs::File::create(self.path(name))?))
+        // a name given twice in a recording is an error, never a segment written over one that waits to be stored
+        Ok(std::io::BufWriter::new(std::fs::File::create_new(self.path(name))?))
     }
 
     fn discard(&mut self, name: &str) {

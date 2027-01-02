@@ -118,7 +118,7 @@ pub(super) fn check_aggregations(
     ) -> Result<(), Error> {
         for (id, agg) in aggs {
             if let Some((field, kind)) = measure(agg) {
-                let config = &defaults[field];
+                let config = &defaults[field.strip_suffix(".keyword").unwrap_or(field)];
                 if matches!(kind, Measure::Sum | Measure::Average)
                     && !config["ratio"].is_null()
                     && config["ratio"] != false
@@ -394,6 +394,12 @@ mod tests {
             refused.message()
         );
         assert!(refused.message().contains("sum of won by the sum of offered"));
+        // a field is the same by its keyword name
+        let keyword = aggs(json!({"r":{"avg":{"field":"rate.keyword"}}}));
+        assert!(check_aggregations(&body, &json!({}), &keyword)
+            .unwrap_err()
+            .message()
+            .starts_with("RATIO_AGGREGATE"));
         // its least and greatest are still values of the ratio
         assert!(check_aggregations(&body, &json!({}), &aggs(json!({"r":{"max":{"field":"rate"}}}))).is_ok());
         let balance = aggs(json!({"q":{"sum":{"field":"onHand"}}}));

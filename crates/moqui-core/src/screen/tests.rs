@@ -636,6 +636,13 @@ fn redirect_json_list_security_headers_and_cors() {
     let response = serve_at(&world.factory, bad_json, &web);
     assert_eq!(response.status, 401, "{}", response.body_text());
 
+    // A list runs one call for each element, a thousand at most.
+    let empty = vec![Value::Map(indexmap::IndexMap::default()); 1001];
+    assert!(super::dispatch::check_list_size(&empty[..1000]).is_ok());
+    let over = super::dispatch::check_list_size(&empty).unwrap_err();
+    assert_eq!(crate::web::status_for(&over), 400);
+    assert!(over.message().contains("1001 elements"), "{over}");
+
     let mut https = request("GET", "/");
     https.https = true;
     let response = serve_at(&world.factory, https, &web);

@@ -852,7 +852,7 @@ fn finish(
 }
 
 /// While the run is in the registry: every [`SAMPLE_EVERY`] a sample of the server for a run on this server, and every
-/// [`CHECK_EVERY_SAMPLES`] of those a check that the user who started it can still log in and holds `LOAD_RUNNER`;
+/// [`CHECK_EVERY_SAMPLES`] of those a check that the user who started it can still log in and may run loads;
 /// when not, the run is stopped now. A run lasts no longer than its starter's right to run it.
 fn watch(factory: &Arc<ExecutionContextFactory>, active: &Active) {
     let mut ticks: u32 = 0;
@@ -892,19 +892,18 @@ fn watch(factory: &Arc<ExecutionContextFactory>, active: &Active) {
     }
 }
 
-/// Whether `user` can still log in and holds `LOAD_RUNNER`, read in a context of its own.
+/// Whether `user` can still log in and may still run loads ([`super::refusal`]), read in a context of its own.
 fn may_still_run(factory: &Arc<ExecutionContextFactory>, user: &str) -> Result<(), String> {
     let context = factory.new_context();
     let _entered = context.enter();
     if let Err(err) = moqui_core::user::internal_login_user(user) {
         return Err(format!("the user who started it can no longer log in: {err}"));
     }
-    let holds = moqui_core::user::has_permission(super::PERMISSION).unwrap_or(false);
+    let refusal = super::refusal();
     forget_user(&context);
-    if holds {
-        Ok(())
-    } else {
-        Err("the user who started it no longer has the LOAD_RUNNER permission".to_string())
+    match refusal {
+        None => Ok(()),
+        Some(why) => Err(format!("the user who started it may no longer run loads: {why}")),
     }
 }
 

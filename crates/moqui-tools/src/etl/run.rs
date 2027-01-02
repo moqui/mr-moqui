@@ -543,7 +543,7 @@ pub fn run(facade: &EntityFacade, mapping: &Mapping, options: &RunOptions) -> Ru
         outcome.failure.get_or_insert_with(|| err.to_string());
     }
     let mut state = lock(&state);
-    let log = lock(&errors);
+    let mut log = lock(&errors);
     outcome.extract_count = etl.extract_count();
     outcome.skip_count = etl.skip_count();
     outcome.load_count = if options.check { 0 } else { state.loaded };
@@ -559,7 +559,7 @@ pub fn run(facade: &EntityFacade, mapping: &Mapping, options: &RunOptions) -> Ru
     outcome.committed = state.committed;
     outcome.errors = log.kept.clone();
     if log.count > 0 {
-        outcome.error_csv = Some(log.csv_text());
+        outcome.error_csv = Some(log.take_csv());
     }
     if outcome.failure.is_none() && !options.check && (etl.stopped() || (options.join_caller && log.count > 0)) {
         outcome.failure = Some(match log.kept.first() {

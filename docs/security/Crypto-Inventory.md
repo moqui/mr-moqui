@@ -43,7 +43,7 @@ crypto_inventory`, write what the new row is for, and add a new key or algorithm
 | `crates/moqui-core/src/service/chat_bridge_edge.rs` | mac, hash | The MAC of a webhook an edge node hands on |
 | `crates/moqui-core/src/service/chat_bridge_web.rs` | mac, hash, random | The addresses a network fetches a message's files at (HMAC-SHA256) |
 | `crates/moqui-core/src/service/chat_keys.rs` | mac, hash | The key a browser's chat store is sealed under (HMAC-SHA256 of the user and device) |
-| `crates/moqui-core/src/service/chat_push.rs` | mac, hash, random | The collapse key of a chat push (HMAC-SHA256) |
+| `crates/moqui-core/src/service/chat_push.rs` | mac, hash, random | The collapse key of a chat push and of an FCM push (HMAC-SHA256) |
 | `crates/moqui-core/src/service/derived/store.rs` | mac, hash | The names of kept pictures and read books in their store, which nobody can work out from the file (HMAC-SHA256, 160 bits kept) |
 | `crates/moqui-core/src/service/mesh_admin.rs` | mac, hash, random | Confirms an administrator's command over a mesh (HMAC-SHA256) |
 | `crates/moqui-core/src/service/queued_authz.rs` | mac, hash | The MAC of a queued service call's grant |

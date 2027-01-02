@@ -531,6 +531,10 @@ or a port redirect) and only a conf file names it, or nothing does, name it in `
   setting, where it was set and the switch to set, and that listener's row on System Home says it. Setting the switch
   either way ends it.
 
+**Upgrading to the limits of exports and REST lists.** An xlsx export of a screen has at most
+`screen-facade@xlsx-max-cells` cells (2,000,000); a deployment that exports more sets it higher, or exports CSV. A REST
+request whose body is a JSON list has at most 1000 elements; a program that sends more splits them over several requests.
+
 **Upgrading to the new defaults** ([plan](../plans/archive/Runtime-Config.md), §3.9). A server opens HTTPS (8443) and SSH
 (2222) and nothing else, so a new server is set up by turning on what it needs, in the conf beforehand or while it
 runs. What changed from the defaults before:
@@ -873,6 +877,7 @@ The settings most deployments set or should know. Their defaults are in `MoquiDe
 | `terminal@recording`, `recording-days`, `recording-max-mb` | `offer`, `30`, `256` | Recording what a session shows: offered to its owner, `always` on every host session, or `off`; kept 30 days, each stopping at 256 MB ([Terminal](ui/Terminal.md#recording)) |
 | `terminal@run-as`, `terminal@run-as-sudo`, `terminal@run-as-exec` | `server`, `sudo`, empty | Host sessions as the server's OS user, or with `person` as each user's own OS account through sudo, on Linux, once the server is set up for it; `run-as-exec` is the binary sudo runs as root, empty for the server's own, which only root may be able to change (below; [Terminal](ui/Terminal.md#os-accounts)) |
 | `terminal@token-key` | generated | The key of a host session's `MOQUI_TERMINAL_TOKEN`, generated and kept with the other secrets ([Terminal](ui/Terminal.md#driving-a-session)) |
+| `screen-facade@xlsx-max-cells` | `2000000` | The cells an xlsx export of a screen may have in all its sheets, each 100 bytes of a text counted as one more; past it the export fails with an error that says so; 0 is no limit but the format's rows ([Screen-Output](ui/Screen-Output.md#rows)) |
 | `screen-facade/pdf@chromium-path` | empty | The Chromium for PDF and the browser tests; empty looks in `runtime/chromium`, then for an installed Chromium, Google Chrome or Microsoft Edge (the PATH and the OS's install locations) |
 | `load-runner@targets`, `load-runner@max-runs`, `load-runner@max-users` | empty, `1`, `1000` | Load runs from Tools: the URL prefixes a run may reach besides this server and loopback (any URL on a dev instance; plain http to another machine only when listed), the loads at once, and the users a run |
 | `maps@external-requests`, `maps@import-max-bytes`, `maps@max-features` | `true`, `536870912` (512 MiB), `5000` | Maps ([plan](../plans/archive/Maps.md#42-metadata-and-effective-settings)): `false` stops the server's outside map requests (a geocoder, a Geo data download) and its handing a browser a profile with outside URLs; the largest Geo data download or file and what it may unzip to; the most features one overlay or viewport query returns (`0`: record layers off) |
@@ -1645,7 +1650,8 @@ screen does not edit this seed job's schedule.
   sendUrl="backup.lan" username="backup" allowPrivateNetwork="Y"/>`), or in Tools › Data as an administrator. The remote directory or key prefix is its message type's `sendPath`. Only the archives
   the remote lacks are sent; a promotion is a rename there, and an archive the ladder drops is deleted there. An
   incremental whose parent a promotion renamed is sent again (over plain SFTP only its `moqui-backup.txt`), so every
-  copy names its parent as it is now called. With `incremental` and `chainIncrementals`, a night sends one
+  copy names its parent as it is now called. A run that cannot read the backup directory says so as an error and deletes
+  nothing on the remote. With `incremental` and `chainIncrementals`, a night sends one
   incremental. Two job parameters shape it:
   - `mirrorTransport`: `sftp` or `s3`. Empty picks `s3` for a `sendUrl` of `s3://<bucket>`, else `sftp`. For S3 add
     `?region=<region>` (default `us-east-1`) and, for a store other than AWS (MinIO, R2, B2),
@@ -2627,6 +2633,12 @@ organization's) keeps its old rule ids and holds on every rule; reset or edit it
 start](#data-and-the-first-start)). A demo server with a conf of its own sets `tools@demo-data-confirmed="true"`: without it a
 first start on an empty database leaves the demo data out, and `moqui load types=all` loads nothing. A script that loads
 all types there adds `confirmDemoData=true`. Development and test instances load it as before.
+
+**Monitor asks for https** in two more places since January 2027. A scrape target with a bearer token and an `http` address
+(other than this machine's own) fails, and Monitor › Checks shows why: give it an `https` address and its token again, or
+delete the target and make it again without the token. A recovery adapter's status URL with `http` is not polled unless the
+adapter allows private addresses: its actions then end at their deadline, and the log says why. Correct it in Monitor ›
+Recovery.
 
 **Accounts, approvals and generic writes** ask more since December 2026:
 
@@ -4109,11 +4121,11 @@ as, and when it was deposited), never a value.
 **Who changes an environment.** The first set-up is any INSTANCE_ADMIN's. Once an environment names an approver group,
 only the group's members change it, make an instance in it, or change a cluster, host, image or database host that its
 instances use. A change that lets more happen with fewer people needs two of them: another or no approver group, recovery
-group, vault, required pipeline or unseal method, or single-person deploys, machine access, automatic recovery or an
+group, vault, required pipeline or unseal method, a longer lease time limit or none, or single-person deploys, machine access, automatic recovery or an
 automatic unseal turned on. It waits, whole, under *Changes waiting for approval* on the Environments tab, and nothing is
 changed until another member approves it (`approve#InstanceEnvironmentChange`); any member cancels it. In a group with no
 other member who has an open account and holds INSTANCE_ADMIN there is nobody to ask, and the change is made at once. Each
-of these fields' changes is in the audit log.
+of these fields' changes, and the transport's, is in the audit log.
 
 An approver group is taken only when it exists and has a member with an open account who holds INSTANCE_ADMIN
 (`noApprover`), and a recovery group only with a member who has an open account (`noHolder`). When the last such member of

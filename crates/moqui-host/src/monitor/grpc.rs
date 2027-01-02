@@ -212,7 +212,7 @@ impl Otlp {
     /// Decode the message of a request whose key [`KeyFirst`] authorized through its serde form, as the HTTP receiver
     /// does a protobuf body. tonic has decoded the message, held to `body-limit` by `max_decoding_message_size`, after
     /// the key was checked.
-    async fn receive<T: Send + 'static>(
+    async fn receive<T: prost::Message + 'static>(
         &self,
         signal: Signal,
         request: Request<T>,
@@ -226,14 +226,15 @@ impl Otlp {
             return Err(Status::unauthenticated("an ingest key is required"));
         };
         let message = request.into_inner();
+        // the message's whole size counts for the key, as a body's does over HTTP
+        let extra_bytes = (message.encoded_len() as u64).saturating_sub(authorized.declared_bytes);
         let username = authorized.username.clone();
         receiver::run_as(&self.factory, username, move |factory, ec| {
+            receiver::record_bytes(factory, &authorized.key, extra_bytes);
             let json =
                 to_json(&message).map_err(|error| Refusal::new(400, format!("OTLP normalization failed: {error}")))?;
             let answer = receiver::enqueue(factory, &authorized.source, authorized.client_only, |decoder| {
-                let decoded = decoder.decode_value(signal, &json, &authorized.key, &authorized.source);
-                receiver::record_bytes(factory, &authorized.key, (decoded.documents.len() as u64) * 256);
-                Ok(decoded)
+                Ok(decoder.decode_value(signal, &json, &authorized.key, &authorized.source))
             })?;
             receiver::touch_key(factory, ec, &authorized.key);
             Ok(answer)

@@ -391,7 +391,15 @@ impl<S: Spool> Recorder<S> {
                 for id in ids {
                     self.close(&id, now_ms, true)?;
                 }
-                self.states.retain(|id, _| id.leg.as_deref() != Some(&**leg));
+                // the leg may come back in this period: its tracks go on from their numbers, so no file name comes twice
+                for (id, state) in &mut self.states {
+                    if id.leg.as_deref() == Some(&**leg) {
+                        *state = TrackState {
+                            seq: state.seq,
+                            ..TrackState::default()
+                        };
+                    }
+                }
                 Ok(())
             }
         }

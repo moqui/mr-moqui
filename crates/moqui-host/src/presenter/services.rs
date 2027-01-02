@@ -1456,7 +1456,7 @@ fn check_presenter_readiness(parameters: &Parameters, _facade: &EntityFacade) ->
         super::enabled(),
         urls.is_empty(),
         plain_remote_link(&urls),
-        moqui_core::context::conf_env::setting("instance@instance-purpose").trim() == "production",
+        moqui_core::context::conf_env::instance_purpose() == "production",
         blocked.as_deref(),
     );
     let mut check = moqui_lib::object::ValueMap::default();

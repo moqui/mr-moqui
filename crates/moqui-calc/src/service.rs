@@ -1282,7 +1282,8 @@ fn get_calc_cells(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
             let selection = parameters
                 .get("selection")
                 .map_or(Json::Null, |selection| together::place_of(&to_json(selection)));
-            presence.set(&key, &client, &user, &names::public(&user), Some(sheet), selection);
+            // a client id that another person's view has keeps that one's place, and this view has none
+            let _ = presence.set(&key, &client, &user, &names::public(&user), Some(sheet), selection);
             let peers = presence.peers(&key, &client);
             names::ask(&user, peers.iter().filter_map(|peer| peer["userId"].as_str()));
             let peers = json!({ "peers": peers });
@@ -2219,10 +2220,15 @@ fn file_name(title: &str, extension: &str) -> String {
     format!("{}.{extension}", if name.is_empty() { "CalcGrid" } else { name })
 }
 
+/// How long the formulas of an export may calculate: much longer than an open document's `calc@max-ms`, since a slow report
+/// still arrives, and no request or job thread is held for good.
+const EXPORT_CALCULATION: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// `render#CalcDocument`: a saved document as an `.xlsx` with its data and calculated values, with no room: what a
 /// scheduled report of the document sends. The saved version is read, the data sheets as the caller under `profileId`
 /// or their current access, and every data sheet must read whole: one not available, or with more rows than a sheet
-/// takes, refuses the run, as a report with an incomplete panel is refused.
+/// takes, refuses the run, as a report with an incomplete panel is refused; and so do formulas not calculated within
+/// [`EXPORT_CALCULATION`].
 fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Out {
     let Some(access) = access_or_current(parameters, facade) else {
         return Ok(BTreeMap::new());
@@ -2257,8 +2263,19 @@ fn render_calc_document(parameters: &BTreeMap<String, Value>, facade: &EntityFac
         Ok(model) => model,
         Err(err) => return refused(err.message()),
     };
-    // an export holds nobody up: it calculates for as long as it takes
+    // an export holds no room up, so it has far longer than an open document; one not calculated whole is not sent
+    model.set_evaluation_time_limit(Some(EXPORT_CALCULATION));
     model.evaluate();
+    let late = model.late_cells().len();
+    if late > 0 {
+        let text = "The formulas of this document take longer than ${minutes} minutes to calculate, so it was not exported: ${count} were not calculated in time";
+        return refused(
+            moqui_core::l10n::localize(text)
+                .unwrap_or_else(|_| text.to_string())
+                .replace("${minutes}", &(EXPORT_CALCULATION.as_secs() / 60).to_string())
+                .replace("${count}", &late.to_string()),
+        );
+    }
     let title = definition["title"].as_str().unwrap_or("CalcGrid");
     let saved = body["charts"].as_array().cloned().unwrap_or_default();
     let (charts, _) = crate::charts::trimmed(saved, &text(parameters, "definitionId"));

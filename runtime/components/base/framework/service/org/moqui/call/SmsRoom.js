@@ -158,6 +158,12 @@ function textMemberChoices(p) {
   return { numberList: choicesFor(me, theirs), phoneNumber: theirs }
 }
 
+/** The mappings of the text members a room has now. */
+const textMembersOf = (chatRoomId) => Array.from(find(MAPPING).condition('chatRoomId', chatRoomId).condition('thruDate', null)
+  .condition('memberChatActorId', 'not-equals', null).list())
+
+const tooManyText = (limits) => `A room has at most ${limits.smsRoomMaxMembers} text members`
+
 /**
  * Add a text member: the checks, then the rows in a transaction of their own (store#TextMember), the day's add counted, and
  * the welcome text sent after that commit. Out: chatActorId, chatRoomBridgeId, ourNumber, warning (pairRoomActive),
@@ -182,9 +188,9 @@ function addTextMember(p) {
     return refuse('blocked', 'You blocked this number')
   }
   const limits = policy()
-  const current = find(MAPPING).condition('chatRoomId', room.chatRoomId).condition('thruDate', null).condition('memberChatActorId', 'not-equals', null).list()
-  if (Array.from(current).some((row) => theirsOf(row) === dest.number)) return refuse('alreadyMember', 'This number is a text member of the room already')
-  if (Array.from(current).length >= limits.smsRoomMaxMembers) return refuse('tooManyMembers', `A room has at most ${limits.smsRoomMaxMembers} text members`)
+  const current = textMembersOf(room.chatRoomId)
+  if (current.some((row) => theirsOf(row) === dest.number)) return refuse('alreadyMember', 'This number is a text member of the room already')
+  if (current.length >= limits.smsRoomMaxMembers) return refuse('tooManyMembers', tooManyText(limits))
   if (counted('roomAdds:' + me) >= limits.smsRoomAddsPerDay) return refuse('dailyLimit', 'The limit of text members added in a day is reached')
   const choices = choicesFor(me, dest.number)
   if (!choices.length) return refuse('noRoomNumber', 'You have no number for room texts; an administrator can mark one')
@@ -248,8 +254,11 @@ function storeTextMember(p) {
     ec.message.addError(takenText({ takenRoomName: takenRoom.roomName, takenArchived: !!takenRoom.archivedDate }))
     return { reasonCode: 'noFreeNumber' }
   }
+  // counted again under the room's lock: others may have been added since add#TextMember looked
+  const limits = policy()
+  if (textMembersOf(room.chatRoomId).length >= limits.smsRoomMaxMembers) return refuse('tooManyMembers', tooManyText(limits))
   // Reserve in the new transaction that stores the member. A failed add rolls back its reservation.
-  if (!countersApi.sms('roomAdds:' + me, today(), 1, policy().smsRoomAddsPerDay).allowed)
+  if (!countersApi.sms('roomAdds:' + me, today(), 1, limits.smsRoomAddsPerDay).allowed)
     return refuse('dailyLimit', 'The limit of text members added in a day is reached')
   // the number, never the adder's name for them: that is the room's (memberName)
   const actor = ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js')

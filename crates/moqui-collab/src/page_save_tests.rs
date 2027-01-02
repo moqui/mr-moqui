@@ -685,11 +685,15 @@ fn a_document_that_is_closed_while_it_is_busy_holds_no_other() {
     let _entered = context.enter();
     user(&facade, "alice");
     login("alice");
-    let (key, _) = team_page("BUSY", TEXT);
+    let (key, page_id) = team_page("BUSY", TEXT);
     crate::join(&key, "alice", &[]).unwrap();
     crate::leave_as(&key, Some("alice"));
     let room = crate::room_of(&key).unwrap();
     let busy = crate::lock(&room);
+    // a service that writes the page while it stays busy is told to try again, and writes nothing
+    let mine = TEXT.replace("- one", "- mine");
+    assert!(!is_conflict("BUSY", &page_id, &mine, ("baseText", TEXT)));
+    assert_eq!(page_text("BUSY", "Plan"), TEXT);
     std::thread::scope(|scope| {
         let closing = scope.spawn(|| crate::close_room(&key, &room, crate::Room::left));
         std::thread::sleep(std::time::Duration::from_millis(200));

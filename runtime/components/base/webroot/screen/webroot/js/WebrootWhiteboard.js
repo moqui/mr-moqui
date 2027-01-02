@@ -54,7 +54,8 @@
         let size = 0;
         for (const e of elements) {
             if (!board.allowed(e) || (latest.has(e.id) && !newer(e, latest.get(e.id)))) continue;
-            const text = JSON.stringify(e);
+            // the server takes no update with a link that a click on the board would not open
+            const text = JSON.stringify(e.link && !e.isDeleted ? {...e, link: linkOf(e.link)} : e);
             if (size && size + text.length > updateChars) { parts.push([]); size = 0; }
             size += text.length;
             parts[parts.length - 1].push(JSON.parse(text));

@@ -312,8 +312,14 @@ impl SetPlan {
         })
     }
 
-    /// Run the plan: `None` when a value is not one the plan answers as the script would, with nothing set.
+    /// Run the plan: `None` when a value is not one the plan answers as the script would, or a field is a page list that a
+    /// preview's text does not set (the script refuses it), with nothing set. The plan is shared with runs outside a
+    /// preview, so the field is asked about here and not when the plan is made.
     pub(super) fn run(&self) -> Option<Result<(), Error>> {
+        let guarded = |step: &Step| crate::script::preview::page_list_guarded(&step.field);
+        if self.steps.iter().any(guarded) {
+            return None;
+        }
         let mut found: Vec<(&str, Value)> = Vec::with_capacity(self.steps.len());
         for step in &self.steps {
             if let Some(value) = step.value(&found)? {

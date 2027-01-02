@@ -64,7 +64,7 @@ test("error text from a transition's answer", () => {
     assert.equal(pure.errorText(new Error("boom")), "boom");
     // a save's conflict, thrown in the client
     assert.equal(pure.errorText({ errors: "A.xml changed on disk" }), "A.xml changed on disk");
-    assert.equal(pure.storageKey("site", "tabs"), "moqui.devAide.tabs.site");
+    assert.equal(pure.storageKey("ann", "site", "tabs"), moqui.scopedKey("moqui.devAide.of.ann|tabs.site"));
 });
 
 test("go to definition takes the attribute value under the cursor", () => {
@@ -339,36 +339,39 @@ test("the Libraries panel reviews the chosen release and refreshes the owning co
 // a fresh IndexedDB of a test, dropped after
 const dropDatabase = (name) => new Promise((resolve) => { const request = indexedDB.deleteDatabase(name); request.onsuccess = request.onerror = request.onblocked = resolve; });
 
-test("an earlier version's drafts in localStorage move to IndexedDB once, and Assist's hand-off stays", async () => {
-    assert.deepEqual(pure.draftKeysToMove(["moqui.devAide.draft:service/A.xml.site", "moqui.devAide.draft:component://site/A.xml",
-        "moqui.devAide.tabs.site", null]), ["moqui.devAide.draft:service/A.xml.site"]);
+test("drafts in localStorage move to IndexedDB once, each its user's, and Assist's hand-off stays", async () => {
     const name = "moqui.devAide.test." + Date.now();
-    const draftKey = pure.storageKey("site", "draft:service/A.xml");
-    const handOff = "moqui.devAide.draft:component://site/service/A.xml";
+    const draftKey = pure.draftKey("ann", "site", { path: "service/A.xml" }), others = pure.draftKey("bob", "site", { path: "service/A.xml" });
+    const handOff = "moqui.devAide.draft:component://site/service/A.xml", tabs = pure.storageKey("ann", "site", "tabs");
+    const earlier = ["moqui.devAide.draft:service/A.xml.site", "moqui.devAide.tabs.site"];
+    assert.deepEqual(pure.draftKeysToMove([draftKey, handOff, tabs, ...earlier, null]), [draftKey]);
+    earlier.forEach((key) => localStorage.setItem(key, JSON.stringify({ text: "nobody's" })));
     localStorage.setItem(draftKey, JSON.stringify({ base: "h1", text: "<services/>\n" }));
     localStorage.setItem(handOff, JSON.stringify({ text: "proposed" }));
-    localStorage.setItem("moqui.devAide.tabs.site", JSON.stringify({ paths: ["service/A.xml"] }));
+    localStorage.setItem(tabs, JSON.stringify({ paths: ["service/A.xml"] }));
     try {
         const drafts = moqui.devAide.makeDrafts(name);
         assert.equal(await drafts.ready(), true);
         assert.deepEqual(await drafts.get(draftKey), { base: "h1", text: "<services/>\n" });
         assert.equal(localStorage.getItem(draftKey), null, "moved, not copied");
+        assert.equal(await drafts.get(others), null, "another user has drafts of their own");
+        assert.deepEqual(earlier.map((key) => localStorage.getItem(key)), [null, null], "an earlier version's, which name no user, are removed");
         assert.notEqual(localStorage.getItem(handOff), null, "Assist's hand-off is the builder's to take");
-        assert.notEqual(localStorage.getItem("moqui.devAide.tabs.site"), null, "the open tabs stay in localStorage");
+        assert.notEqual(localStorage.getItem(tabs), null, "the open tabs stay in localStorage");
         // the same API: set and drop answer whether they were written, get answers null for none
-        assert.equal(await drafts.set("moqui.devAide.draft:B.xml.site", { base: "h2", text: "b" }), true);
-        const written = await drafts.get("moqui.devAide.draft:B.xml.site");
+        assert.equal(await drafts.set(others, { base: "h2", text: "b" }), true);
+        const written = await drafts.get(others);
         assert.equal(written.text, "b");
         assert.ok(written.at > 0, "each draft has its time");
-        assert.equal(await drafts.drop("moqui.devAide.draft:B.xml.site"), true);
-        assert.equal(await drafts.get("moqui.devAide.draft:B.xml.site"), null);
+        assert.equal(await drafts.drop(others), true);
+        assert.equal(await drafts.get(others), null);
         // once: a second opening finds nothing to move and keeps what IndexedDB has
         await drafts.close();
         const again = moqui.devAide.makeDrafts(name);
         assert.equal((await again.get(draftKey)).text, "<services/>\n");
         await again.close();
     } finally {
-        [draftKey, handOff, "moqui.devAide.tabs.site"].forEach((key) => localStorage.removeItem(key));
+        [draftKey, handOff, tabs, ...earlier].forEach((key) => localStorage.removeItem(key));
         await dropDatabase(name);
     }
 });
@@ -379,7 +382,7 @@ test("pagehide's copy in localStorage is taken in only over an older draft", asy
     assert.equal(pure.draftNewer({ at: 1 }, { at: 2 }), false);
     assert.equal(pure.draftNewer({}, { at: 1 }), false, "a draft without a time is the oldest");
     const name = "moqui.devAide.test.newer." + Date.now();
-    const older = pure.storageKey("site", "draft:Older.xml"), newer = pure.storageKey("site", "draft:Newer.xml");
+    const older = pure.storageKey("ann", "site", "draft:Older.xml"), newer = pure.storageKey("ann", "site", "draft:Newer.xml");
     try {
         const first = moqui.devAide.makeDrafts(name);
         await first.set(older, { base: "b", text: "kept", at: 2000 });
@@ -401,7 +404,7 @@ test("pagehide's copy in localStorage is taken in only over an older draft", asy
 });
 
 test("with no IndexedDB the drafts stay in localStorage, and a move that fails leaves them there", async () => {
-    const key = pure.storageKey("site", "draft:Local.xml");
+    const key = pure.storageKey("ann", "site", "draft:Local.xml");
     try {
         const none = moqui.devAide.makeDrafts("moqui.devAide.test.none", null);
         assert.equal(await none.ready(), false);
@@ -588,6 +591,6 @@ test("a save's problems about another file stay beside the editor's check and op
 test("a .qvue saves after its XML screen, and a companion's draft is not its file's tab's", () => {
     const xml = { path: "screen/A/Board.xml", text: "x", saved: "" }, qvue = { path: "screen/A/Board.qvue", text: "y", saved: "" };
     assert.deepEqual(pure.saveOrder([qvue, xml]).map((buffer) => buffer.path), ["screen/A/Board.xml", "screen/A/Board.qvue"]);
-    assert.notEqual(pure.draftKey("r", { path: "screen/A/Board.xml" }), pure.draftKey("r", { path: "screen/A/Board.xml", owner: "screen/A/Board.qvue" }));
-    assert.ok(pure.isDraftKey(pure.draftKey("r", { path: "a.xml", owner: "b.qvue" })));
+    assert.notEqual(pure.draftKey("ann", "r", { path: "screen/A/Board.xml" }), pure.draftKey("ann", "r", { path: "screen/A/Board.xml", owner: "screen/A/Board.qvue" }));
+    assert.ok(pure.isDraftKey(pure.draftKey("ann", "r", { path: "a.xml", owner: "b.qvue" })));
 });

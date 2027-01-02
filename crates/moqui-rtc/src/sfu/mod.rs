@@ -49,7 +49,7 @@ use str0m::{Candidate, Input, Rtc};
 use crate::tap::{Kind, MediaTap, TapFrame};
 use crate::voices::{checked_name, is_check};
 use addresses::{Address, Addresses, Learned};
-use peer::{Peer, Propagated, TrackIn};
+use peer::{Peer, Propagated, TrackIn, MAX_REMOTE_CANDIDATES};
 
 /// A leg of a room: the call and the leg ids.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -629,7 +629,7 @@ impl Sfu {
         if replacing.is_none() && in_room >= self.config.max_legs_per_room {
             return Err(SfuError::RoomFull);
         }
-        let offer = browser_sdp(offer);
+        let offer = keep_candidates(browser_sdp(offer), MAX_REMOTE_CANDIDATES);
         let candidates = sdp_candidates(&offer);
         let offer = SdpOffer::from_sdp_string(&offer).map_err(|e| SfuError::BadSdp(e.to_string()))?;
 
@@ -711,21 +711,8 @@ impl Sfu {
     fn leg_sdp<'a>(&mut self, id: PeerId, sdp: &'a str) -> std::borrow::Cow<'a, str> {
         let sdp = browser_sdp(sdp);
         let count = sdp_candidates(&sdp);
-        let mut room = self.peers.get_mut(&id).map_or(0, |p| p.take_candidates(count));
-        if room == count {
-            return sdp;
-        }
-        sdp.split_inclusive('\n')
-            .filter(|line| {
-                if !line.starts_with(SDP_CANDIDATE) {
-                    return true;
-                }
-                let kept = room > 0;
-                room = room.saturating_sub(1);
-                kept
-            })
-            .collect::<String>()
-            .into()
+        let room = self.peers.get_mut(&id).map_or(0, |p| p.take_candidates(count));
+        keep_candidates(sdp, room)
     }
 
     /// An offer from the leg (an ICE restart, a track added or removed); returns the answer.
@@ -1420,6 +1407,24 @@ const SDP_CANDIDATE: &str = "a=candidate:";
 
 pub(crate) fn sdp_candidates(sdp: &str) -> usize {
     sdp.lines().filter(|line| line.starts_with(SDP_CANDIDATE)).count()
+}
+
+/// `sdp` with its first `room` candidates and without the others.
+fn keep_candidates(sdp: std::borrow::Cow<'_, str>, mut room: usize) -> std::borrow::Cow<'_, str> {
+    if sdp_candidates(&sdp) <= room {
+        return sdp;
+    }
+    sdp.split_inclusive('\n')
+        .filter(|line| {
+            if !line.starts_with(SDP_CANDIDATE) {
+                return true;
+            }
+            let kept = room > 0;
+            room = room.saturating_sub(1);
+            kept
+        })
+        .collect::<String>()
+        .into()
 }
 
 pub(crate) fn browser_sdp(sdp: &str) -> std::borrow::Cow<'_, str> {

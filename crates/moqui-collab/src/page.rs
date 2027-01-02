@@ -1022,7 +1022,8 @@ pub(crate) fn take_outside(
 ///
 /// # Errors
 ///
-/// Someone's change is of the same lines: their names are in the message.
+/// Someone's change is of the same lines: their names are in the message. Or the page is open and its document stays busy
+/// for longer than [`LIVE_WITHIN`].
 pub fn before_write(key: &str, file: &str, base: Option<&str>, text: &str) -> Result<Option<Writing>, Refusal> {
     let row = {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -1085,11 +1086,14 @@ pub fn before_write(key: &str, file: &str, base: Option<&str>, text: &str) -> Re
         }));
     };
     let mut editors = stored_editors(key)?;
-    if let Some(live) = room_of(key).and_then(|room| {
-        let room = held_within(&room, LIVE_WITHIN)?;
+    if let Some(room) = room_of(key) {
+        // what is in the open document alone is compared too, so a write waits for it, or is refused
+        let Some(room) = held_within(&room, LIVE_WITHIN) else {
+            return Err(Refusal::new(409, said(BUSY)));
+        };
         editors.extend(room.unsaved.iter().cloned());
-        Some(state_of(&room.doc))
-    }) {
+        let live = state_of(&room.doc);
+        drop(room);
         read(&live);
     }
     take_outside(&doc, &row, file, !editors.is_empty())?;
@@ -1141,6 +1145,14 @@ pub fn before_board_write(key: &str, file: &str, text: &str) -> Result<(), Refus
 
 fn said(text: &str) -> String {
     moqui_core::l10n::localize(text).unwrap_or_else(|_| text.to_string())
+}
+
+/// What a writer is told of a page whose open document stays busy.
+const BUSY: &str = "This page is open and busy just now, so nothing was saved. Wait a moment, and try again.";
+
+/// Whether `refusal` is of a page whose open document stayed busy: a later try gets past it, unlike what others changed.
+pub(crate) fn is_busy(refusal: &Refusal) -> bool {
+    refusal.message == said(BUSY)
 }
 
 /// The refusal of a text that changes what `editors` changed.

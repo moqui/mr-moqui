@@ -67,6 +67,7 @@ fn is_service_file(path: &std::path::Path) -> bool {
 impl ServiceOverlay {
     /// The overlay of `files`, over the entered context's service registry: the service files' definitions and the
     /// other files' texts. A file that is neither a service file nor a script (a screen, an entity file) is left out.
+    /// A Rust service the text has unchanged keeps its registered definition.
     /// The runtime runs a `type="script"` service's location as JavaScript, so only `.js` texts are held.
     ///
     /// # Errors
@@ -91,11 +92,12 @@ impl ServiceOverlay {
             ..Self::default()
         };
         if !parsed.is_empty() {
-            let made = super::define::overlaid_definitions(parsed)?;
+            let mut made = super::define::overlaid_definitions(parsed)?;
             // a Rust function is code of the server's, run by its registered name and authorization: the text may not
-            // name one anew, or another one, for a service
-            for (name, def) in &made.services {
-                let Some(def) = def else {
+            // name one anew, or another one, for a service, and it runs by its registered definition whatever the text
+            // has (`authenticate`, `outside-effect`, its parameters)
+            for (name, slot) in &mut made.services {
+                let Some(def) = slot else {
                     continue;
                 };
                 if !matches!(
@@ -104,16 +106,16 @@ impl ServiceOverlay {
                 ) {
                     continue;
                 }
-                let registered = super::define::find(name);
                 // the type too: a native service's conf runner is chosen by it, at the same location
-                if registered.is_none_or(|have| {
-                    have.kind != def.kind || have.location != def.location || have.service_type != def.service_type
-                }) {
+                let Some(registered) = super::define::find(name).filter(|have| {
+                    have.kind == def.kind && have.location == def.location && have.service_type == def.service_type
+                }) else {
                     return Err(Error::new(format!(
                         "service {name} is a Rust service its text defines anew or changes: save it to run it, \
                          unsaved text runs only XML Actions and scripts"
                     )));
-                }
+                };
+                *slot = Some(registered);
             }
             overlay.services = made.services;
             overlay.defined = made.defined;

@@ -202,9 +202,16 @@ fn with_load_slot_read<R>(facade: &EntityFacade, body: impl FnOnce(&LoadSlot) ->
 const KEPT_SERVICES: usize = 256;
 
 /// Keep a service element as [`data_file_services`] answers it: the newest [`KEPT_SERVICES`] only, so the list does not
-/// grow with every load for the life of the process, and a parameter named like a secret (a seed call's password) as
-/// `***` (SEC-DAT-96).
+/// grow with every load for the life of the process, without its secrets ([`shown_service`]; SEC-DAT-96).
 pub(super) fn keep_service(kept: &mut Vec<DataFileService>, service: &DataFileService) {
+    if kept.len() >= KEPT_SERVICES {
+        kept.drain(..=kept.len() - KEPT_SERVICES);
+    }
+    kept.push(shown_service(service));
+}
+
+/// A service element as it is kept, logged and told: a parameter named like a secret (a seed call's password) as `***`.
+fn shown_service(service: &DataFileService) -> DataFileService {
     let mut service = service.clone();
     for (name, value) in &mut service.parameters {
         let lower = name.to_ascii_lowercase();
@@ -216,10 +223,7 @@ pub(super) fn keep_service(kept: &mut Vec<DataFileService>, service: &DataFileSe
             *value = "***".to_string();
         }
     }
-    if kept.len() >= KEPT_SERVICES {
-        kept.drain(..=kept.len() - KEPT_SERVICES);
-    }
-    kept.push(service);
+    service
 }
 
 /// Service elements the loader has read, in order, the newest [`KEPT_SERVICES`]. They were called as they were read.

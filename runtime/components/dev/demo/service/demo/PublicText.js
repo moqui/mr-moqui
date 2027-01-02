@@ -160,6 +160,7 @@ const PUBLICATION = "mantle.party.FormPublication"
 const REGISTRATION = "mantle.work.registration."
 const LIST_POLICY = "mantle.marketing.contact.ContactListPolicy"
 const LEAD_RULE = "mantle.marketing.lead.MarketingLeadRule"
+const leadRuleShows = (row) => list(PUBLICATION, "formPublicationId", row.recordId).some(({fromDate}) => !!fromDate)
 const offerPublic = (fields) => has(REGISTRATION + "EventRegistrationOffer", {...fields, statusId: "EroPublished"})
 
 // a store that a site shows, or would once it is published
@@ -168,7 +169,8 @@ const RECURRING = "mantle.product.subscription.StoreRecurringOffer"
 const METHOD = "mantle.shipment.carrier.CarrierShipmentMethod"
 
 // by entity: the fields that show (none: every write is refused) when a row is updated, or created too with `create`, whether
-// the row's record is public, and `generated` where a generated text may be put in them
+// the row's record is public, and `generated` where a generated text may be put in them. A public record is not deleted
+// either; `shows` says whether a row is one where `isPublic` is of the text a write gives it
 const guarded = {
     "mantle.product.Product": {fields: ["productName", "description", "comments"], isPublic: (row) => productPublic(row.productId)},
     "mantle.product.ProductContent": {isPublic: (row) => productPublic(row.productId)},
@@ -187,7 +189,7 @@ const guarded = {
     // checkout offers
     [STORE + "ProductStorePromotion"]: {fields: ["itemDescription"], create: true, isPublic: (row) => storePublic(row.productStoreId)},
     [RECURRING]: {fields: ["offerName"], create: true, isPublic: (row) => storePublic(row.productStoreId) &&
-        !has(RECURRING, {productStoreId: row.productStoreId, offerName: row.offerName})},
+        !has(RECURRING, {productStoreId: row.productStoreId, offerName: row.offerName}), shows: (row) => storePublic(row.productStoreId)},
     [STORE + "ProductStoreShipOption"]: {isPublic: (row) => storePublic(row.productStoreId)},
     [METHOD]: {fields: ["description", "carrierPartyId"], create: true, isPublic: () => true},
     "mantle.product.ProductReview": {fields: ["statusId", "productReview", "displayName"], isPublic: () => true},
@@ -218,20 +220,20 @@ const guarded = {
     [SUPPORT + "SupportAppSetting"]: {isPublic: () => true},
     [SUPPORT + "SupportAppQueue"]: {isPublic: () => true},
     [SUPPORT + "ServicePolicy"]: {fields: ["defaultCategoryId"], create: true, isPublic: (row) => !!row.defaultCategoryId &&
-        !has(SUPPORT + "ServicePolicy", {organizationPartyId: row.organizationPartyId, defaultCategoryId: row.defaultCategoryId})},
+        !has(SUPPORT + "ServicePolicy", {organizationPartyId: row.organizationPartyId, defaultCategoryId: row.defaultCategoryId}), shows: (row) => !!row.defaultCategoryId},
     "mantle.request.RequestCategory": {fields: ["description"], isPublic: (row) => queuePublic(row.requestCategoryId)},
     "moqui.screen.form.DbForm": {fields: ["description"], isPublic: (row) => formPublic(row.formId)},
     "moqui.screen.form.DbFormField": {fields: ["title", "tooltip", "audienceEnumId"], create: true,
         isPublic: (row) => questionPublic(row, row.audienceEnumId)},
     "moqui.screen.form.DbFormFieldOption": {fields: ["text"], create: true, isPublic: optionPublic},
     [SUPPORT + "CaseStatusMapping"]: {fields: ["customerLabel"], create: true, isPublic: (row) => !!row.customerLabel &&
-        !has(SUPPORT + "CaseStatusMapping", {statusId: row.statusId, customerLabel: row.customerLabel})},
+        !has(SUPPORT + "CaseStatusMapping", {statusId: row.statusId, customerLabel: row.customerLabel}), shows: (row) => !!row.customerLabel},
     // what a Marketing page shows: a form open to answer and its notice, an event's registration, and a list offered there; and
     // where a site's tracking link leads
     [PUBLICATION]: {fields: ["fromDate", "titleText", "introText", "completionMessage", "formId"], create: true,
         isPublic: (row) => !!row.fromDate && ["FppSurvey", "FppLead", "FppRegistration"].includes(row.purposeEnumId)},
     [LEAD_RULE]: {fields: ["noticeText"], create: true, isPublic: (row) => !has(LEAD_RULE, {recordId: row.recordId, noticeText: row.noticeText}) &&
-        list(PUBLICATION, "formPublicationId", row.recordId).some(({fromDate}) => !!fromDate)},
+        leadRuleShows(row), shows: (row) => leadRuleShows(row)},
     [REGISTRATION + "EventRegistrationOffer"]: {fields: ["statusId", "publicTitle", "publicDescription", "termsText", "cancellationTerms", "consentText"],
         create: true, isPublic: (row) => row.statusId === "EroPublished"},
     [REGISTRATION + "EventTicketType"]: {fields: ["ticketName"], create: true,
@@ -247,14 +249,15 @@ function guard(entityName, operation, value, original) {
     const rule = guarded[entityName]
     if (!rule || !visitor()) return
     const get = (name) => value.get(name) ?? original?.get(name)
-    if (rule.fields) {
+    const isDelete = operation === "delete"
+    if (rule.fields && !isDelete) {
         if (operation !== "update" && !(rule.create && operation === "create")) return
         const same = (name) => !value.isFieldSet(name) || String(value.get(name) ?? "") === String(original?.get(name) ?? "") ||
             (rule.generated && generated(value.get(name)))
         if (rule.fields.every(same)) return
     }
     const row = new Proxy({}, {get: (_, name) => get(String(name))})
-    if (rule.isPublic(row, original)) throw Object.assign(new Error(REFUSED), {moquiRefusal: true})
+    if ((isDelete && rule.shows || rule.isPublic)(row, original)) throw Object.assign(new Error(REFUSED), {moquiRefusal: true})
 }
 
 const repositoryPublic = (repositoryId) => !!repositoryId && !!ec.entity.getEntityDefinition("mantle.smithy.SmithyRepository") &&

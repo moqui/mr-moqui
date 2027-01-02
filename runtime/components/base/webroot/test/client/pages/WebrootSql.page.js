@@ -43,6 +43,8 @@ test("a result copies as TSV, CSV, JSON and INSERT statements", () => {
     assert.equal(sql.tsv(columns, records), "enum_id\tdescription\nA\tit's, \"quoted\"\nB\t");
     assert.equal(sql.tsv(["a"], [['"starts quoted']]), 'a\n"""starts quoted"', "a cell starting with a quote is quoted");
     assert.equal(sql.csv(columns, records), "enum_id,description\r\nA,\"it's, \"\"quoted\"\"\"\r\nB,\r\n");
+    assert.equal(sql.csv(["a", "b"], [["=1+1", -12.5], ["@x", "+1,234"]]), "a,b\r\n'=1+1,-12.5\r\n'@x,\"+1,234\"\r\n",
+        "a cell like a formula is text in the file, a plain number a number");
     assert.deepEqual(JSON.parse(sql.json(columns, records)), [{ enum_id: "A", description: "it's, \"quoted\"" }, { enum_id: "B", description: null }]);
     assert.equal(sql.inserts(columns, [[1, "it's"], [null, true]], "enumeration"),
         "INSERT INTO enumeration (enum_id, description) VALUES (1, 'it''s');\nINSERT INTO enumeration (enum_id, description) VALUES (NULL, TRUE);");

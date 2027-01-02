@@ -605,9 +605,9 @@ impl Turn {
         if method == ALLOCATE {
             if let Some(leg) = &request_leg {
                 // by leg, not by username: each request for ICE servers gives the leg a new username (SEC-COM-17)
-                let mine = self.allocations.values().filter(|a| *a.leg == **leg).count();
+                let (mine, all) = self.allocations_but(&(listen, from), leg);
                 if !self.allocations.contains_key(&(listen, from))
-                    && (mine >= self.config.max_per_user || self.allocations.len() >= self.config.max_allocations)
+                    && (mine >= self.config.max_per_user || all >= self.config.max_allocations)
                 {
                     // not whose: the name of a voice's line stands in no log
                     tracing::debug!("TURN allocation refused: over its quota");
@@ -652,6 +652,16 @@ impl Turn {
             }
         }
         true
+    }
+
+    /// The allocations of `leg`, and all there are, with those the server is about to make, but for what `client` (the
+    /// listener and client of a request) asked for itself: a request sent again is no second one.
+    fn allocations_but(&self, client: &(SocketAddr, SocketAddr), leg: &str) -> (usize, usize) {
+        let asked = || self.asked.iter().filter(|(key, _)| *key != client);
+        // a username that expired since still counts for its leg
+        let asked_mine = asked().filter(|(_, username)| leg_of(username, 0) == Some(leg)).count();
+        let mine = self.allocations.values().filter(|a| *a.leg == *leg).count();
+        (mine + asked_mine, self.allocations.len() + asked().count())
     }
 
     /// Whether `username` may sign in from `address`: one it did before, or a new one while it has fewer than

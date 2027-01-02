@@ -59,7 +59,7 @@ const PROVIDER_WEB: &str = "PushWeb";
 const PROVIDER_FCM: &str = "PushFcm";
 /// A native app's UnifiedPush distributor endpoint, pushed to as Web Push is (plans/archive/Comms-Messaging.md §7.4).
 const PROVIDER_UNIFIED: &str = "PushUnified";
-/// The longest FCM token and app id stored, in characters (a token is about 160).
+/// The longest FCM token, or endpoint of a push service, and app id stored, in characters (a token is about 160).
 const MAX_TOKEN: usize = 4096;
 const MAX_APP_ID: usize = 255;
 const SEND_SERVICE: &str = "org.moqui.ui.NotificationServices.send#WebPush";
@@ -225,6 +225,10 @@ fn store_subscription(
         add_error("endpoint, p256dhKey and authSecret are required");
         return Ok(BTreeMap::new());
     };
+    if endpoint.chars().count() > MAX_TOKEN {
+        add_error("The browser's subscription is not valid: its endpoint is too long");
+        return Ok(BTreeMap::new());
+    }
     if let Err(reason) = push_crypto::origin(&endpoint).and_then(|_| push_crypto::check_keys(&p256dh, &auth)) {
         add_error(format!("The browser's subscription is not valid: {reason}"));
         return Ok(BTreeMap::new());
@@ -305,7 +309,8 @@ fn keep_failures(row: &mut EntityValue, existing: Option<&EntityValue>, user_id:
     }
 }
 
-/// The most Web Push subscriptions one user keeps active: `push/web@max-subscriptions` (10; 0 for no cap).
+/// The most push subscriptions one user keeps active, of browsers and of apps by UnifiedPush together:
+/// `push/web@max-subscriptions` (10; 0 for no cap).
 fn max_subscriptions() -> usize {
     crate::context::conf_env::setting(MAX_SUBSCRIPTIONS_PROPERTY)
         .trim()
@@ -313,10 +318,11 @@ fn max_subscriptions() -> usize {
         .unwrap_or(DEFAULT_MAX_SUBSCRIPTIONS)
 }
 
-/// Disable `user_id`'s active Web Push subscriptions past [`max_subscriptions`], the longest unregistered first, and
-/// forget their queued pushes: a user's endpoints, which may be any https host, do not fill the push worker's rounds or
-/// have the server post to a host of the user's choice once for each of them on every message without bound
-/// (plans/archive/Security-Review-Medium.md SEC-COM-81).
+/// Delete `user_id`'s active Web Push subscriptions and UnifiedPush registrations past [`max_subscriptions`], the longest
+/// unregistered first, and forget their queued pushes: a user's endpoints, which may be any https host, do not fill the
+/// push worker's rounds or have the server post to a host of the user's choice once for each of them on every message
+/// without bound (plans/archive/Security-Review-Medium.md SEC-COM-81). A browser or app that is still there registers again
+/// at its next start. FCM registrations go to Google's server alone and do not count.
 fn cap_subscriptions(facade: &EntityFacade, user_id: &str) -> Result<(), LibError> {
     let max = max_subscriptions();
     if max == 0 {
@@ -325,18 +331,24 @@ fn cap_subscriptions(facade: &EntityFacade, user_id: &str) -> Result<(), LibErro
     let active = facade
         .find(SUBSCRIPTION)?
         .eq("userId", Value::string(user_id))
-        .condition(web_provider())
+        .condition(moqui_db::sql::Condition::or(vec![
+            web_provider(),
+            moqui_db::sql::Condition::equals("pushProviderEnumId", Value::string(PROVIDER_UNIFIED)),
+        ]))
         .condition(moqui_db::sql::Condition::is_null("disabledDate"))
         .order_by("lastRegisteredDate", true)
         .order_by("webPushSubscriptionId", true)
         .disable_authz()
         .list()?;
-    for mut row in active.values().iter().skip(max).cloned() {
-        let subscription = field(&row, "webPushSubscriptionId");
-        tracing::info!(subscription_id = %subscription, "Web Push subscription past the user's {max}; disabled");
-        row.set("disabledDate", crate::user::now_value());
-        row.update(facade)?;
+    for row in active.values().iter().skip(max) {
+        let subscription = field(row, "webPushSubscriptionId");
+        tracing::info!(subscription_id = %subscription, "push subscription past the user's {max}; deleted");
         super::chat_push::forget_device_pushes(facade, &subscription);
+        facade
+            .find(SUBSCRIPTION)?
+            .eq("webPushSubscriptionId", Value::string(&subscription))
+            .disable_authz()
+            .delete_all()?;
     }
     Ok(())
 }
@@ -547,6 +559,7 @@ fn register_device(
     row.set("lastRegisteredDate", crate::user::now_value());
     if existing.is_some() {
         row.update(facade)?;
+        cap_subscriptions(facade, &user_id)?;
         return Ok(BTreeMap::from([(
             "subscriptionId".to_string(),
             Value::string(subscription_id),
@@ -586,6 +599,7 @@ fn register_device(
             field(&winner, "webPushSubscriptionId")
         }
     };
+    cap_subscriptions(facade, &user_id)?;
     Ok(BTreeMap::from([(
         "subscriptionId".to_string(),
         Value::string(subscription_id),

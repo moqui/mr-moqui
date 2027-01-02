@@ -975,6 +975,14 @@ fn pause_owned_alert_rules(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Param
     Ok(delivery::out(json!({"pausedCount": paused})))
 }
 
+/// The ids of the shared contact points, silences and mute timings that `rule` names.
+fn shared_ids(rule: &Json) -> impl Iterator<Item = &str> {
+    crate::alert::SHARED
+        .into_iter()
+        .flat_map(|(_, key, _)| rule["body"][key].as_array().into_iter().flatten())
+        .filter_map(Json::as_str)
+}
+
 /// `transfer#AlertRuleOwner`.
 fn transfer_alert_rule_owner(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -> Result<Parameters, Error> {
     let (from, to, id) = (
@@ -985,9 +993,12 @@ fn transfer_alert_rule_owner(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Par
     let actor = delivery::owner_authority(from)?;
     let facade = delivery::entity(ec)?;
     let now = moqui_core::user::now_millis();
-    let rule = rules(ec, &facade, Some(from))?
+    let (named, others): (Vec<Json>, Vec<Json>) = rules(ec, &facade, Some(from))?
         .into_iter()
-        .find(|rule| jtext(rule, "id", "") == id)
+        .partition(|rule| jtext(rule, "id", "") == id);
+    let rule = named
+        .into_iter()
+        .next()
         .ok_or_else(|| fail("alert rule not found for this owner"))?;
     let new_owner = delivery::account(ec, &facade, to, now)?
         .filter(|account| account.active && !moqui_core::user::is_external_user(&account.user_id))
@@ -1005,25 +1016,43 @@ fn transfer_alert_rule_owner(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Par
             "NEW_OWNER_REFUSED: the new owner may not notify other users of an alert",
         ));
     }
-    // the shared silences and mute timings it names that the leaving owner owns go with it, so the new owner reads them
+    // the shared contact points, silences and mute timings it names that the leaving owner owns go with it, so the new owner
+    // reads them; one that another rule of the leaving owner names too stays, and the new owner gets a copy
+    let still_named: BTreeSet<&str> = others.iter().flat_map(shared_ids).collect();
     let mut moved = Vec::new();
-    for (_, key, _) in crate::alert::SHARED {
-        let references = rule["body"][key].as_array().into_iter().flatten();
-        for reference in references.filter_map(Json::as_str) {
-            let owned = definitions::read_unchecked(ec, reference)?
-                .is_some_and(|shared| jtext(&shared, "ownerId", "") == from && shared["readOnly"] != true);
-            if owned {
-                definitions::engine_revise(ec, reference, "Handed to a new owner", &actor, |_| Some(to.to_owned()))?;
-                moved.push(reference.to_owned());
-            }
+    let mut copies = BTreeMap::new();
+    for reference in shared_ids(&rule).collect::<BTreeSet<_>>() {
+        let owned = definitions::read_unchecked(ec, reference)?
+            .is_some_and(|shared| jtext(&shared, "ownerId", "") == from && shared["readOnly"] != true);
+        if !owned {
+            continue;
+        }
+        if still_named.contains(reference) {
+            let copy = definitions::engine_copy(ec, reference, to, "Copied for a new owner's rule", &actor)?;
+            moved.push(copy.clone());
+            copies.insert(reference.to_owned(), copy);
+        } else {
+            definitions::engine_revise(ec, reference, "Handed to a new owner", &actor, |_| Some(to.to_owned()))?;
+            moved.push(reference.to_owned());
         }
     }
     // paused until the new owner resumes it, which checks the audience against the new owner's scope
-    definitions::engine_revise(ec, id, "Handed to a new owner", &actor, |body| {
+    let handed = definitions::engine_revise(ec, id, "Handed to a new owner", &actor, |body| {
+        for (_, key, _) in crate::alert::SHARED {
+            let references = body.get_mut(key).and_then(Json::as_array_mut);
+            for reference in references.into_iter().flatten() {
+                if let Some(copy) = reference.as_str().and_then(|reference| copies.get(reference)) {
+                    *reference = json!(copy);
+                }
+            }
+        }
         body["paused"] = json!(true);
         body["pausedReason"] = json!("transfer-pending");
         Some(to.to_owned())
     })?;
+    if !copies.is_empty() {
+        definitions::engine_references(ec, &handed)?;
+    }
     moved.push(id.to_owned());
     // The state its series hold (labels and last values) and what its notification groups were sent are the leaving
     // owner's readings, not the new owner's to read (get#AlertState) or to have told on as No data: the rule starts
