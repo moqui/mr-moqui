@@ -50,6 +50,7 @@
 //! <token-path pattern="/**/place/{token}" min-length="1"/>   <!-- an id that may be short, which is no credential -->
 //! ```
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -337,12 +338,60 @@ fn paths_redacted(paths: &[TokenPath], path: &str) -> Option<String> {
 }
 
 /// [`redact_path`] for a path (`/i/...`) or an absolute URL (`https://host/i/...`) in recorded text, such as a
-/// `Referer` or a `returnTo` parameter; any other text, and a path under no route, as it is.
-pub fn redact_url<'a>(routes: &Redaction, text: &'a str) -> std::borrow::Cow<'a, str> {
-    use std::borrow::Cow;
+/// `Referer` or a `returnTo` parameter, and for each value of its query that is one, percent-encoded or not
+/// (`/Login?returnTo=%2Fi%2F...`); any other text or value, and a path under no route, as it is.
+pub fn redact_url<'a>(routes: &Redaction, text: &'a str) -> Cow<'a, str> {
     if routes.is_empty() {
         return Cow::Borrowed(text);
     }
+    let address = redact_address(routes, text);
+    match redact_query(routes, &address) {
+        Some(redacted) => Cow::Owned(redacted),
+        None => address,
+    }
+}
+
+/// `text` with the query values that are a path or URL with a token redacted, each decoded once, the rest of it byte for
+/// byte; `None` when none is.
+fn redact_query(routes: &Redaction, text: &str) -> Option<String> {
+    let (before, rest) = text.split_once('?')?;
+    let (query, fragment) = rest.split_at(rest.find('#').unwrap_or(rest.len()));
+    let mut changed = false;
+    let pairs: Vec<Cow<'_, str>> = query
+        .split('&')
+        .map(|pair| {
+            let (name, value) = pair.split_at(pair.find('=').map_or(0, |at| at + 1));
+            let encoded = value.contains('%');
+            let decoded = if encoded {
+                decoded_value(value)
+            } else {
+                value.to_string()
+            };
+            let Cow::Owned(redacted) = redact_address(routes, &decoded) else {
+                return Cow::Borrowed(pair);
+            };
+            changed = true;
+            let value = if encoded {
+                super::render::encode_component(&redacted)
+            } else {
+                redacted
+            };
+            Cow::Owned(format!("{name}{value}"))
+        })
+        .collect();
+    changed.then(|| format!("{before}?{}{fragment}", pairs.join("&")))
+}
+
+/// A query value without its percent-encoding.
+fn decoded_value(value: &str) -> String {
+    url::form_urlencoded::parse(format!("={value}").as_bytes())
+        .next()
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default()
+}
+
+/// [`redact_url`] for the address itself, without the values of its query.
+fn redact_address<'a>(routes: &Redaction, text: &'a str) -> Cow<'a, str> {
     if text.starts_with('/') && !text.starts_with("//") {
         return redact_path(routes, text).map_or(Cow::Borrowed(text), Cow::Owned);
     }
@@ -365,15 +414,14 @@ pub fn redact_url<'a>(routes: &Redaction, text: &'a str) -> std::borrow::Cow<'a,
 
 /// [`redact_url`] with this factory's token routes and token paths: what the request log, a log line and a Visit
 /// record of a path or URL.
-pub fn redact<'a>(factory: &ExecutionContextFactory, text: &'a str) -> std::borrow::Cow<'a, str> {
+pub fn redact<'a>(factory: &ExecutionContextFactory, text: &'a str) -> Cow<'a, str> {
     redact_url(&routes(factory), text)
 }
 
 /// [`redact_url`] for each path or URL within free text (a span name `GET /i/{token}`, a log body, a message), the words
 /// being split at white space, quotes, brackets and parentheses; the separators are kept.
-pub fn redact_text<'a>(routes: &Redaction, text: &'a str) -> std::borrow::Cow<'a, str> {
-    use std::borrow::Cow;
-    if routes.is_empty() || !text.contains('/') {
+pub fn redact_text<'a>(routes: &Redaction, text: &'a str) -> Cow<'a, str> {
+    if routes.is_empty() || !text.contains(['/', '?']) {
         return Cow::Borrowed(text);
     }
     let separator = |ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '<' | '>' | '(' | ')' | '[' | ']');
@@ -409,7 +457,7 @@ pub fn redact_json(routes: &Redaction, json: &mut serde_json::Value) {
     }
     match json {
         Json::String(text) => {
-            if let std::borrow::Cow::Owned(redacted) = redact_text(routes, text) {
+            if let Cow::Owned(redacted) = redact_text(routes, text) {
                 *text = redacted;
             }
         }

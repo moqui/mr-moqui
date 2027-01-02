@@ -198,7 +198,8 @@ matches none of these limits ([Web protection](Attack-Surface-Web.md#web-protect
 
 A route's token is its credential, so it is kept out of what the server records. The request log (each request's SERVER
 span) has `/i/:token/...` for `url.path`, and for a path or URL under a token route in the `Referer` header and in a
-query value such as a sign-in step's `returnTo` (`screen::token_route::redact_url`). The log lines that name a request
+query value such as a sign-in step's `returnTo`, a query value within a recorded address too
+(`screen::token_route::redact_url`). The log lines that name a request
 path (a refused origin, the public-site host check) are redacted the same way, and so are a Visit's `initialRequest`
 and `initialReferrer`, which have no query or fragment either where they are of a private path
 ([Monitoring](../tools/Monitoring.md#private-paths)). Browser telemetry (`/rum/traces`, `/rum/logs`, `/rum/replay`) has every string redacted before

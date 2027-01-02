@@ -186,6 +186,17 @@ fn a_routes_token_is_redacted_from_a_recorded_path_or_url() {
     assert_eq!(url("https://example.com"), "https://example.com");
     assert_eq!(url("//staff.example.com/i/abcDEF12345"), "//staff.example.com/i/:token");
     assert_eq!(url("plain text"), "plain text");
+    // a query value that is such a path or URL, encoded or not; the other values are kept byte for byte
+    assert_eq!(
+        url("/Login?a=1+2%2f&returnTo=%2Fi%2FabcDEF12345%2Faccept%3Fx%3D1&b=%zz#top"),
+        "/Login?a=1+2%2f&returnTo=%2Fi%2F%3Atoken%2Faccept%3Fx%3D1&b=%zz#top"
+    );
+    assert_eq!(
+        url("https://staff.example.com/Login?returnTo=/u/abcDEF12345"),
+        "https://staff.example.com/Login?returnTo=/u/:token"
+    );
+    let kept = "/Login?returnTo=%2Fapps%2FSystem&next=%2Fi%2Fshort";
+    assert_eq!(url(kept), kept);
     assert_eq!(redact_url(&Redaction::default(), "/i/abcDEF12345"), "/i/abcDEF12345");
 }
 
