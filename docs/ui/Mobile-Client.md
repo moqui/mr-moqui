@@ -1055,8 +1055,9 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   position and its age. With the permission there a share not sent waits for the person's Resume. A paused one whose last
   end known has passed may have been extended elsewhere, so the 15-minute look reads it from its server first
   (`LocationShare.readEnded`; the other looks run on the main thread and leave it): ended or another device's it is let
-  go, extended it goes on waiting for the person, and with no network it is read at the next look. The look ends with
-  the last share kept. With no share left the service and its
+  go, extended it goes on waiting for the person, and with no answer it is read at the next look, until eight days after
+  that end, when it is let go (`LocationRules.pausedOver`). The stop of one past that end is tried for a day
+  (`LocationRules.stopBy`). The look ends with the last share kept. With no share left the service and its
   notification end. Each share the service no longer sends goes from Rust's reporters too (`Native.forgetLocation`),
   and the page's `status` is the service's own list, so the page never says "sent from this phone" while nothing is.
   Send from this device on a share another device sends takes it over (`sendFromHere`) and starts the service. The app

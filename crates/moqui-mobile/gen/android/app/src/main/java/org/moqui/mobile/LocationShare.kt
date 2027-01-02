@@ -131,6 +131,8 @@ object LocationShare {
         val stopDeadline get() = if (ongoing) Long.MAX_VALUE else thruMs
         /** The last end known of it, the one its server moved on to too: a stop of it is tried until then. */
         val lastEnd get() = LocationRules.lastEnd(ongoing, thruMs, laterMs)
+        /** The last end its server named, an ongoing one's too, which the server moves on only while it is sent. */
+        val heardEnd get() = maxOf(thruMs, laterMs)
         val key: String get() = LocationRules.stopKey(account, shareId)
 
         /** The share as it is kept on the phone: as Rust gave it, with its server's later end and what was said to it. */
@@ -325,19 +327,20 @@ object LocationShare {
     }
 
     /**
-     * The paused shares whose last end known has passed, read from their servers by [LocationWatchWorker], so its look ends
+     * The paused shares whose last end heard has passed, read from their servers by [LocationWatchWorker], so its look ends
      * with the last: one that ended, or is another device's now, is let go; one extended meanwhile takes its later end and
-     * goes on waiting for the person ([confirmPaused]), as does one not read (no network). Not on the main thread.
+     * goes on waiting for the person ([confirmPaused]), as does one not read (no network), but not for ever
+     * ([LocationRules.pausedOver]). Not on the main thread.
      */
     internal fun readEnded(context: Context) {
         val app = context.applicationContext
         val now = System.currentTimeMillis()
-        val ended = synchronized(this) { paused(app).values.filter { now >= it.lastEnd } }
+        val ended = synchronized(this) { paused(app).values.filter { now >= it.heardEnd } }
         if (ended.isEmpty() || !Native.ensure(app)) return
         for (was in ended) {
             val (outcome, share) = readAgain(app, was)
-            if (outcome == "gone") letGo(app, was)
-            else if (outcome == "ok" && share != null && share.thruMs > was.lastEnd) synchronized(this) {
+            if (LocationRules.pausedOver(outcome, was.heardEnd, now)) letGo(app, was)
+            else if (share != null && share.thruMs > was.heardEnd) synchronized(this) {
                 if (paused(app)[was.key]?.generation === was.generation) {
                     paused(app)[was.key] = was.copy(laterMs = share.thruMs)
                     keepPaused(app)
@@ -364,7 +367,7 @@ object LocationShare {
             paused(app).remove(was.key)
             keepPaused(app)
         }
-        Log.i(TAG, "Share ${was.shareId} is no longer this device's to send: let go")
+        Log.i(TAG, "Share ${was.shareId} is over, or no longer this device's to send: let go")
     }
 
     /** The paused shares, those kept before Android ended the process too. */
@@ -1057,9 +1060,12 @@ object LocationShare {
         held.revoke()
         app = context.applicationContext
         val sent = (sent() + paused(context).values + stored(context)).distinctBy { it.key }
+        val now = System.currentTimeMillis()
+        val paused = paused(context).keys.toSet()
         for (share in sent) {
             remove(share.key)
-            LocationStops.add(context, share.account, share.shareId, share.lastEnd, onlySentHere)
+            val by = if (share.key in paused) LocationRules.stopBy(share.lastEnd, now) else share.lastEnd
+            LocationStops.add(context, share.account, share.shareId, by, onlySentHere)
         }
         if (sent.isNotEmpty()) Log.i(TAG, "Stop: ${sent.size} shares are no longer sent, and are stopped on their servers")
     }

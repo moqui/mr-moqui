@@ -103,6 +103,22 @@ object LocationRules {
     /** The last end known of a share here: its stop is tried until then, and it is kept no longer. Never for an ongoing one. */
     fun lastEnd(ongoing: Boolean, thruMs: Long, laterMs: Long): Long = if (ongoing) Long.MAX_VALUE else maxOf(thruMs, laterMs)
 
+    /** How long a stop is tried when the end known here has passed: the share may have been extended elsewhere. */
+    private const val STOP_GRACE_MS = 24L * 3_600_000
+
+    /** Until when the stop of a paused share is tried, whose last end known is `lastEnd`. */
+    fun stopBy(lastEnd: Long, nowMs: Long): Long = if (lastEnd > nowMs) lastEnd else nowMs + STOP_GRACE_MS
+
+    /**
+     * How long after its last end heard a paused share whose server does not answer is kept: the longest a share is sent
+     * for (src/location.rs `SHARE_MAX_MS`), so one extended elsewhere before that end is over too.
+     */
+    const val PAUSED_KEEP_MS = 8L * 24 * 3_600_000
+
+    /** Whether a paused share is kept no longer, its read again past its last end heard come to `outcome` ([readOutcome]). */
+    fun pausedOver(outcome: String, endMs: Long, nowMs: Long): Boolean =
+        outcome == "gone" || outcome == "retry" && nowMs - endMs >= PAUSED_KEEP_MS
+
     /** Whether the person is asked about that later end before the end they said Send for: as soon as it is heard. */
     fun asksAhead(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long, refusedMs: Long = 0L): Boolean =
         !ongoing && nowMs < thruMs && laterMs > thruMs && laterMs != refusedMs
