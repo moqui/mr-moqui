@@ -350,7 +350,7 @@ pub(crate) enum Classified {
 }
 
 /// Reads a delivery's policy (`tag`: a follow's tag, 0 the node's room) at `at` (the meter's clock). With no context
-/// or no mapping row it goes as the rest, unfiltered.
+/// or no mapping row it goes as the rest, unfiltered; one whose mapping could not be read waits, as its filter is not known.
 pub(crate) fn classify(bridge: &BridgeInfo, request: &DeliveryRequest, tag: Option<i64>, at: i64) -> Classified {
     let stripped = request.text.as_deref().and_then(strip_mark);
     let mut kind = Kind {
@@ -378,10 +378,13 @@ pub(crate) fn classify(bridge: &BridgeInfo, request: &DeliveryRequest, tag: Opti
         Ok(row) => row.as_ref().map(policy_of),
         Err(error) => {
             tracing::warn!(
-                "Mesh bridge {}: a mapping's policy was not read, sent as is: {error}",
+                "Mesh bridge {}: a mapping's policy was not read, its message waits: {error}",
                 bridge.chat_bridge_id
             );
-            None
+            return Classified::Done(DeliveryOutcome::Wait {
+                error: "The room's filter for the radio could not be read".to_string(),
+                retry_after_ms: 15_000,
+            });
         }
     };
     let priority = priority_of(kind, policy.as_ref().map_or(Priority::Rest, |policy| policy.floor));
