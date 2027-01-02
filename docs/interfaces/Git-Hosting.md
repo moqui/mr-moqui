@@ -412,8 +412,8 @@ is logged and recorded on the row (`ecaStatus` failed, `lastError`, `attemptCoun
 repository run one at a time, in order. Every push is recorded, accepted or not, so the rows are also its push log
 (the tools screen of the repository lists them, and runs a done or failed one again). A change's commit events stop at
 `git-server` `eca-max-commits` (10,000) new commits. The `process_PendingGitUpdates_frequent` job runs what is left pending (a
-full pool, a restart) and finishes a push a restart cut short. Rules run with authorization off: they are a
-component's own code.
+full pool, a restart), runs again what still runs 30 minutes after its run began (`claimedDate`), and
+finishes a push a restart cut short. Rules run with authorization off: they are a component's own code.
 
 The framework has rules of its own (`framework/service/Git.gitecas.xml`, ids `FrameworkRefreshMergeRequests` and
 `FrameworkWebhookPush`, on every source, run even after another rule failed): merge requests follow their branches, and

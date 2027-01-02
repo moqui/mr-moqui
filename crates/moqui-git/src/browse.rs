@@ -17,7 +17,7 @@
 //! The `git://` scheme reads the files of one branch; this reads any branch, tag or commit. Callers check
 //! `AT_GIT_REPOSITORY` authorization; nothing here does.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gix::objs::Kind;
 use gix::ObjectId;
@@ -53,6 +53,8 @@ fn too_large() -> FileDiff {
 
 /// The most commits one log call answers.
 pub(crate) const MAX_LOG: usize = 500;
+/// How long a log looks for the commit its page goes on after.
+const MAX_LOG_SKIP_TIME: Duration = Duration::from_secs(30);
 
 /// What kind of ref a name is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,7 +254,8 @@ impl GitProvider {
     }
 
     /// The commits reachable from `revision`, newest first, that changed `path` (all commits for the empty path),
-    /// after the commit `after` (a full id or a prefix), at most `limit`.
+    /// after the commit `after` (a full id or a prefix), at most `limit`. An error when `after` is not met within
+    /// [`MAX_LOG_SKIP_TIME`].
     pub(crate) fn log(
         &self,
         repository_id: &str,
@@ -273,6 +276,7 @@ impl GitProvider {
         let mut walk = Walk::new(store);
         walk.push(start, false)?;
         let mut skipping = after.map(str::trim).filter(|after| !after.is_empty());
+        let skip_until = Instant::now() + MAX_LOG_SKIP_TIME;
         let mut commits = Vec::new();
         // each commit compared at the path reads its tree and its parent's: a page compares at most
         // `git-server` `log-max-commits` (10,000), and ends there; it says more follow when it found any, so the next
@@ -284,6 +288,14 @@ impl GitProvider {
             if let Some(after) = skipping {
                 if commit.id.to_string().starts_with(after) {
                     skipping = None;
+                } else if Instant::now() >= skip_until {
+                    return Err(Error::of_kind(
+                        ErrorKind::BadRequest,
+                        format!(
+                            "the commit {after} to go on after was not found in the history within {} seconds",
+                            MAX_LOG_SKIP_TIME.as_secs()
+                        ),
+                    ));
                 }
                 continue;
             }

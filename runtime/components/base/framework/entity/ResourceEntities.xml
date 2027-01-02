@@ -361,6 +361,8 @@ along with this software (see the LICENSE.md file). If not, see
             right: its packBytes count toward git-server review-max-account-bytes</description></field>
         <field name="ecaStatus" type="text-short"><description>recording (the refs are being changed), pending,
             running, done, failed, or none (nothing changed)</description></field>
+        <field name="claimedDate" type="date-time"><description>When the last run of its rules began: one still running
+            30 minutes later was cut short and is run again</description></field>
         <field name="lastError" type="text-long"><description>The rules' errors of the last run, empty when it
             worked (find#GitUpdates' ecaError)</description></field>
         <field name="attemptCount" type="number-integer"><description>The runs of its rules, a Run again

@@ -410,12 +410,13 @@ fn export_repository(
     }
 }
 
-/// `import#GitRepository`: copy a branch into a db repository. Out: `headCommitId`, `objectCount`.
+/// `import#GitRepository`: copy a branch into a db repository. Out: `headCommitId`, `objectCount`. Needs the delete
+/// right on the repository (it replaces the branch), or authorization disabled.
 fn import_repository(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    let Some((provider, id)) = provider_and_id(parameters, true) else {
+    let Some((provider, id)) = hosting::allowed(parameters, "delete") else {
         return Ok(BTreeMap::new());
     };
     let source = text(parameters, "source");

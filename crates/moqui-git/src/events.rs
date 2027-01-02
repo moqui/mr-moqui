@@ -53,7 +53,7 @@ const DEFAULT_MAX_COMMITS: usize = 10_000;
 
 /// A recording that has not moved on for this long was cut short (a crash between the record and the ref update).
 const STALE_RECORDING_MILLIS: i64 = 2 * 60 * 1000;
-/// A run that has not finished for this long is run again.
+/// A run that has not finished for this long since it was claimed is run again.
 const STALE_RUNNING_MILLIS: i64 = 30 * 60 * 1000;
 
 /// The conf's `git-server` `eca-max-commits`, else [`DEFAULT_MAX_COMMITS`].
@@ -665,7 +665,10 @@ impl GitProvider {
                 .find(GIT_UPDATE)?
                 .eq("updateId", Value::string(update_id))
                 .eq("ecaStatus", Value::string("pending"))
-                .update_all([("ecaStatus".to_string(), Value::string("running"))])?
+                .update_all([
+                    ("ecaStatus".to_string(), Value::string("running")),
+                    ("claimedDate".to_string(), moqui_core::user::now_value()),
+                ])?
         };
         // Claimed, the update is this run's: one that fails after is failed, not left running until the pending job
         // takes it for cut short (STALE_RUNNING_MILLIS).
@@ -800,7 +803,14 @@ impl GitProvider {
             entity
                 .find(GIT_UPDATE)?
                 .eq("ecaStatus", Value::string("running"))
-                .condition(Condition::less("updateDate", before(STALE_RUNNING_MILLIS)))
+                // by the claim; a run claimed before the date was kept has only the update's own
+                .condition(Condition::or(vec![
+                    Condition::less("claimedDate", before(STALE_RUNNING_MILLIS)),
+                    Condition::and(vec![
+                        Condition::is_null("claimedDate"),
+                        Condition::less("updateDate", before(STALE_RUNNING_MILLIS)),
+                    ]),
+                ]))
                 .update_all([("ecaStatus".to_string(), Value::string("pending"))])?;
             recording
         };

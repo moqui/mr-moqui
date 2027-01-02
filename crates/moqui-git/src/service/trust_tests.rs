@@ -348,6 +348,14 @@ fn a_host_remote_is_fetched_by_a_holder_of_git_repository_admin_only() {
         !refused(WRITER, "fetch#GitRepository", "near"),
         "https needs the delete right only"
     );
+    // an import replaces the branch: the delete right on the repository is asked first
+    let (_, errors) = call(
+        &fixture,
+        READER,
+        &git("import#GitRepository"),
+        &[("repositoryId", s("copy"))],
+    );
+    assert!(errors.contains("you may not delete"), "{errors}");
     // a holder is past the check (the fetch itself then fails: no such file)
     {
         let _entered = fixture.context.enter();
