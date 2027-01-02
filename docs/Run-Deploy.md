@@ -4121,11 +4121,11 @@ as, and when it was deposited), never a value.
 **Who changes an environment.** The first set-up is any INSTANCE_ADMIN's. Once an environment names an approver group,
 only the group's members change it, make an instance in it, or change a cluster, host, image or database host that its
 instances use. A change that lets more happen with fewer people needs two of them: another or no approver group, recovery
-group, vault, required pipeline or unseal method, or single-person deploys, machine access, automatic recovery or an
+group, vault, required pipeline or unseal method, a longer lease time limit or none, or single-person deploys, machine access, automatic recovery or an
 automatic unseal turned on. It waits, whole, under *Changes waiting for approval* on the Environments tab, and nothing is
 changed until another member approves it (`approve#InstanceEnvironmentChange`); any member cancels it. In a group with no
 other member who has an open account and holds INSTANCE_ADMIN there is nobody to ask, and the change is made at once. Each
-of these fields' changes is in the audit log.
+of these fields' changes, and the transport's, is in the audit log.
 
 An approver group is taken only when it exists and has a member with an open account who holds INSTANCE_ADMIN
 (`noApprover`), and a recovery group only with a member who has an open account (`noHolder`). When the last such member of
