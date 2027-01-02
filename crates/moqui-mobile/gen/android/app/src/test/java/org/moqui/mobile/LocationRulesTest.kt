@@ -240,6 +240,27 @@ class LocationRulesTest {
     }
 
     @Test
+    fun aStopKeptByAnEarlierAppIsReadAndOneThatCannotBeTakesNoOtherWithIt() {
+        val kept = mapOf(
+            "a/1" to 1_000L,
+            "a/2" to mapOf("thruMs" to 2_000L, "onlySentHere" to true),
+            "a/3" to mapOf("thruMs" to 3_000),
+            "a/4" to mapOf("onlySentHere" to true),
+            "a/5" to "no stop",
+            "a/6" to null,
+        )
+        assertEquals(
+            mapOf(
+                // the end alone, as the app kept it before: the person's own stop
+                "a/1" to LocationRules.Stop(1_000, onlySentHere = false),
+                "a/2" to LocationRules.Stop(2_000, onlySentHere = true),
+                "a/3" to LocationRules.Stop(3_000, onlySentHere = false),
+            ),
+            LocationRules.stopsOf(kept)
+        )
+    }
+
+    @Test
     fun notNowStartsNothingAndTheSendIsThePersons() {
         // the permission question: Not now or a dismissed dialog is no, whatever was given before
         assertFalse(LocationRules.allowed(false, true))

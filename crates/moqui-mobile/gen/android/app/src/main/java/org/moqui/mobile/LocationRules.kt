@@ -292,6 +292,17 @@ object LocationRules {
     /** A stop waiting for its server: until when it is tried, and whether it is only while this phone sends the share. */
     data class Stop(val thruMs: Long, val onlySentHere: Boolean)
 
+    /**
+     * The stops as the phone kept them, by their share's key: each `thruMs` and `onlySentHere`, or the end alone, a number,
+     * as the app kept a person's stop before it had others. One that cannot be read is left out, and not the rest with it.
+     */
+    fun stopsOf(kept: Map<String, Any?>): Map<String, Stop> = buildMap {
+        for ((key, stop) in kept) when (stop) {
+            is Number -> put(key, Stop(stop.toLong(), false))
+            is Map<*, *> -> (stop["thruMs"] as? Number)?.let { put(key, Stop(it.toLong(), stop["onlySentHere"] == true)) }
+        }
+    }
+
     /** `asked` of a share whose stop `waits` already: the person's own stop stays one, whatever the app asks after it. */
     fun stopOf(waits: Stop?, asked: Stop): Stop =
         if (waits == null) asked else Stop(maxOf(waits.thruMs, asked.thruMs), waits.onlySentHere && asked.onlySentHere)

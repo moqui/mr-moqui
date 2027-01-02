@@ -274,7 +274,7 @@ object LocationShare {
         for (share in expired) {
             remove(share.key, context)
             if (LocationRules.stopsAtEnd(share.ongoing, share.thruMs, share.laterMs, nowMs, share.refusedMs))
-                LocationStops.add(context, share.account, share.shareId, share.laterMs)
+                LocationStops.add(context, share.account, share.shareId, share.laterMs, onlySentHere = true)
             else if (LocationRules.asksAtEnd(share.ongoing, share.thruMs, share.laterMs, nowMs, share.refusedMs))
                 hold(context, share, extended = true)
         }
@@ -304,16 +304,14 @@ object LocationShare {
      * The shares kept on the phone looked at from outside the service, by [LocationWatchWorker] and as the app or its
      * service starts: with the location permission gone each is stopped on its server, durably ([stopAll]); with it there
      * they stay as they are, and the next app open asks to resume one not sent ([appOpened]). One that ended while no
-     * process was there is let go, as the service would have ([saved]), and so is a paused one whose last end known has
-     * passed, so the look ends with the last. What it came to ([LocationRules.keptCheck]).
+     * process was there is let go, as the service would have ([saved]); a paused one only once its server says so
+     * ([readEnded], [confirmPaused]), as this runs on the main thread too. What it came to ([LocationRules.keptCheck]).
      */
     @Synchronized
     internal fun checkKept(context: Context): String {
         val app = context.applicationContext
         // while the service sends, a share's end is its own to see
         if (shares.isEmpty()) saved(app)
-        val now = System.currentTimeMillis()
-        paused(app).values.filter { now >= it.lastEnd }.forEach { remove(it.key, app) }
         val kept = allKept(app)
         val check = LocationRules.keptCheck(kept.size, permitted(app))
         if (check == "stop") {
@@ -324,6 +322,49 @@ object LocationShare {
             if (sending) changed(app)
         } else LocationWatchWorker.keep(app, check == "keep")
         return check
+    }
+
+    /**
+     * The paused shares whose last end known has passed, read from their servers by [LocationWatchWorker], so its look ends
+     * with the last: one that ended, or is another device's now, is let go; one extended meanwhile takes its later end and
+     * goes on waiting for the person ([confirmPaused]), as does one not read (no network). Not on the main thread.
+     */
+    internal fun readEnded(context: Context) {
+        val app = context.applicationContext
+        val now = System.currentTimeMillis()
+        val ended = synchronized(this) { paused(app).values.filter { now >= it.lastEnd } }
+        if (ended.isEmpty() || !Native.ensure(app)) return
+        for (was in ended) {
+            val (outcome, share) = readAgain(app, was)
+            if (outcome == "gone") letGo(app, was)
+            else if (outcome == "ok" && share != null && share.thruMs > was.lastEnd) synchronized(this) {
+                if (paused(app)[was.key]?.generation === was.generation) {
+                    paused(app)[was.key] = was.copy(laterMs = share.thruMs)
+                    keepPaused(app)
+                }
+            }
+        }
+    }
+
+    /** `was` read again from its server: what it came to ([LocationRules.readOutcome]), and the share when it is `ok`. */
+    private fun readAgain(app: Context, was: Sent): Pair<String, Sent?> {
+        val read = try {
+            JSONObject(Native.readLocationShare(Native.dataDir(app), was.account, was.shareId) ?: "{}")
+        } catch (err: Throwable) {
+            JSONObject()
+        }
+        val share = read.optJSONObject("share")?.toString()?.let { Sent.of(it) }
+        return LocationRules.readOutcome(read.optString("state"), share != null) to share
+    }
+
+    /** A paused share that is no longer this device's to send: kept no more. */
+    @Synchronized
+    private fun letGo(app: Context, was: Sent) {
+        if (paused(app)[was.key]?.generation === was.generation) {
+            paused(app).remove(was.key)
+            keepPaused(app)
+        }
+        Log.i(TAG, "Share ${was.shareId} is no longer this device's to send: let go")
     }
 
     /** The paused shares, those kept before Android ended the process too. */
@@ -746,27 +787,14 @@ object LocationShare {
                 Log.w(TAG, "The paused shares were not read: the native code did not start")
                 return@confirming
             }
-            val dir = Native.dataDir(app)
             val keys = synchronized(this) { paused(app).keys + shares.values.filter { asksAhead(it) }.map { it.key } }
             for (key in keys) {
                 val was = synchronized(this) { paused(app)[key] ?: shares[key]?.takeIf { asksAhead(it) } } ?: continue
-                val read = try {
-                    JSONObject(Native.readLocationShare(dir, was.account, was.shareId) ?: "{}")
-                } catch (err: Throwable) {
-                    JSONObject()
-                }
-                val json = read.optJSONObject("share")?.toString()
-                val share = json?.let { Sent.of(it) }
-                when (LocationRules.readOutcome(read.optString("state"), share != null)) {
+                val (outcome, share) = readAgain(app, was)
+                when (outcome) {
                     "gone" -> {
                         // one still sent learns it from its next report
-                        synchronized(this) {
-                            if (paused(app)[key]?.generation === was.generation) {
-                                paused(app).remove(key)
-                                keepPaused(app)
-                            }
-                        }
-                        Log.i(TAG, "Share ${was.shareId} is no longer this device's to send: let go")
+                        letGo(app, was)
                         continue
                     }
                     "retry" -> {
@@ -806,7 +834,7 @@ object LocationShare {
                     continue
                 }
                 val resumed = synchronized(this) {
-                    if (still(app, key, was) == null || !runCatching { Native.beginLocation(json) }.getOrDefault(false)) false
+                    if (still(app, key, was) == null || !runCatching { Native.beginLocation(share.json) }.getOrDefault(false)) false
                     else {
                         // positions kept for what was agreed to before are not sent to other people
                         if (shares[key]?.let { it.scope.copy(thru = share.thruMs) } != share.scope) LocationQueue.drop(app, key)
@@ -1495,7 +1523,7 @@ class LocationShareService : Service(), LocationListener {
         if (LocationRules.stopsAtEnd(share.ongoing, share.thruMs, share.laterMs, now, share.refusedMs)) {
             Log.i(LocationShare.TAG, "Share ${share.shareId} ends where the person agreed to: it is stopped")
             LocationShare.remove(share.key)
-            LocationStops.add(this, share.account, share.shareId, share.laterMs)
+            LocationStops.add(this, share.account, share.shareId, share.laterMs, onlySentHere = true)
             return true
         }
         if (!LocationRules.asksAtEnd(share.ongoing, share.thruMs, share.laterMs, now, share.refusedMs)) return false

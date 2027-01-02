@@ -43,15 +43,11 @@ object LocationStops {
     @Synchronized
     fun pending(context: Context): Map<String, LocationRules.Stop> {
         val text = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PENDING, "{}") ?: "{}"
-        return try {
-            val json = JSONObject(text)
-            json.keys().asSequence().associateWith { key ->
-                json.getJSONObject(key).let { LocationRules.Stop(it.getLong("thruMs"), it.getBoolean("onlySentHere")) }
-            }
-        } catch (err: Exception) {
-            emptyMap()
-        }
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return emptyMap()
+        return LocationRules.stopsOf(fields(json).mapValues { (_, stop) -> if (stop is JSONObject) fields(stop) else stop })
     }
+
+    private fun fields(json: JSONObject): Map<String, Any?> = json.keys().asSequence().associateWith { json.opt(it) }
 
     @Synchronized
     private fun keep(context: Context, stops: Map<String, LocationRules.Stop>) {
@@ -206,6 +202,7 @@ class LocationStopWorker(context: Context, params: WorkerParameters) : Worker(co
  */
 class LocationWatchWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
+        LocationShare.readEnded(applicationContext)
         LocationShare.checkKept(applicationContext)
         return Result.success()
     }
