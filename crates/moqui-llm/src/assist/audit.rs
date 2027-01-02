@@ -266,11 +266,8 @@ fn message_line(facade: &EntityFacade, message: &EntityValue, extra: &[String]) 
             Some("AgpkToolCall") => {
                 let data = data.unwrap_or(Json::Null);
                 let arguments = data.get("arguments").map(Json::to_string).unwrap_or_default();
-                lines.push(format!(
-                    "→ {}({})",
-                    data.get("name").and_then(Json::as_str).unwrap_or_default(),
-                    as_audited(&arguments, extra)
-                ));
+                let name = data.get("name").and_then(Json::as_str).unwrap_or_default();
+                lines.push(format!("→ {name}({})", call_as_audited(&arguments, name, extra)));
             }
             Some("AgpkToolResult") => {
                 let meta = text_of(part, "metadataJson")
@@ -522,10 +519,22 @@ fn run_view(facade: &EntityFacade, run_id: &str, reason: Reason<'_>, extra: &[St
 /// `field`, its request has in maps by their names, and the call that proposed it by their labels. Of other text, such as
 /// a screen's, the values that it names.
 fn as_audited(text: &str, extra: &[String]) -> String {
+    audited(text, extra, |_| {})
+}
+
+/// The arguments of a call of `tool` as an auditor reads them: [`as_audited`], and the values of the credentials among
+/// the arguments themselves, as the card of its approval has them.
+fn call_as_audited(text: &str, tool: &str, extra: &[String]) -> String {
+    audited(text, extra, |json| hide_arguments(json, tool, extra))
+}
+
+/// The text of [`as_audited`], its JSON first as `hidden` leaves it.
+fn audited(text: &str, extra: &[String], hidden: impl FnOnce(&mut Json)) -> String {
     let Ok(mut json) = serde_json::from_str::<Json>(text) else {
         return crate::tools::title::without_secrets(text, extra);
     };
     let kept = json.clone();
+    hidden(&mut json);
     hide_fields(&mut json, extra);
     if json == kept {
         // its own text, as `redact` keeps what it does not change
@@ -544,17 +553,33 @@ const FIELD_MAPS: [&str; 3] = ["fields", "parameters", "values"];
 /// what the value is.
 const ELEMENT_MAP: &str = "set";
 
-fn hide_fields(json: &mut Json, extra: &[String]) {
-    let hide = |value: &mut Json| {
-        if !matches!(value, Json::Null) && value != "" {
-            *value = Json::String(crate::usage::REDACTED.to_string());
+fn hide(value: &mut Json) {
+    if !matches!(value, Json::Null) && value != "" {
+        *value = Json::String(crate::usage::REDACTED.to_string());
+    }
+}
+
+/// Hides the credentials among the arguments of a call of `tool` by their names. The `key` of the `screen` tool is a key
+/// press.
+fn hide_arguments(arguments: &mut Json, tool: &str, extra: &[String]) {
+    for (name, value) in arguments.as_object_mut().into_iter().flatten() {
+        let is_press = name == "key" && tool == "screen";
+        if !is_press && credential_name(name, extra) {
+            hide(value);
         }
-    };
+    }
+}
+
+fn hide_fields(json: &mut Json, extra: &[String]) {
     match json {
         Json::Array(items) => items.iter_mut().for_each(|item| hide_fields(item, extra)),
         Json::Object(map) => {
             let secret = (map.get("field").and_then(Json::as_str)).is_some_and(|name| credential_name(name, extra));
+            let tool = (map.get("name").and_then(Json::as_str)).unwrap_or_default().to_string();
             for (key, value) in map.iter_mut() {
+                if key == "arguments" {
+                    hide_arguments(value, &tool, extra);
+                }
                 if secret && ROW_VALUES.contains(&key.as_str()) {
                     hide(value);
                 } else if let (true, Json::Object(fields)) =
@@ -586,9 +611,12 @@ const APPROVAL_TEXTS: [&str; 5] = [
 
 /// The map of `row` with the texts in `fields` as an auditor reads them ([`as_audited`]).
 fn audited_row(row: &EntityValue, fields: &[&str], extra: &[String]) -> ValueMap {
+    let tool = text_of(row, "toolName").unwrap_or_default();
     fields_map(row, |name, text| {
         // before it is cut, as JSON cut short has no keys to go by
-        if fields.contains(&name) {
+        if fields.contains(&name) && name == "argumentsJson" {
+            call_as_audited(text, &tool, extra).into()
+        } else if fields.contains(&name) {
             as_audited(text, extra).into()
         } else {
             text.into()
@@ -725,6 +753,25 @@ mod tests {
             as_audited("Name: Shop\nAPI Token: v-2", &[]),
             format!("Name: Shop\nAPI Token: {hidden}")
         );
+    }
+
+    /// The arguments of a tool go by the rule too, as on its card, in the call and in an event that has it; a key press is
+    /// shown.
+    #[test]
+    fn a_tools_arguments_are_audited_without_the_values_of_its_secrets() {
+        let hidden = crate::usage::REDACTED;
+        let read = |text: String| serde_json::from_str::<Json>(&text).unwrap();
+        let (given, shown) = (
+            json!({"apiToken": "v-1", "signingKey": "v-2", "dailyTokens": 5000, "name": "Shop"}),
+            json!({"apiToken": hidden, "signingKey": hidden, "dailyTokens": 5000, "name": "Shop"}),
+        );
+        assert_eq!(read(call_as_audited(&given.to_string(), "shop_store", &[])), shown);
+        let event = |arguments: &Json| json!({"name": "shop_store", "arguments": arguments});
+        assert_eq!(read(as_audited(&event(&given).to_string(), &[])), event(&shown));
+        let press = json!({"key": "F10", "set": {"Name": "Shop"}});
+        assert_eq!(read(call_as_audited(&press.to_string(), "screen", &[])), press);
+        let event = json!({"name": "screen", "arguments": press});
+        assert_eq!(read(as_audited(&event.to_string(), &[])), event);
     }
 
     /// A held write as an auditor reads it has the names of its secret fields and not their values, wherever the write keeps

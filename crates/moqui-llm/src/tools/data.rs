@@ -1312,7 +1312,7 @@ const COUNTS_TOKENS: [&str; 15] = [
 const MEASURES: [&str; 8] = ["count", "date", "days", "hours", "limit", "minutes", "ms", "seconds"];
 
 /// Before `key`: what identifies a record or a call, and opens nothing.
-const IDENTIFIES: [&str; 23] = [
+const IDENTIFIES: [&str; 22] = [
     "action",
     "business",
     "date",
@@ -1330,7 +1330,6 @@ const IDENTIFIES: [&str; 23] = [
     "panel",
     "parent",
     "preference",
-    "primary",
     "record",
     "row",
     "setting",
@@ -1616,6 +1615,7 @@ mod tests {
             "key",
             "tokens",
             "itemKey",
+            "primaryKey",
             "Password (valid 30 days)",
             // the conf's
             "Tax ID",

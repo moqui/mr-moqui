@@ -548,8 +548,8 @@ A value whose name is a credential's (a password, token, secret, salt or key, an
 one shows only that it is set or set to another value. A name that is plainly a count (`dailyTokens`, `tokenValidDays`) or an
 identifier (`preferenceKey`, `operationKey`) is no credential's, so its value is shown; a name in doubt is hidden
 (`tools/data.rs` `credential_name`). What is said of a conflict, the preview and the audit screens go by the same rule. The
-held write keeps the values, as it runs from them; the audit screens show them redacted, in the call that proposed the write too,
-where a field given by its number (`#7`) is always redacted. What looks like a secret within
+held write keeps the values, as it runs from them; the audit screens show them redacted, in the call that proposed the write and in the
+arguments of any tool too, where a field of a screen given by its number (`#7`) is always redacted. What looks like a secret within
 another value is redacted. Any other is whole: a long one scrolls in the card, and the terminal shows its
 beginning with how much more there is, and all of it under Details. So on every card. Otherwise the terminal shows the same. A room's card folds nothing, so it counts the fields that
 stay as they were. An Edit in screen fills only the agent's changes.
