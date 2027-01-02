@@ -177,7 +177,8 @@ along with this software (see the LICENSE.md file). If not, see
             Of a Markdown page mergedText is pageText with
             what others wrote since the page's file (at pageLocation, read as it is now) and is in no version yet, and with
             baseText, the text that pageText was made from, what the file has beyond that; none when there is no such change. An
-            error names them when they changed the same lines, with conflict true. In the save of the page's own document
+            error names them when they changed the same lines, with conflict true. A page whose open document stays busy is refused too, to be written
+            again a moment later (conflict false). In the save of the page's own document
             mergedText is that document as it is now. Give documentState to
             store#CollabPageText once the page is written, with documentSave also when it had that text already.</description>
         <in-parameters>

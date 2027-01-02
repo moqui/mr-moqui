@@ -366,7 +366,8 @@ fn merge_page_text(
         Ok(None) => {}
         Err(refusal) => {
             // others changed it too, and not anything that a later try would get past
-            out.insert("conflict".to_string(), Value::Bool(refusal.code == 409));
+            let conflict = refusal.code == 409 && !crate::page::is_busy(&refusal);
+            out.insert("conflict".to_string(), Value::Bool(conflict));
             refused(refusal);
         }
     }
