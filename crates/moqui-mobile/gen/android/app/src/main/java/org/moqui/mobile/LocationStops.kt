@@ -8,9 +8,11 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
@@ -20,7 +22,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * A live location share stopped from this phone (the notification's Stop, notifications turned off, the permission
- * gone while the process lives on) is stopped on its server too, and that stop is kept until the server confirms it
+ * gone) is stopped on its server too, and that stop is kept until the server confirms it
  * (plans/archive/Location-Sharing.md §3.4): each is kept in the app's preferences with the share's end, tried at once on the
  * location thread, and then by [LocationStopWorker] (WorkManager, with a network, backing off from 30 seconds, also
  * after the process ended), posting `/qapps/stopClientLocation` (`Native.stopLocation`) until the server says it stopped
@@ -174,5 +176,42 @@ class LocationStopWorker(context: Context, params: WorkerParameters) : Worker(co
         for (key in LocationStops.pending(app).keys) LocationStops.tryOne(app, key)
         LocationStops.show(app)
         return if (LocationStops.pending(app).isEmpty()) Result.success() else Result.retry()
+    }
+}
+
+/**
+ * The location permission looked at while a share is kept on the phone, sent or paused: Android ends the app's process
+ * when the person takes the permission away in Settings, so no code of the service runs then, and its audience would see
+ * the last position until the share's end. Every 15 minutes, the least WorkManager takes, and as the app or its service
+ * starts ([LocationShare.checkKept]). It is scheduled with the first share kept and cancelled with the last.
+ */
+class LocationWatchWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+    override fun doWork(): Result {
+        LocationShare.checkKept(applicationContext)
+        return Result.success()
+    }
+
+    companion object {
+        private const val WORK = "moqui-location-watch"
+        private const val EVERY_MINUTES = 15L
+        /** What was asked last in this process; null before the first, and after a failure. */
+        private var on: Boolean? = null
+
+        /** The look goes on (`kept`) or ends; asked of WorkManager only when it changes. */
+        @Synchronized
+        fun keep(context: Context, kept: Boolean) {
+            if (on == kept) return
+            on = try {
+                val manager = WorkManager.getInstance(context)
+                if (kept) {
+                    val work = PeriodicWorkRequestBuilder<LocationWatchWorker>(EVERY_MINUTES, TimeUnit.MINUTES).build()
+                    manager.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, work)
+                } else manager.cancelUniqueWork(WORK)
+                kept
+            } catch (err: Throwable) {
+                Log.e(LocationShare.TAG, "The look at the location permission was not scheduled", err)
+                null
+            }
+        }
     }
 }

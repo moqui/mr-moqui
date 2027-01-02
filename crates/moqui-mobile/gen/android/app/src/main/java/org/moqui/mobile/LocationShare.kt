@@ -292,6 +292,34 @@ object LocationShare {
         val list = JSONArray()
         shares.forEach { if (it.json.isNotEmpty()) list.put(it.kept()) }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(name, list.toString()).apply()
+        LocationWatchWorker.keep(context, allKept(context).isNotEmpty())
+    }
+
+    /** The shares kept on the phone, sent from here (or to be sent again) and paused. */
+    private fun allKept(context: Context): List<Sent> = kept(context, SAVED) + kept(context, PAUSED)
+
+    /**
+     * The shares kept on the phone looked at from outside the service, by [LocationWatchWorker] and as the app or its
+     * service starts: with the location permission gone each is stopped on its server, durably ([stopAll]); with it there
+     * they stay as they are, and the next app open asks to resume one not sent ([appOpened]). One that ended while no
+     * process was there is let go, as the service would have ([saved]), so the look ends with the last. What it came to
+     * ([LocationRules.keptCheck]).
+     */
+    @Synchronized
+    internal fun checkKept(context: Context): String {
+        val app = context.applicationContext
+        // while the service sends, a share's end is its own to see
+        if (shares.isEmpty()) saved(app)
+        val kept = allKept(app)
+        val check = LocationRules.keptCheck(kept.size, permitted(app))
+        if (check == "stop") {
+            val sending = shares.isNotEmpty()
+            Log.i(TAG, "The location permission is gone: the shares kept here stop")
+            stopAll(app)
+            app.getSystemService(NotificationManager::class.java)?.cancel(RESTART_ID)
+            if (sending) changed(app)
+        } else LocationWatchWorker.keep(app, check == "keep")
+        return check
     }
 
     /** The paused shares, those kept before Android ended the process too. */
@@ -875,6 +903,7 @@ object LocationShare {
      */
     internal fun booted(context: Context) {
         val app = context.applicationContext
+        if (checkKept(app) == "stop") return
         val kept = saved(app)
         if (kept.isEmpty()) return
         ensureChannel(app)
@@ -985,7 +1014,7 @@ object LocationShare {
     }
 
     /**
-     * The person's Stop, notifications turned off, or the permission gone while the process lives on: every share sent
+     * The person's Stop, notifications turned off, or the permission gone: every share sent
      * from here is no longer sent, and is stopped on its server, durably ([LocationStops]: tried until the server confirms, with a "Stopping" notification until then).
      */
     @Synchronized
@@ -1165,8 +1194,10 @@ class LocationShareService : Service(), LocationListener {
             end()
             return START_NOT_STICKY
         }
-        // started again by Android after it ended the process: the shares the person had on, when the app may still
-        // read the location in the background
+        // started again by Android after it ended the process: with the location permission gone, which may be why it did,
+        // the shares are stopped on their servers; else those the person had on, when the app may still read the location
+        // in the background
+        if (intent == null) LocationShare.checkKept(this)
         if (intent == null && LocationShare.sent().isEmpty() && LocationShare.background(this) && LocationShare.notificationsShown(this)) {
             LocationShare.restore(this, "service restart")
         }

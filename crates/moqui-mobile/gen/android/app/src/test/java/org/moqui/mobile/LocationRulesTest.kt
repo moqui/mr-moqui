@@ -128,6 +128,16 @@ class LocationRulesTest {
     }
 
     @Test
+    fun aKeptShareStopsOnceThePermissionIsGoneAndIsElseLeftAsItIs() {
+        assertEquals("stop", LocationRules.keptCheck(1, false))
+        assertEquals("stop", LocationRules.keptCheck(3, false))
+        assertEquals("keep", LocationRules.keptCheck(1, true))
+        // with none kept there is nothing to look at again, whatever is permitted
+        assertEquals("end", LocationRules.keptCheck(0, true))
+        assertEquals("end", LocationRules.keptCheck(0, false))
+    }
+
+    @Test
     fun theServiceStartsOnlyFromTheAppInFrontWithThePermissionAndItsNotification() {
         assertTrue(LocationRules.mayStart(true, true, true))
         assertFalse(LocationRules.mayStart(false, true, true))

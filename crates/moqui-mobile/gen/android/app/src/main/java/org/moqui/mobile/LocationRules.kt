@@ -165,6 +165,18 @@ object LocationRules {
             else -> null
         }
 
+    /**
+     * What a look at the `kept` shares (sent or paused, as the phone keeps them) comes to from outside the service, which
+     * ends with the process when Android takes the location permission away: `stop` (each on its server, with the
+     * permission gone), `keep` (with it there nothing is done to them: whether one is sent again is the person's answer)
+     * or `end` (none is kept, and nobody needs to look again).
+     */
+    fun keptCheck(kept: Int, permitted: Boolean): String = when {
+        kept == 0 -> "end"
+        !permitted -> "stop"
+        else -> "keep"
+    }
+
     /** Whether the service may start: only from the app in front, with the location permission and its notification. */
     fun mayStart(foreground: Boolean, permitted: Boolean, notificationsShown: Boolean): Boolean =
         foreground && permitted && notificationsShown
