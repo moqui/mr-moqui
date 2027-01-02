@@ -20022,7 +20022,7 @@
               ]))
             }
         } },
-        "m-watch-layer": { hash: "788183d2", make: function (Vue) {
+        "m-watch-layer": { hash: "4f00263a", make: function (Vue) {
             const { resolveComponent: _resolveComponent, normalizeClass: _normalizeClass, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Teleport: _Teleport, createElementVNode: _createElementVNode, createVNode: _createVNode, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx } = Vue
 
             return function render(_ctx, _cache) {
@@ -20058,7 +20058,7 @@
                     : _createCommentVNode("", true)
                 ], 8, ["to", "disabled"])),
                 _createElementVNode("div", {
-                  class: "m-watch-chips",
+                  class: _normalizeClass(["m-watch-chips", { 'm-watch-chips--over': _ctx.s.chipsOver }]),
                   role: "status"
                 }, [
                   (_ctx.peopleChip && !_ctx.s.peopleOpen)
@@ -20106,7 +20106,7 @@
                         onClick: _ctx.refresh
                       }, null, 8, ["label", "onClick"]))
                     : _createCommentVNode("", true)
-                ]),
+                ], 2),
                 _createVNode(_component_m_dialog, {
                   modelValue: _ctx.s.conflictShow,
                   "onUpdate:modelValue": $event => ((_ctx.s.conflictShow) = $event),

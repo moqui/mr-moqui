@@ -1412,6 +1412,8 @@
                 });
                 if (!room.on) share.offers.forEach((mark) => { if (!room.offers.includes(mark)) room.offers.push(mark); });
             });
+            // the chip opens the window where Edit together is, so it lies over a dialog with a form that may be
+            watch.state.chipsOver = Object.values(rooms).some((room) => room.can) && watch.anyDialog();
             const before = together.state.rooms;
             if (alike(before, rooms)) return;
             together.state.rooms = rooms;

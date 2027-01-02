@@ -76,10 +76,10 @@ When the refresh gets no answer, what was shown stays and the changes are offere
 
 ### Who else is here
 
-When someone else opens the record a page is about, starts to type there or leaves, a second small window, at the bottom right,
-clear of the page's own buttons, says who is there and who has typed something not saved yet, with a button to chat with one of
-them, or with all. Closed, it stays a chip at the bottom for that record until the page is loaded
-again. Only tabs that are in view count, on every server of a cluster.
+While someone else has the record a page is about open, a chip at the bottom says how many are there. Pressed, it opens a second small
+window, at the bottom right, which says who they are and who has typed something not saved yet, with a button to chat with one of
+them, or with all. It opens by itself only when others [edit a form together](#editing-a-form-together)
+that the user may join. Only tabs that are in view count, on every server of a cluster.
 
 Who is shown to whom is decided for each user who asks (`org.moqui.ui.WatchServices.get#People`):
 

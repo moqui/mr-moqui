@@ -216,7 +216,6 @@
         takes: null,
         // the records others have open too, as the server last said, and those whose window the user closed
         peopleAt: [],
-        peopleClosed: new Set(),
         // tests set these. How long more is waited for: before the server is told what the page shows, before a change (or who came
         // to a record) is looked at, for news of others' changes that came with the user's own save (the server tells within half a second), and
         // before the user is asked about the fields that others changed too
@@ -227,7 +226,7 @@
         now: () => Date.now(),
         random: () => Math.random(),
         state: reactive({ on: false, notice: null, postponed: false, lists: 0, conflicts: [], lost: [], once: [], conflictShow: false, overDialog: false,
-            people: [], peopleOpen: false, peopleOver: false, changer: "" }),
+            people: [], peopleOpen: false, peopleOver: false, chipsOver: false, changer: "" }),
 
         // ---- the tab ----
 
@@ -576,17 +575,9 @@
                     watch.peopleTimer = setTimeout(() => { watch.peopleDue = true; watch.askPeople(); }, 15 * SECOND);
             }
         },
-        // Someone new at a record opens the window, unless the user closed it for that record since the page was loaded. An agent
-        // that works for the user is no news.
+        // Who is there is a chip until the user presses it, so that no window comes over what they are about to press.
         setPeople(list) {
-            const state = watch.state;
-            const keyOf = (record) => record.entity + " " + record.id;
-            const others = (records) => records.filter((record) => record.people.some((person) => !person.own));
-            const before = new Set(others(state.people).map(keyOf));
-            const now = list.filter((record) => record.people.length);
-            const came = others(now).some((record) => !before.has(keyOf(record)) && !watch.peopleClosed.has(keyOf(record)));
-            state.people = now;
-            if (came && watch.floating()) { state.peopleOver = watch.anyDialog(); state.peopleOpen = true; }
+            watch.state.people = list.filter((record) => record.people.length);
             // the fields others are in show their names
             if (moqui.together) moqui.together.shares.forEach(moqui.together.mark);
             watch.drawPeople();
@@ -598,7 +589,7 @@
             return people.concat(rooms.filter((room) => (room.offers.length || room.peers.length) && !people.some((record) => record.entity === room.entity && record.id === room.id))
                 .map((room) => ({ entity: room.entity, id: room.id, people: [], more: 0 })));
         },
-        // Others edit a form of the page together: the window says so, also when it was folded to its chip.
+        // Others edit a form of the page together: that alone opens the window by itself, also when it was folded to its chip.
         offered() {
             const state = watch.state;
             if (watch.floating() && watch.shownRecords().length) { state.peopleOver = watch.anyDialog(); state.peopleOpen = true; }
@@ -606,7 +597,6 @@
         showPeople(open) {
             const state = watch.state;
             state.peopleOpen = open;
-            if (!open) state.people.forEach((record) => watch.peopleClosed.add(record.entity + " " + record.id));
             watch.drawPeople();
         },
         drawPeople() {
@@ -1287,7 +1277,7 @@
                 // the keys stay where the user has them
                 opensItself: true, focus: () => true });
             floats.register(PEOPLE, { title: () => moqui.t("Also here"), icon: "sym_o_group", defaultSize: { w: 320, h: 170 }, minSize: { w: 240, h: 140 },
-                // it opens by itself, so not over what the user is about to press, nor over the notice
+                // an offer to edit together opens it by itself, so not over the notice
                 place: "bottom-right",
                 dock: () => { if (!watch.drawing) watch.showPeople(false); },
                 overModal: () => watch.state.peopleOpen && watch.state.peopleOver && watch.anyDialog(),
@@ -2583,7 +2573,7 @@
                 '<teleport :to="target || \'body\'" :disabled="!target"><m-watch-notice v-if="shown" :class="{ \'m-watch-bar\': !target, \'m-watch-bar--over\': s.overDialog }"></m-watch-notice></teleport>' +
                 '<teleport :to="peopleTarget || \'body\'" :disabled="!peopleTarget"><m-watch-people v-if="peopleShown" :bar="!peopleTarget" :class="{ \'m-watch-bar\': !peopleTarget }"></m-watch-people></teleport>' +
                 // there from the start and empty, as a screen reader may not say a region that comes with its text
-                '<div class="m-watch-chips" role="status">' +
+                '<div class="m-watch-chips" :class="{ \'m-watch-chips--over\': s.chipsOver }" role="status">' +
                     '<q-btn v-if="peopleChip && !s.peopleOpen" dense rounded unelevated no-caps color="secondary" icon="sym_o_group" class="q-px-sm" data-watch="people" :label="peopleChip" @click="people"></q-btn>' +
                     '<q-btn v-if="s.notice && s.postponed" dense rounded unelevated no-caps color="primary" icon="sym_o_sync" class="q-px-sm" data-watch="again" :label="t(\'Page changed\')" @click="again"></q-btn>' +
                     '<q-btn v-if="s.lists" dense rounded unelevated no-caps color="primary" icon="refresh" class="q-px-sm" data-watch="lists" :label="t(\'Something changed: refresh\')" @click="refresh"></q-btn></div>' +
