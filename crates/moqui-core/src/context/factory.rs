@@ -944,7 +944,10 @@ impl ExecutionContextFactory {
             None => (
                 "http",
                 attr("http-host"),
-                crate::web::http_url_port(&attr("http-port")),
+                self.bound_port(
+                    &crate::listeners::HTTP_SWITCH,
+                    crate::web::http_url_port(&attr("http-port")),
+                ),
                 "80",
             ),
         };
@@ -979,7 +982,10 @@ impl ExecutionContextFactory {
             }
         };
         if attr("https-enabled") == "true" {
-            return Some((host(), attr("https-port")));
+            return Some((
+                host(),
+                self.bound_port(&crate::listeners::HTTPS_SWITCH, attr("https-port")),
+            ));
         }
         let switch = |name: &str| crate::context::conf_env::switch_on(&attr(name));
         let http_running = || {
@@ -1000,7 +1006,19 @@ impl ExecutionContextFactory {
             port if port.is_empty() => attr("https-listen-port"),
             port => port,
         };
-        Some((host(), port))
+        Some((host(), self.bound_port(&crate::listeners::HTTPS_SWITCH, port)))
+    }
+
+    /// `port` of a link, or where it is 0 (`moqui run --https-port 0`, a port of the kernel's choosing) the one `listener`
+    /// is bound to; still 0 while it is not.
+    fn bound_port(&self, listener: &crate::listeners::ListenerSwitch, port: String) -> String {
+        if port != "0" {
+            return port;
+        }
+        crate::listeners::control(self)
+            .and_then(|control| control.listeners().into_iter().find(|row| row.name == listener.name))
+            .and_then(|row| row.address?.parse::<std::net::SocketAddr>().ok())
+            .map_or(port, |address| address.port().to_string())
     }
 
     /// The https host and port of a conf `webapp` whose `https-enabled` is `true`, either empty when the conf leaves
@@ -1012,7 +1030,12 @@ impl ExecutionContextFactory {
                 .map(|value| value.trim().to_string())
                 .unwrap_or_default()
         };
-        (attr("https-enabled") == "true").then(|| (attr("https-host"), attr("https-port")))
+        (attr("https-enabled") == "true").then(|| {
+            (
+                attr("https-host"),
+                self.bound_port(&crate::listeners::HTTPS_SWITCH, attr("https-port")),
+            )
+        })
     }
 
     /// A `webapp` attribute, trimmed; empty when the conf leaves it out.

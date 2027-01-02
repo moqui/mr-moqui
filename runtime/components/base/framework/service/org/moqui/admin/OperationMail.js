@@ -204,6 +204,15 @@ function described(message, claim, unanswered, canManage, templates, userNames =
         if (failed)
             nextStep = "Sign-in mail is not sent again: the person asks for a new one." + (settlement ? "" : " It can be closed.")
     }
+    // a notice whose topic stores no mail is kept without its text when it could not be sent (send#EmailTemplate keepIfFailed)
+    const noText =
+        !account && !claim && !signIn && failed && !text(message.subject) && !text(message.body) && !text(message.bodyText)
+    if (noText) {
+        retryEligible = false
+        nextStep = settlement
+            ? ec.l10n.localize("Its text was not stored, so it cannot be sent again.")
+            : ec.l10n.localize("Its text was not stored, so it cannot be sent again. It can be closed.")
+    }
     if (account) {
         ownerKind = "mailAccount"
         ownerTitle = ec.l10n.localize("Mail account")
@@ -257,6 +266,7 @@ function described(message, claim, unanswered, canManage, templates, userNames =
         // a mail account's error is its sender's to read (it can name an attachment or quote the message): the state says enough
         errorText: state === "sent" || account ? "" : safeError(message.sendError),
         signIn,
+        noText,
         emailServerId: message.emailServerId || null,
         emailTemplateId: message.emailTemplateId || null,
         emailTypeEnumId: message.emailTypeEnumId || null,
@@ -489,6 +499,7 @@ function retryMailOutcome(p) {
         const owned = ownerRefusal(row, revision)
         if (owned) return owned
         if (row.signIn) return refused("SIGN_IN_MAIL", row.nextStep, {revision})
+        if (row.noText) return refused("NO_TEXT", row.nextStep, {revision})
         if (row.ownerKind === "registered") {
             if (!row.retryEligible) return refused("OWNER_RETRIES", row.nextStep, {revision})
             const done = ownerAction(claim, row, "retry", lib.reasonText(p), key)

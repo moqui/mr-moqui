@@ -325,7 +325,7 @@ link) is no sign-in and calls nothing. Test: `cargo test -p moqui-core service::
 - `./moq test framework --spec RecentAuthOperations`: an export, a backup, the SQL Runner, a component's load, a grant,
   a setting and a row filter, each refused and then done, and two rules over the sources of every loaded component: a page that
   sends what asks says so (`RecentAuthPages.js`), and one that asks has the terminal's form; `cargo test -p moqui-devkit --lib conf_edit` a conf save, `cargo
-  test -p moqui-host --lib term::access` the command line, host and thread terminals; `moqui test-client framework --proofs`
+  test -p moqui-host --lib term::access` the command line, host and thread terminals; `moqui test-client framework --proofs --serve`
   two of them over HTTP (V7).
   `./moq test tools --spec SqlTui,ConfView`: the terminal's SQL page and conf form.
   `moqui test-client webroot --offline --spec moqui-html`: both browser modes ask before a file is sent and before a link is

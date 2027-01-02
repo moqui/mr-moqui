@@ -232,21 +232,36 @@ fn the_notifications_stop_stops_the_share_on_the_server_and_says_when_to_try_aga
     ]);
     let signed_in = Some((&ann, "device-key"));
     begin(&ann.id, "400", 5_000, 1);
-    assert_eq!(stop_share(&ann.id, "400", true, signed_in, &posts), StopState::Stopped);
+    assert_eq!(
+        stop_share(&ann.id, "400", true, false, signed_in, &posts),
+        StopState::Stopped
+    );
     assert_eq!(posts.made.borrow()[0].0, moqui_client::location::STOP_PATH);
     assert_eq!(posts.field(0, "shareId").as_deref(), Some("400"));
     assert!(sending(&ann.id).is_empty());
     // a share the server no longer has, a server that does not answer (tried again), a key it no longer takes
-    assert_eq!(stop_share(&ann.id, "401", true, signed_in, &posts), StopState::Gone);
-    assert_eq!(stop_share(&ann.id, "402", true, signed_in, &posts), StopState::Retry);
     assert_eq!(
-        stop_share(&ann.id, "403", true, signed_in, &posts),
+        stop_share(&ann.id, "401", true, false, signed_in, &posts),
+        StopState::Gone
+    );
+    assert_eq!(
+        stop_share(&ann.id, "402", true, false, signed_in, &posts),
+        StopState::Retry
+    );
+    assert_eq!(
+        stop_share(&ann.id, "403", true, false, signed_in, &posts),
         StopState::SignedOut
     );
     // the page's own stop tells the server nothing; not signed in here, nothing can be told
     begin(&ann.id, "404", 5_000, 1);
-    assert_eq!(stop_share(&ann.id, "404", false, signed_in, &posts), StopState::Stopped);
-    assert_eq!(stop_share(&ann.id, "405", true, None, &posts), StopState::SignedOut);
+    assert_eq!(
+        stop_share(&ann.id, "404", false, false, signed_in, &posts),
+        StopState::Stopped
+    );
+    assert_eq!(
+        stop_share(&ann.id, "405", true, false, None, &posts),
+        StopState::SignedOut
+    );
     assert_eq!(posts.made.borrow().len(), 4);
 }
 
@@ -261,14 +276,41 @@ fn a_sign_out_stops_the_accounts_shares_on_the_server_while_its_key_is_held() {
     begin(&ann.id, "500", 5_000, 1);
     begin(&ann.id, "501", 5_000, 1);
     // with a stop still waiting from before (LocationStops), posted too
-    let waiting = ["502".to_string(), "500".to_string()];
+    let waiting = HashMap::from([("502".to_string(), true), ("500".to_string(), true)]);
     let states = stop_account_on_server(&ann.id, &waiting, (&ann, "device-key"), &posts);
     assert_eq!(states.len(), 3);
     assert!(states.iter().all(|(_, state)| *state == StopState::Stopped));
     let mut stopped: Vec<String> = (0..3).filter_map(|index| posts.field(index, "shareId")).collect();
     stopped.sort();
     assert_eq!(stopped, vec!["500".to_string(), "501".to_string(), "502".to_string()]);
+    // the app's own stop that waits is only while this device sends the share; those sent from here are stopped
+    for index in 0..3 {
+        let own = (posts.field(index, "shareId").as_deref() == Some("502")).then_some("true");
+        assert_eq!(posts.field(index, "onlySentHere").as_deref(), own);
+    }
     assert!(sending(&ann.id).is_empty());
+}
+
+#[test]
+fn the_apps_own_stop_leaves_a_share_another_device_sends_now() {
+    let ann = account("location-test-own-stop");
+    let posts = Posts::answering(vec![
+        (200, json!({ "stopped": false, "reasonCode": "OTHER_DEVICE" })),
+        (200, json!({ "stopped": true })),
+    ]);
+    let signed_in = Some((&ann, "device-key"));
+    // the server says so as it is asked to stop it: nothing is tried again
+    assert_eq!(
+        stop_share(&ann.id, "410", true, true, signed_in, &posts),
+        StopState::Gone
+    );
+    assert_eq!(posts.field(0, "onlySentHere").as_deref(), Some("true"));
+    // the person's Stop says nothing of the device
+    assert_eq!(
+        stop_share(&ann.id, "410", true, false, signed_in, &posts),
+        StopState::Stopped
+    );
+    assert_eq!(posts.field(1, "onlySentHere"), None);
 }
 
 #[test]
@@ -379,7 +421,7 @@ fn a_stop_answered_by_a_sign_in_page_is_signed_out() {
     let ann = account("location-test-stop-page");
     let posts = Posts::answering(vec![(200, Value::Null)]);
     assert_eq!(
-        stop_share(&ann.id, "800", true, Some((&ann, "device-key")), &posts),
+        stop_share(&ann.id, "800", true, false, Some((&ann, "device-key")), &posts),
         StopState::SignedOut
     );
 }
@@ -425,13 +467,24 @@ fn each_report_carries_the_confirmed_audience_version_and_a_changed_audience_pau
 fn a_list_of_kept_fixes_goes_as_one_batch_with_the_shares_end() {
     let ann = account("location-test-batch");
     let posts = Posts::answering(vec![
-        (200, json!({ "statusCode": 200, "taken": 2, "throughDate": 2_000, "thruDate": 90_000_000 })),
+        (
+            200,
+            json!({ "statusCode": 200, "taken": 2, "throughDate": 2_000, "thruDate": 90_000_000 }),
+        ),
         (404, Value::Null),
     ]);
     begin(&ann.id, "300", 5_000, 1);
     let signed_in = Some((&ann, "device-key"));
     let list = format!("[{},{}]", fix(40.1, 1_000), fix(40.2, 2_000));
-    let sent = state(&report_location(&ann.id, "300", Some(&list), signed_in, &posts, &same_key, 10_000));
+    let sent = state(&report_location(
+        &ann.id,
+        "300",
+        Some(&list),
+        signed_in,
+        &posts,
+        &same_key,
+        10_000,
+    ));
     assert_eq!(sent["state"], "sent");
     assert_eq!(sent["through"], 2_000);
     assert_eq!(sent["taken"], 2);
@@ -439,7 +492,15 @@ fn a_list_of_kept_fixes_goes_as_one_batch_with_the_shares_end() {
     assert_eq!(posts.made.borrow()[0].0, REPORT_BATCH_PATH);
     let positions: Value = serde_json::from_str(&posts.field(0, "positions").unwrap()).unwrap();
     assert_eq!(positions.as_array().unwrap().len(), 2);
-    let older = state(&report_location(&ann.id, "300", Some(&list), signed_in, &posts, &same_key, 20_000));
+    let older = state(&report_location(
+        &ann.id,
+        "300",
+        Some(&list),
+        signed_in,
+        &posts,
+        &same_key,
+        20_000,
+    ));
     assert_eq!(older["state"], "unsupported");
     // still sent from here: a single report goes on
     assert_eq!(sending(&ann.id), vec!["300".to_string()]);

@@ -109,6 +109,8 @@ along with this software (see the LICENSE.md file). If not, see
             const conflictKey = 'DevAideTui.conflict'
             let text = context.fileText
             let base = context.baseHash
+            // a hosted root's commit message (empty: "Edit <path>"), which a conflict keeps with the text
+            let commitMessage = String(context.commitMessage || '').trim()
             let ready = true
             if (String(context.overDisk) === 'true') {
                 let kept = null
@@ -119,17 +121,19 @@ along with this software (see the LICENSE.md file). If not, see
                 } else {
                     text = kept.text
                     base = kept.diskHash
+                    commitMessage = kept.commitMessage || ''
                 }
             }
             if (ready) {
-                ec.web.sessionAttributes.remove(conflictKey)
                 const out = ec.service.sync().name('org.moqui.devaide.WorkspaceServices.save#File').parameters({rootId: rootId, path: path,
-                    text: String(text ?? ''), baseHash: String(base || '')}).call() || {}
+                    text: String(text ?? ''), baseHash: String(base || ''), message: commitMessage}).call() || {}
                 if (!ec.message.hasError() && out.conflict) {
                     ec.web.sessionAttributes[conflictKey] = JSON.stringify({rootId: rootId, path: path, text: String(text ?? ''),
-                        diskHash: out.diskHash || '', diskText: out.diskText || ''})
+                        diskHash: out.diskHash || '', diskText: out.diskText || '', commitMessage: commitMessage})
                     ec.message.addMessage(path + ' ' + ec.l10n.localize('changed on disk since it was opened: compare them below'), 'warning')
                 } else if (!ec.message.hasError()) {
+                    // a save refused for another reason leaves the text a conflict kept
+                    ec.web.sessionAttributes.remove(conflictKey)
                     const files = Array.from((out.reload && out.reload.files) || [])
                     const problems = Array.from(out.problems || [])
                     const summary = files.map((file) => file.summary).filter((one) => one).join('; ')
@@ -381,7 +385,7 @@ along with this software (see the LICENSE.md file). If not, see
         root = roots.find((one) => one.id === rootId) || (rootId ? null : roots[0]) || null
         rootMissing = !!rootId && !root
         rootId = root ? root.id : rootId
-        rootOptions = roots.map((one) => ({id: one.id, label: one.label + (one.kind === 'git' ? '' : ' (directory)') + (one.readOnly ? ' (read only)' : '')}))
+        rootOptions = roots.map((one) => ({id: one.id, label: one.label + (one.kind === 'git' ? '' : one.kind === 'hosted' ? ' (hosted)' : ' (directory)') + (one.readOnly ? ' (read only)' : '')}))
         rootValues = {rootId: rootId, tab: tab || 'code'}
         isGit = !!root && root.kind === 'git' && rootsOut.gitAvailable !== false
         canWrite = !!root && tier !== 'view' && !root.readOnly
@@ -390,11 +394,16 @@ along with this software (see the LICENSE.md file). If not, see
 
         // the header: the branch, ahead and behind, the changes; and the tabs
         status = root && isGit ? read('org.moqui.devaide.VcsServices.get#Status', {rootId: rootId}) : null
+        // a hosted root: its repository and branch, which each Save commits to, and why the server would refuse that
+        hostedBranch = (root && root.kind === 'hosted' && root.hostedBranch) || null
+        const hosted = hostedBranch && tier !== 'view' ? read('org.moqui.devaide.HostedRootServices.get#HostedRoot', {rootId: rootId}) : null
+        hostedRefusal = (hosted && !hosted.canCommit && hosted.refusal) || ''
         const entries = Array.from((status && status.entries) || [])
         branchText = status ? (status.branch || '(detached)') + (status.upstream ? ' → ' + status.upstream : '') : ''
         aheadText = status && (status.ahead || status.behind) ? '↑' + (status.ahead || 0) + ' ↓' + (status.behind || 0) : ''
         changesText = status ? entries.length + ' ' + ec.l10n.localize('changed') : ''
-        headerText = [branchText, aheadText, changesText].filter((part) => part).join('   ')
+        headerText = hostedBranch ? hostedBranch.repositoryId + ' · ' + hostedBranch.branch + ' · ' + ec.l10n.localize('no working tree')
+            : [branchText, aheadText, changesText].filter((part) => part).join('   ')
         operationText = status && status.operation ? ec.l10n.localize('A ' + status.operation + ' stopped at conflicts: resolve it in the browser\'s Workspace') : ''
         branchOptions = Array.from((status && status.branches) || []).filter((branch) => !branch.current)
             .map((branch) => ({name: branch.name, label: branch.name + (branch.upstream ? ' → ' + branch.upstream : '')}))
@@ -412,7 +421,7 @@ along with this software (see the LICENSE.md file). If not, see
         fileReadOnly = !file || !!file.readOnly || !canWrite
         fileLine = (root ? root.label : '') + ' › ' + (path || '') + (file && file.status ? ' · ' + file.status : '')
             + (file && file.readOnly ? ' · ' + ec.l10n.localize('read only') + (file.readOnlyReason ? ': ' + file.readOnlyReason : '') : '')
-        fileValues = {rootId: rootId, path: path, baseHash: file ? file.hash : '', fileText: hasText ? file.text : ''}
+        fileValues = {rootId: rootId, path: path, baseHash: file ? file.hash : '', fileText: hasText ? file.text : '', commitMessage: 'Edit ' + path}
         // the artifacts the file defines, for the File menu's References: an index that cannot answer leaves none
         fileArtifacts = []
         if (file) {
@@ -571,6 +580,8 @@ along with this software (see the LICENSE.md file). If not, see
             </row-col>
         </container-row>
         <label text="${operationText}" type="p" style="text-warning" condition="operationText"/>
+        <label text="Each Save is a commit to ${hostedBranch.branch} as you." type="p" style="text-caption m-muted" condition="hostedBranch &amp;&amp; canWrite &amp;&amp; !hostedRefusal"/>
+        <label text="Saves are refused: ${hostedRefusal}" type="p" style="text-warning" condition="hostedRefusal"/>
         <label text="Branches, tags, stashes, merge requests, sessions, review, blame and hunks: open the Workspace in the browser (o)."
                 type="p" style="text-caption m-muted"/>
         <render-mode><text type="tui"><![CDATA[${JSON.stringify({t: 'subscreens', id: 'WorkspaceTabs', kind: 'tab', items: tabItems, c: []})}]]></text></render-mode>
@@ -699,6 +710,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="path"><default-field><hidden/></default-field></field>
                                 <field name="baseHash"><default-field><hidden/></default-field></field>
                                 <field name="fileText"><default-field><hidden/></default-field></field>
+                                <field name="commitMessage" hide="!hostedBranch || fileReadOnly"><default-field title="Commit message"><text-line size="50"/></default-field></field>
                                 <field name="password" hide="!file.asksRecentAuth"><default-field title="Your password"
                                         tooltip="To save conf when you signed in more than five minutes ago"><password size="30"/></default-field></field>
                                 <field name="code" hide="!file.asksRecentAuth"><default-field title="Authentication code"

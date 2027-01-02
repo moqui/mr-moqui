@@ -17,11 +17,11 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="true" default-menu-title="@Title@" menu-image="sym_o_construction" menu-image-type="icon">
 
-    <transition name="loadTestData"><service-call name="@package@.@Class@MockServices.load#TestData" out-map="loaded"/>
+    <transition name="loadTestData" method="post"><service-call name="@package@.@Class@MockServices.load#TestData" out-map="loaded"/>
         <!-- a success message is written only when no error stands: not after the call failed -->
         <actions><message type="success">Loaded ${loaded.recordsLoaded} test records</message></actions>
         <default-response url="."/></transition>
-    <transition name="tryMock"><service-call name="@package@.@Class@MockServices.get#Rate" out-map="rate"/>
+    <transition name="tryMock" method="post"><service-call name="@package@.@Class@MockServices.get#Rate" out-map="rate"/>
         <actions><if condition="!ec.message.hasError()">
             <message type="info">${rate.fromCurrency} to ${rate.toCurrency}: ${rate.rate} (mock)</message></if></actions>
         <default-response url="."/></transition>

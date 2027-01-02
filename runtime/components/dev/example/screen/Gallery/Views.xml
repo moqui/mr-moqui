@@ -23,12 +23,12 @@ along with this software (see the LICENSE.md file). If not, see
         default-menu-title="Views" default-menu-index="17" menu-image="sym_o_grid_view" menu-image-type="icon">
 
     <!-- a card moved on the board: the field it is grouped by (groupField, from group-fields), the status by default -->
-    <transition name="updateExampleStatus">
+    <transition name="updateExampleStatus" method="post">
         <service-call name="update#moqui.example.Example"
                 in-map="groupField == 'exampleTypeEnumId' ? {exampleId: exampleId, exampleTypeEnumId: exampleTypeEnumId} : {exampleId: exampleId, statusId: statusId}"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateExampleTimes">
+    <transition name="updateExampleTimes" method="post">
         <actions>
             <!-- the type is the resource of the day mode: a move to another column posts it -->
             <set field="params" from="Object.assign({exampleId: exampleId, exampleDate: exampleDate, exampleEndDate: exampleEndDate}, exampleTypeEnumId ? {exampleTypeEnumId: exampleTypeEnumId} : {})"/>
@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/>
     </transition>
-    <transition name="createExample">
+    <transition name="createExample" method="post">
         <actions>
             <service-call name="create#moqui.example.Example" out-map="created" in-map="{exampleName: exampleName, exampleDate: exampleDate,
                     exampleEndDate: exampleEndDate, allDay: allDay || 'N', exampleTypeEnumId: exampleTypeEnumId || 'EXT_MADE_UP', statusId: 'EXST_IN_DESIGN'}"/>
@@ -44,13 +44,13 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="."/>
     </transition>
-    <transition name="updateExample">
+    <transition name="updateExample" method="post">
         <service-call name="update#moqui.example.Example"/>
         <default-response url="."><parameter name="exampleId"/></default-response>
     </transition>
     <!-- the work breakdown's tree: the parents of the matched rows that the find leaves out (ids), and a move (a drag, Tab,
         Shift+Tab), which posts the row, its new parent and its new previous sibling; nothing is written in the gallery -->
-    <transition name="workItemAncestors" read-only="true">
+    <transition name="workItemAncestors" method="get" read-only="true">
         <actions>
             <service-call name="example.ExampleServices.get#GalleryWorkItems" in-map="{ids: ids}" out-map="found"/>
             <script>ec.web.sendJsonResponse({ workItemList: found.workItemList })</script>

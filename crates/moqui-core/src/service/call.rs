@@ -1145,6 +1145,22 @@ pub(crate) fn note_pending(name: &str) {
 /// execution context, where the error would be lost.
 fn record_failure(service: &str, err: &LibError, since: Option<crate::context::ErrorMark>) -> bool {
     let missing_tool = err.to_string().contains("is not built into this host");
+    // `throw new Error(ec.message.errorsString)` after refusals, marked with `errorMark()` or not: each is held already, and a
+    // refusal is no failure
+    let only_restates = || {
+        let messages = ExecutionContext::with_current(|ctx| {
+            ctx.message()
+                .only_restates_since(since?, &crate::context::client_text(&err.to_string()))
+                .then_some(())
+        });
+        let kind = crate::context::ErrorKind::of(err);
+        (kind == crate::context::ErrorKind::General || crate::context::is_refusal_kind(kind))
+            && messages.flatten().is_some()
+    };
+    if !missing_tool && only_restates() {
+        tracing::info!(service, "Service {service} refused: {}", err.diagnostic());
+        return true;
+    }
     if missing_tool {
         // a tool this package leaves out (git, imap): its callers are told each time, the log once per service
         static TOLD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =

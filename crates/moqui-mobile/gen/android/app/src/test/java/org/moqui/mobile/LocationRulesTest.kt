@@ -128,6 +128,16 @@ class LocationRulesTest {
     }
 
     @Test
+    fun aKeptShareStopsOnceThePermissionIsGoneAndIsElseLeftAsItIs() {
+        assertEquals("stop", LocationRules.keptCheck(1, false))
+        assertEquals("stop", LocationRules.keptCheck(3, false))
+        assertEquals("keep", LocationRules.keptCheck(1, true))
+        // with none kept there is nothing to look at again, whatever is permitted
+        assertEquals("end", LocationRules.keptCheck(0, true))
+        assertEquals("end", LocationRules.keptCheck(0, false))
+    }
+
+    @Test
     fun theServiceStartsOnlyFromTheAppInFrontWithThePermissionAndItsNotification() {
         assertTrue(LocationRules.mayStart(true, true, true))
         assertFalse(LocationRules.mayStart(false, true, true))
@@ -212,6 +222,61 @@ class LocationRulesTest {
         assertEquals("settled", LocationRules.stopOutcome("signedOut", thru, thru + 1))
         assertTrue(LocationRules.stopSettled("gone"))
         assertFalse(LocationRules.stopSettled("retry"))
+    }
+
+    @Test
+    fun aStopIsTriedUntilTheLastEndKnownAndThePersonsOwnStaysTheirs() {
+        // the server moved the end on from the one agreed to: with no network the stop is tried until that later end
+        assertEquals(2_000, LocationRules.lastEnd(false, 1_000, 2_000))
+        assertEquals("keep", LocationRules.stopOutcome("retry", LocationRules.lastEnd(false, 1_000, 2_000), 1_500))
+        assertEquals(1_000, LocationRules.lastEnd(false, 1_000, 0))
+        assertEquals(Long.MAX_VALUE, LocationRules.lastEnd(true, 1_000, 0))
+        val own = LocationRules.Stop(1_000, onlySentHere = true)
+        val person = LocationRules.Stop(900, onlySentHere = false)
+        assertEquals(own, LocationRules.stopOf(null, own))
+        assertEquals(LocationRules.Stop(1_000, onlySentHere = false), LocationRules.stopOf(person, own))
+        assertEquals(LocationRules.Stop(1_000, onlySentHere = false), LocationRules.stopOf(own, person))
+        assertEquals(own, LocationRules.stopOf(own, own))
+    }
+
+    @Test
+    fun aPausedShareExtendedElsewhereIsStoppedAndReadPastTheEndKnownHere() {
+        val hour = 3_600_000L
+        val now = 100 * hour
+        assertEquals(now + 1, LocationRules.stopBy(now + 1, now))
+        // the end known here has passed: one try with no network is not the last
+        val by = LocationRules.stopBy(now - 1, now)
+        assertEquals(now + 24 * hour, by)
+        assertEquals("keep", LocationRules.stopOutcome("retry", by, now))
+        assertEquals("settled", LocationRules.stopOutcome("retry", by, by))
+        assertEquals(Long.MAX_VALUE, LocationRules.stopBy(Long.MAX_VALUE, now))
+        // kept while its server may still answer, and let go once any later end has passed too
+        val end = now - LocationRules.PAUSED_KEEP_MS
+        assertTrue(LocationRules.pausedOver("gone", now, now))
+        assertFalse(LocationRules.pausedOver("retry", end + 1, now))
+        assertTrue(LocationRules.pausedOver("retry", end, now))
+        assertFalse("its server answers with a later end", LocationRules.pausedOver("ok", end, now))
+    }
+
+    @Test
+    fun aStopKeptByAnEarlierAppIsReadAndOneThatCannotBeTakesNoOtherWithIt() {
+        val kept = mapOf(
+            "a/1" to 1_000L,
+            "a/2" to mapOf("thruMs" to 2_000L, "onlySentHere" to true),
+            "a/3" to mapOf("thruMs" to 3_000),
+            "a/4" to mapOf("onlySentHere" to true),
+            "a/5" to "no stop",
+            "a/6" to null,
+        )
+        assertEquals(
+            mapOf(
+                // the end alone, as the app kept it before: the person's own stop
+                "a/1" to LocationRules.Stop(1_000, onlySentHere = false),
+                "a/2" to LocationRules.Stop(2_000, onlySentHere = true),
+                "a/3" to LocationRules.Stop(3_000, onlySentHere = false),
+            ),
+            LocationRules.stopsOf(kept)
+        )
     }
 
     @Test

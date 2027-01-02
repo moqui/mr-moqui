@@ -100,6 +100,25 @@ object LocationRules {
     fun asksAtEnd(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long, refusedMs: Long = 0L): Boolean =
         endsHere(ongoing, thruMs, nowMs) && laterMs > nowMs && laterMs != refusedMs
 
+    /** The last end known of a share here: its stop is tried until then, and it is kept no longer. Never for an ongoing one. */
+    fun lastEnd(ongoing: Boolean, thruMs: Long, laterMs: Long): Long = if (ongoing) Long.MAX_VALUE else maxOf(thruMs, laterMs)
+
+    /** How long a stop is tried when the end known here has passed: the share may have been extended elsewhere. */
+    private const val STOP_GRACE_MS = 24L * 3_600_000
+
+    /** Until when the stop of a paused share is tried, whose last end known is `lastEnd`. */
+    fun stopBy(lastEnd: Long, nowMs: Long): Long = if (lastEnd > nowMs) lastEnd else nowMs + STOP_GRACE_MS
+
+    /**
+     * How long after its last end heard a paused share whose server does not answer is kept: the longest a share is sent
+     * for (src/location.rs `SHARE_MAX_MS`), so one extended elsewhere before that end is over too.
+     */
+    const val PAUSED_KEEP_MS = 8L * 24 * 3_600_000
+
+    /** Whether a paused share is kept no longer, its read again past its last end heard come to `outcome` ([readOutcome]). */
+    fun pausedOver(outcome: String, endMs: Long, nowMs: Long): Boolean =
+        outcome == "gone" || outcome == "retry" && nowMs - endMs >= PAUSED_KEEP_MS
+
     /** Whether the person is asked about that later end before the end they said Send for: as soon as it is heard. */
     fun asksAhead(ongoing: Boolean, thruMs: Long, laterMs: Long, nowMs: Long, refusedMs: Long = 0L): Boolean =
         !ongoing && nowMs < thruMs && laterMs > thruMs && laterMs != refusedMs
@@ -164,6 +183,18 @@ object LocationRules {
             outcomeState == "stopped" -> outcomeReason?.takeIf { it.isNotBlank() } ?: "ended"
             else -> null
         }
+
+    /**
+     * What a look at the `kept` shares (sent or paused, as the phone keeps them) comes to from outside the service, which
+     * ends with the process when Android takes the location permission away: `stop` (each on its server, with the
+     * permission gone), `keep` (with it there nothing is done to them: whether one is sent again is the person's answer)
+     * or `end` (none is kept, and nobody needs to look again).
+     */
+    fun keptCheck(kept: Int, permitted: Boolean): String = when {
+        kept == 0 -> "end"
+        !permitted -> "stop"
+        else -> "keep"
+    }
 
     /** Whether the service may start: only from the app in front, with the location permission and its notification. */
     fun mayStart(foreground: Boolean, permitted: Boolean, notificationsShown: Boolean): Boolean =
@@ -273,6 +304,24 @@ object LocationRules {
         state == "signedOut" -> "unconfirmed"
         else -> "keep"
     }
+
+    /** A stop waiting for its server: until when it is tried, and whether it is only while this phone sends the share. */
+    data class Stop(val thruMs: Long, val onlySentHere: Boolean)
+
+    /**
+     * The stops as the phone kept them, by their share's key: each `thruMs` and `onlySentHere`, or the end alone, a number,
+     * as the app kept a person's stop before it had others. One that cannot be read is left out, and not the rest with it.
+     */
+    fun stopsOf(kept: Map<String, Any?>): Map<String, Stop> = buildMap {
+        for ((key, stop) in kept) when (stop) {
+            is Number -> put(key, Stop(stop.toLong(), false))
+            is Map<*, *> -> (stop["thruMs"] as? Number)?.let { put(key, Stop(it.toLong(), stop["onlySentHere"] == true)) }
+        }
+    }
+
+    /** `asked` of a share whose stop `waits` already: the person's own stop stays one, whatever the app asks after it. */
+    fun stopOf(waits: Stop?, asked: Stop): Stop =
+        if (waits == null) asked else Stop(maxOf(waits.thruMs, asked.thruMs), waits.onlySentHere && asked.onlySentHere)
 
     /**
      * Whether the permission question let a share go on: only when the person went on to Android's question (not Not now,

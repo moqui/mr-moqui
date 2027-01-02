@@ -330,7 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 </q-item>
                             </template>
                         </q-list>
-                        <div v-if="!loadingList && loaded && !threads.length && !listError" class="column items-center q-pa-xl m-muted">
+                        <div v-if="!loadingList && loaded && !threads.length && !listError && !(params.view === 'outbox' && outboxSends.length)" class="column items-center q-pa-xl m-muted">
                             <q-icon :name="params.q ? 'sym_o_search_off' : 'sym_o_inbox'" size="lg"></q-icon>
                             <div class="q-mt-sm">{{params.q ? t('No conversations match') : emptyText}}</div>
                             <q-btn v-if="params.q || unreadOnly" flat dense no-caps color="primary" :label="t('Clear filters')" @click="clearFilters"></q-btn>

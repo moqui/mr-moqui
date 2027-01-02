@@ -473,7 +473,8 @@ on open and its moves are not in the terminal yet). The lanes are the steps in o
 fields and a line for each arrow (`→`, or `⇢` for a dotted one, with its label and the step it leads to), but a plain arrow to the
 next step, which is the `↓` after its number. `m` picks a step up, Left and Right choose its lane, Up and Down its place, Enter posts
 the move and Escape leaves it; the highlight stays on the step. A step picked up in a list that is read again without it is put down.
-Its arrows and new steps are changed in the browser. `v` goes to the next view.
+Its arrows and new steps are changed in the browser. `v` goes to the next view. The actions of the
+selected rows (`row-selection`) are there with the list alone, as no row is selected in a view.
 
 A `status-bar` is a row of its stages and a link per transition the user may take, each posting the new status after a
 confirmation; the stages, the current status's text, the links and their confirmations take the bar's `labels` (an
@@ -500,6 +501,10 @@ each section starts its own line.
 Leaving a changed form (a link, Back, Ctrl+Q) asks: Stay, Discard or Save. A button or link with a `confirmation` asks
 No or Yes, starting at No.
 
+A dialog with more rows than the screen has room for scrolls with its focus, and by PgUp, PgDn (where no list in it has more pages) and the
+wheel; `▲` and `▼` on its frame say there is more above or below. It starts at the `focus-field` of its first form that has one,
+else at its first item. When it closes, the focus is back at what opened it.
+
 A form in a dialog closes the dialog when it saves, and the screen loads again or goes where the answer says. A dialog
 with `keep-open` (plans/archive/MR-Upgrade-Framework.md F7), for a run of entries, stays: the form's fields go back to their
 first values but those named in `keep-values` (a party, a date), the form's `focus-field` (else its first field) takes
@@ -519,7 +524,7 @@ says so (`updateInPlace` of its `screen` is false, and is not there otherwise). 
 screen which opens this one by default is this one. The page's document names those screens (`openedFrom` of its `screen`, each with
 `conditional` where a condition had a part in it).
 
-A form-single's `focus-field` puts the cursor in its field as the screen comes; while that field is empty and untouched
+A form-single's `focus-field` (one in a dialog is for the dialog) puts the cursor in its field as the screen comes; while that field is empty and untouched
 (no key since), the screen's own keys act there, as the browser's do (Edit Product's New price and the record's letters).
 Not in a list's add row, where a word typed would press its first letter's key, and not after the form's own save.
 
@@ -554,7 +559,11 @@ wizard that is not a list's, a row action's or in a dialog, as the browser's `st
 
 After a refused post each field the server names is marked with its message; the errors the server lists too (the same
 message, or Java's form of it, `Enter a name(for field Name`) are not repeated on the message line, as the browser
-leaves them out. A dialog among a button menu's items is listed by its button text, else its title. A link button with
+leaves them out. A refusal whose code names a field (`fieldRefusals`, [Services](../logic/Services.md#a-refusals-code-in-an-answer))
+is a mark too where the form shows the field, else it stays on the message line. The cursor is then in the first field marked, or
+in the form's `focus-field` when none is, with the text of a one-line field selected, so the correction is typed over it; not when the
+user has gone elsewhere or typed on meanwhile. A page that is refused or fails says the words of its answer (`errors`); a 403 says
+"You do not have this page". A dialog among a button menu's items is listed by its button text, else its title. A link button with
 no `btn-type` is drawn as a plain one and a `primary` one bold, so a row of link buttons that marks the current one
 `primary` (Product 360's tabs) shows it without color; a link's check icon (`check`, `done`, `check_circle`,
 `task_alt`) is drawn as `✓` before its text (Cases' current view). An action its author shows disabled for a reason
@@ -607,7 +616,7 @@ browser terminal) until the user turns it off with Alt+P, which is kept as the `
   drop-down list, a menu, the palette, a confirm or the login dialog is open, a click elsewhere does nothing, and a
   click beside a dialog does not close it, so no edits are lost to a stray click.
 - **The wheel** scrolls the screen three rows, until the next key or click; over a text area it scrolls the text, and
-  over an open list or menu it moves the highlight. It never turns a list's page (PgDn does).
+  over an open list or menu it moves the highlight. With a dialog open it scrolls the dialog. It never turns a list's page (PgDn does).
 - **Drag to copy.** A drag selects the screen's text in reading order, or a rectangle with Alt held (a column of a
   list); a double click on plain text takes a word, a triple click the row. On release the text goes to the clipboard
   by OSC 52 (up to 64 KiB) and the message line says how many characters. kitty, WezTerm, Alacritty, foot, Windows

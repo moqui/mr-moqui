@@ -690,13 +690,16 @@ test("people who have the record open too are shown, with who edits, and a chat 
     const others = (...people) => { here = { O1: { people, more: 0 } }; client.hear({ watch: "people", records: [["moqui.Order", "O1"]] }); };
     const shown = () => Array.from(document.querySelectorAll(".m-watch-person")).map((el) => Array.from(el.querySelectorAll(":scope > div > span, :scope > span")).map((one) => one.textContent).join(" "));
     const rooms = [];
-    // an agent is not someone who has it open, and the user's own opens no window by itself
+    // who is there is a chip: no window comes by itself over what the user is about to press. An agent is not someone who has it open
     const agent = (key, more) => person(key, Object.assign({ agent: "Dev", section: "Tasks", username: null, chat: false, userId: null }, more));
     others(agent("a1", { name: null, own: true }));
     await until("the chip", () => button("people") && /1 agent here/.test(button("people").textContent));
     assert.equal(floats.find("watchPeople", ""), null);
     others(agent("a1", { name: null, own: true }), agent("a2"));
-    await until("the other's", () => floats.find("watchPeople", "") && shown().length === 2);
+    await until("the other's", () => button("people") && /2 agents here/.test(button("people").textContent));
+    assert.equal(floats.find("watchPeople", ""), null);
+    await press("people");
+    await until("the window", () => floats.find("watchPeople", "") && shown().length === 2);
     assert.match($(".m-watch-notice").textContent, /2 agents work on "Chairs for Ada"/);
     others();
     await until("nobody", () => !floats.find("watchPeople", ""));
@@ -705,6 +708,10 @@ test("people who have the record open too are shown, with who edits, and a chat 
     await settle();
     const had = document.activeElement;
     others(person("B", { editing: true }));
+    await until("B's chip", () => button("people") && /1 other here/.test(button("people").textContent));
+    assert.equal(floats.find("watchPeople", ""), null);
+    assert.equal(document.activeElement, had, "the keys stay where they were");
+    await press("people");
     await until("the window", () => floats.find("watchPeople", "") && shown().length);
     assert.deepEqual(shown(), ["Person B person.B editing"]);
     assert.match($(".m-watch-notice").textContent, /Someone else has "Chairs for Ada" open/);

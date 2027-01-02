@@ -442,9 +442,11 @@ and at the start screen Back leaves the app.
   once. The leave has five seconds, and a person who comes back is not put out by it: a leave not sent yet is dropped as
   they join again, the join waits for one on its way (`native::await_leave`), and it names the lost page's connection
   (`generation`, from the socket's `joined`), so the server refuses one that comes after the next page's. A second
-  within a minute ends the activity, after the same. When Android ends the app's whole process nothing is left to say
-  so: the others wait for the server's timeout ([WebRTC](../interfaces/WebRTC.md)). Unhandled, the WebView ended the
-  app's whole process.
+  within a minute ends the activity, after the same. Unhandled, the WebView ended the app's whole process. When Android
+  ends that process nothing is left to say so, and the others wait for the server's timeout
+  ([WebRTC](../interfaces/WebRTC.md)) or the app's next start, whichever is first: the legs not left yet are kept in
+  `call-legs.json` of the client's directory (the ids of the call, the leg and the account and the connection's number,
+  no key; readable by the app alone), and the next start leaves them in the same way (`calls::Legs::of_last_process`).
 - **A page's request with a body** (`scheme_fetch`) is made on Tauri's blocking pool: reqwest's blocking client
   panics on an async runtime's thread, so until MT2 every such POST from the shell answered 500.
 - **Notifications:** the page bridge's `notify` shows a native notification (tauri-plugin-notification). Its `tag` (a
@@ -1007,12 +1009,14 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   Stop and a tap that opens the app. One the person dismisses (Android 14+ lets them) is posted again by its delete
   intent, and the half-minute check posts it again too; with notifications turned off (Android 13+ lets the person
   during a share) the check stops every share, on its server too, since none is sent without the notification showing.
-- **Stop** (the notification's, notifications turned off, or the permission gone while the process lives on) is
+- **Stop** (the notification's, notifications turned off, or the permission gone) is
   handled before anything else the service does: each share is no longer sent, and its stop on the server
   (`/qapps/stopClientLocation`, so the audience is told at once) is kept in the app's preferences with the share's end,
   tried at once on the location thread and then by `LocationStopWorker` (WorkManager, with a network, backing off from
-  30 seconds, also after the process ended) until the server says it stopped it or has no such share, or the share's end
-  has passed (`LocationRules.stopOutcome`); a "Stopping location sharing" notification shows while one waits. An answer
+  30 seconds, also after the process ended) until the server says it stopped it or has no such share, or the share's
+  last end known has passed (`LocationRules.stopOutcome`). A stop the person did not ask for now (notifications off,
+  the permission gone, the agreed end after a Not now) is posted with `onlySentHere`, and the server leaves a share that another device or a browser sends
+  by now; a "Stopping location sharing" notification shows while one waits. An answer
   that is not the transition's JSON (a sign-in page) is a signed-out account, as for a report; a stop let go so before
   the share's end leaves a notice ("your server could not be told; the share shows your last position until 15:30").
   A sign-out posts the account's shares' stops, and those still waiting, while its key is still held
@@ -1043,8 +1047,17 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
 - **It stops** a share at its end, on a 410 or 404, when another device sends it (409 `OTHER_DEVICE`: a Send from here
   in a browser or another phone), at the account's sign-out or removal (`MobileHost::account_signing_out` and
   `account_signed_out`, `LocationShare.forgetAccount`), on Stop (the notification's or the page's), with notifications
-  off, and when the location permission is taken away: Android ends the app's process then, so sending stops and the
-  share goes stale (its audience sees the age) until its end or a Stop. With no share left the service and its
+  off, and when the location permission is taken away. Android ends the app's process then, so the service cannot say
+  so: while a share is kept on the phone, sent or paused, `LocationWatchWorker` (WorkManager, unique, every 15 minutes,
+  the least it takes) looks at the permission, and so do each start of the app or its service and a phone restart
+  (`LocationShare.checkKept`, `LocationRules.keptCheck`). With the permission gone every share kept is stopped on its
+  server while this phone is the one to send it; until then, longer while the phone dozes, its audience sees the last
+  position and its age. With the permission there a share not sent waits for the person's Resume. A paused one whose last
+  end known has passed may have been extended elsewhere, so the 15-minute look reads it from its server first
+  (`LocationShare.readEnded`; the other looks run on the main thread and leave it): ended or another device's it is let
+  go, extended it goes on waiting for the person, and with no answer it is read at the next look, until eight days after
+  that end, when it is let go (`LocationRules.pausedOver`). The stop of one past that end is tried for a day
+  (`LocationRules.stopBy`). The look ends with the last share kept. With no share left the service and its
   notification end. Each share the service no longer sends goes from Rust's reporters too (`Native.forgetLocation`),
   and the page's `status` is the service's own list, so the page never says "sent from this phone" while nothing is.
   Send from this device on a share another device sends takes it over (`sendFromHere`) and starts the service. The app
@@ -1064,7 +1077,10 @@ Chat while an encrypted room is shown with Settings, Chat, Privacy on "in encryp
 screenshots here, and `app:<account>` (the page's storage scope), from "everywhere in the app": WebrootChat.js applies it
 when the shell loads and Chat opens, and the `CHAT_SCREEN_SECURITY` preference applier on each change, on and off at
 once. Each account holds its own: any account set to everywhere keeps the flag on, and turning it off in that account
-takes away only that account's reason. The `app:` reasons are remembered on the phone (`ScreenSecurity.kt`, its
+takes away only that account's reason. When another document takes the page's place, what the page held is let go, but
+only with the new document's first frame handed to the screen (`ScreenSecurity.pageGone`, then `pageVisible` from
+`onPageCommitVisible`), since the page before can be drawn until then; a reason the new document took meanwhile stays,
+and where the new document is never shown the block stays. The `app:` reasons are remembered on the phone (`ScreenSecurity.kt`, its
 SharedPreferences, one forgotten when it is turned off), so from the next start the flag is on before the first frame,
 the splash and the account list included.
 
@@ -1142,7 +1158,7 @@ A server page has six more members on `moquiDesktop` (`src/bridge.js`), checked 
   `nexttrack`, `previoustrack`). The service stops at `stop()`, when the page goes, or when the app is swiped away.
   - `artworkUrl` is a path of the account's server (`/apps/mediaFile?...&size=960`), for a private picture: the app asks for
     it with the account's key, up to four times while the server is still drawing it (503), and hands the system a bitmap. No public
-    address is needed and no file is written. An `https` URL is fetched with no sign-in, for media of the web.
+    address is needed and no file is written. A picture at any other address is not shown: the phone fetches none for a page.
   - **On the lock screen** what plays is named, with its artwork, unless the phone's owner hides private notification content there (for
     all apps, or for the app's media channel). Then the controls say "Playing" and still work, from when the screen goes off until the phone
     is opened. Android's own media controls show a session as it is, so the session names nothing meanwhile, and a car
@@ -1260,9 +1276,6 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
   webroot's requests.
 - SSO is checked to the hand-back's intent and its refusal of an unknown sign-in; a sign-in through a provider waits
   for a server with one.
-- A media notification's artwork is fetched from any https host the page names (`MediaPlayback.kt`), not only the
-  account's media hosts and with no address check. The fetch is blind (the page never reads it) and bounded (4 MiB,
-  10 s, no redirects), but it reaches the phone's network.
 
 ## The default phone app (phone APK)
 

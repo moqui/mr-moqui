@@ -19,6 +19,13 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="load" method="post" authz-action="all">
         <actions><script><![CDATA[
             const edl = ec.entity.makeDataLoader()
+            // an error's words, and what the database says of them, without the other indented lines (where in a script it was), which are for the log
+            const wordsOf = (error) => {
+                const lines = String(error && error.message || error).split('\n')
+                const said = lines.filter((line) => !/^\s/.test(line) || /^\s+(DETAIL|HINT):/.test(line)).join('\n').trim()
+                if (said && said.length < lines.join('\n').trim().length) ec.logger.warn(`Data load: ${lines.join('\n')}`)
+                return said || lines[0].trim()
+            }
             let source = ""
             if (types || components) {
                 if (types) edl.dataTypes(types.split(","))
@@ -83,10 +90,10 @@ along with this software (see the LICENSE.md file). If not, see
                     try {
                         values = edl.list([], failures)
                     } catch (e) {
-                        notStarted(String(e && e.message || e))
+                        notStarted(wordsOf(e))
                         return
                     }
-                    if (failures.length) { notStarted(failures.map(failure => `[${failure.location}] ${failure.reason}`).join('; ')); return }
+                    if (failures.length) { notStarted(failures.map(failure => `[${failure.location}] ${wordsOf(failure.reason)}`).join('; ')); return }
                     for (const value of values) {
                         const name = value && (typeof value.getEntityName === 'function' ? value.getEntityName() : value.entityName)
                         if (name) names.add(String(name))
@@ -134,13 +141,13 @@ along with this software (see the LICENSE.md file). If not, see
                 try {
                     recordsLoaded = edl.load(messages, failures)
                 } catch (e) {
-                    ec.message.addError(ec.resource.expand('Nothing was loaded from [${source}]: ${reason}', '', {source, reason: String(e && e.message || e)}))
+                    ec.message.addError(ec.resource.expand('Nothing was loaded from [${source}]: ${reason}', '', {source, reason: wordsOf(e)}))
                     return
                 }
                 // a file that failed loaded nothing and the others loaded: each failed one is a form error naming it,
                 // beside the count of what did load (TOOL-UI-006)
                 for (const failure of failures) ec.message.addError(ec.resource.expand('Could not load [${location}]: ${reason}', '',
-                    {location: String(failure.location), reason: String(failure.reason)}))
+                    {location: String(failure.location), reason: wordsOf(failure.reason)}))
                 const recordsText = recordsLoaded == 1 ? '1 record' : `${recordsLoaded} records`
                 ec.message.addMessage(ec.resource.expand('Loaded ${recordsText} from [${source}]', '', {recordsText, source}))
                 // as JSON: the session keeps text, and an array put there reads back as one string after the redirect

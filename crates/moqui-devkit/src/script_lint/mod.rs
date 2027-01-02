@@ -24,11 +24,14 @@
 //!   library (`ScriptLib.js`) in a server script, an error everywhere; the copies there were are a baseline built in
 //!   (`crates/moqui-devkit/script-lint-baseline/library-copies.txt`) that only shrinks, and an entry whose copy is gone
 //!   is named, for it to be removed.
+//! - `new-date-of-stored-time` ([`stored_times`]): `new Date(row.fromDate)` of a date-time field of a row a find answers,
+//!   which is an invalid date: a warning, as the rows are known by their names alone.
 
 mod find_maps;
 mod lex;
 mod library_copies;
 mod refusals;
+mod stored_times;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -261,8 +264,22 @@ fn lint_with<'e>(
                 });
             }
         }
-        let (sites, missing) = find_maps::sites(code, &masked, entities, imported);
+        let (sites, rows, missing) = find_maps::sites(code, &masked, entities, imported);
         unresolved += missing;
+        for site in stored_times::sites(&masked, &rows) {
+            findings.push(Finding {
+                level: Level::Warning,
+                rule: stored_times::RULE,
+                path: path.to_string(),
+                line: line(site.at),
+                detail: format!(
+                    "{}.{} is the text of its milliseconds here, which new Date does not read: \
+                     ec.user.timestampMillis(value) gives them as a number",
+                    site.entity, site.field
+                ),
+                key: format!("{} {path} {} {}", stored_times::RULE, site.entity, site.field),
+            });
+        }
         for site in sites {
             let keys = site.keys.join(",");
             let detail = if site.rule == find_maps::UNKNOWN_FIELD {

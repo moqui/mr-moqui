@@ -70,16 +70,17 @@ A page that cannot be read again quietly has **Reload** in place of Apply. The u
 what I have open is changed" in the Appearance dialog (the preference `ENTITY_WATCH`, `false` for off, which a group's
 default may set too): their tabs are then not watched. A `.qvue` screen, which reads its own data, is told only of what it asks to be
 ([Qvt-Client](../ui/Qvt-Client.md#changes-made-elsewhere)), and the plain HTML client of nothing. In BOSS the Files browser, the
-files and the comments of a record, Knowledge, Notes, the Calendar, the Team planner, the Timeline and the Backlog ask, and in
+files and the comments of a record, Knowledge, Notes, the Calendar, the Team planner, the Timeline, the Backlog, My time, the Skills
+matrix, the shop floor's Station, the Variant builder, Store categories and the changes of a merge request ask, and in
 Comms a whiteboard for its history: they are offered a refresh, which leaves alone what is ticked, typed or open in an editor.
 When the refresh gets no answer, what was shown stays and the changes are offered again.
 
 ### Who else is here
 
-When someone else opens the record a page is about, starts to type there or leaves, a second small window, at the bottom right,
-clear of the page's own buttons, says who is there and who has typed something not saved yet, with a button to chat with one of
-them, or with all. Closed, it stays a chip at the bottom for that record until the page is loaded
-again. Only tabs that are in view count, on every server of a cluster.
+While someone else has the record a page is about open, a chip at the bottom says how many are there. Pressed, it opens a second small
+window, at the bottom right, which says who they are and who has typed something not saved yet, with a button to chat with one of
+them, or with all. It opens by itself only when others [edit a form together](#editing-a-form-together)
+that the user may join. Only tabs that are in view count, on every server of a cluster.
 
 Who is shown to whom is decided for each user who asks (`org.moqui.ui.WatchServices.get#People`):
 

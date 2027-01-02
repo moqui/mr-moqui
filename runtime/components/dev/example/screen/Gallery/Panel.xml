@@ -32,8 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
     </transition>
     <!-- an item opens its record in the canvas; here the Detail archetype stands for the record -->
-    <transition name="openRecord"><default-response url="../Detail"/></transition>
-    <transition name="openNotifications"><default-response url="../Landing"/></transition>
+    <transition name="openRecord" method="get"><default-response url="../Detail"/></transition>
+    <transition name="openNotifications" method="get"><default-response url="../Landing"/></transition>
 
     <actions><script><![CDATA[
         const now = new Date()

@@ -221,7 +221,7 @@ by the prefix of each part (`./moq r-p` is `run-production`).
 | Status of every repository | `./moq git-status` | `./gradlew gitStatusAll` |
 | Get a component and its dependencies | `./moq component-get mr-boss` | `./gradlew getComponent -Pcomponent=...` |
 | Run a component's specs | `./moq test mr-mantle` | `./gradlew runtime:component:mantle-usl:test` |
-| Run client specs against a server | `./moq test-client framework` | |
+| Run client specs against a server | `./moq test-client framework -p 8443` | |
 | Run a load script against a server | `./moq test-load mr-marble --script OrderToCash` | |
 | Archive the runtime with the binary | `./moq archive --release` | `./gradlew addRuntime` |
 | Remove obsolete cargo artifacts | `./moq clean` | |

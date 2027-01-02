@@ -28,6 +28,14 @@
     };
     const sentNumber = (value, locale) => (/^-?\d{1,3}\.\d{3}$/.test(value || "") && decimalComma(locale) ? value + "0" : value);
 
+    // Whether a number input would lose a comma of what is typed or pasted into it (a beforeinput event): a browser whose numbers have a
+    // decimal point drops it without a word, so 1,5 becomes 15 (losesComma of MoquiLib.js).
+    const losesComma = (event, locale, language) => {
+        const field = event.target;
+        if (!field || field.tagName !== "INPUT" || field.type !== "number" || decimalComma(locale) || decimalComma(language)) return false;
+        return (event.data || (event.dataTransfer && event.dataTransfer.getData("text/plain")) || "").includes(",");
+    };
+
     const excludeEmptyFields = (data) => {
         const empty = Array.from(data.entries()).filter(([, value]) => value === "" || value === null || value === undefined).map(([name]) => name);
         empty.forEach((name) => data.delete(name));
@@ -236,7 +244,7 @@
         return text && !/[\u0000-\u001f\u007f-\u009f]/.test(given) && (!scheme || ["http", "https", "mailto", "tel"].includes(scheme[1].toLowerCase())) ? text : null;
     };
 
-    const pure = { normalizeDateTime, sentNumber, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,
+    const pure = { normalizeDateTime, sentNumber, losesComma, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,
         datePattern, dateKey, quickKeyWaits, keptValue, scanOutcome, scanIntent, scanEndsWithTab, scanId, followableLink };
 
     // ---------- the browser client ----------
@@ -356,37 +364,50 @@
         });
     };
 
-    // A background submit asks for JSON. The validation errors of this form's own fields are shown by the field, with the markup
-    // the html form macros write after a redirect; the other messages and errors become toasts.
+    // A background submit asks for JSON. The validation errors of this form's own fields, and the refusals whose codes name one
+    // (fieldRefusals, each a line of errors), are shown by the field, with the markup the html form macros write after a redirect;
+    // the other messages and errors become toasts.
     const clearFieldErrors = (form) => {
         $$(".field-error[data-bg-error]", form).forEach((node) => node.remove());
         $$(".field[data-invalid][data-bg-error]", form).forEach((node) => { node.removeAttribute("data-invalid"); node.removeAttribute("data-bg-error"); });
     };
-    const placeFieldErrors = (form, list) => {
+    // The message shown by the field of that name; false when the form has none that is seen.
+    const placeFieldError = (form, name, message) => {
+        const input = name && form && form.elements && form.elements[name];
+        const target = input && (input.length !== undefined && !input.tagName ? input[0] : input);
+        const box = target && target.closest ? target.closest(".field") : null;
+        if (!box || !box.getClientRects().length) return false;
+        if (!box.hasAttribute("data-invalid")) box.setAttribute("data-invalid", "");
+        box.setAttribute("data-bg-error", "");
+        const widget = box.querySelector(".widget") || box;
+        if (!$$(".field-error", widget).some((node) => node.textContent === message))
+            widget.appendChild(el("div", { class: "field-error", role: "alert", "data-bg-error": "" }, message));
+        return true;
+    };
+    // The lines of json's errors that are left to tell once those of the form's fields are shown.
+    const placeFieldErrors = (form, json) => {
+        // the answer of a link (postThenLoad) has no form
+        const named = form && form.elements && form.elements.moquiFormName;
+        const formName = named ? named.value : null;
         const placed = [];
-        const formName = form.elements.moquiFormName ? form.elements.moquiFormName.value : null;
-        (list || []).forEach((ve) => {
-            if (!ve || !ve.field || (ve.form && formName && ve.form !== formName)) return;
-            const input = form.elements[ve.field];
-            const target = input && (input.length !== undefined && !input.tagName ? input[0] : input);
-            const box = target && target.closest ? target.closest(".field") : null;
-            if (!box) return;
-            if (!box.hasAttribute("data-invalid")) box.setAttribute("data-invalid", "");
-            box.setAttribute("data-bg-error", "");
-            const widget = box.querySelector(".widget") || box;
-            widget.appendChild(el("div", { class: "field-error", role: "alert", "data-bg-error": "" }, ve.message));
+        (json.validationErrors || []).forEach((ve) => {
+            if (!ve || (ve.form && formName && ve.form !== formName) || !placeFieldError(form, ve.field, ve.message)) return;
             // its line in errors is the message, or the message with its names as the server writes it (toStringPretty)
             placed.push(ve.message, ve.message + "(" + (ve.fieldPretty ? "for field " + ve.fieldPretty : "") +
                 (ve.formPretty ? " on form " + ve.formPretty : "") + (ve.serviceNamePretty ? " of service " + ve.serviceNamePretty : ""));
         });
-        return placed;
+        const errors = Array.isArray(json.errors) ? json.errors : (json.errors ? String(json.errors).split("\n") : []);
+        const lines = errors.filter((line) => line && placed.indexOf(line) === -1);
+        (json.fieldRefusals || []).forEach((refusal) => {
+            const at = lines.findIndex((line) => String(line).trim() === refusal.message);
+            if (at >= 0 && placeFieldError(form, refusal.field, refusal.message)) lines.splice(at, 1);
+        });
+        return lines;
     };
     const notifyFromJson = (form, json) => {
         (json.messageInfos || []).forEach((info) => notify(info.message, info.type === "danger" || info.type === "error" ? "danger" : info.type));
-        const placed = placeFieldErrors(form, json.validationErrors);
-        const errors = Array.isArray(json.errors) ? json.errors : (json.errors ? String(json.errors).split("\n") : []);
-        errors.filter((line) => line && placed.indexOf(line) === -1).forEach((line) => notify(line, "danger"));
-        return errors.length > 0;
+        placeFieldErrors(form, json).forEach((line) => notify(line, "danger"));
+        return !!(json.errors && json.errors.length);
     };
 
     const submitBackground = (form, submitter) => {
@@ -1053,6 +1074,54 @@
         input.dispatchEvent(new Event("change", { bubbles: true }));
     };
 
+    // After a refused comma a number input is invalid and its form does not go, since what is typed on makes 15 of 1,5: until a point is
+    // typed, what came after the comma is deleted, or the field is emptied, typed over or set (holdCommas of MoquiLib.js).
+    const holdCommas = (loses, words, tell) => {
+        const isHidden = (field) => !!field.closest("[data-visible-when][hidden]");
+        // by field: its text where the comma was refused, and as it was last seen
+        const held = new Map();
+        const free = (field) => { held.delete(field); field.setCustomValidity(""); };
+        // an empty field can go, and so can one the user cannot correct: disabled, or hidden by its visible-when. That one is invalid
+        // again when it can be corrected
+        const mark = (field) => field.setCustomValidity(field.value && field.willValidate && !isHidden(field) ? words() : "");
+        const look = () => held.forEach((text, field) => { if (!field.isConnected || field.value !== text.now) free(field); else mark(field); });
+        const hold = (field) => { if (!held.has(field)) held.set(field, { at: field.value, now: field.value }); mark(field); };
+        // whether one text is the other with letters taken out of it
+        const isOf = (part, whole) => {
+            let at = 0;
+            for (const letter of whole) if (letter === part[at]) at++;
+            return at === part.length;
+        };
+        const nameOf = (field) => field.getAttribute("aria-label") || (field.labels && field.labels[0] && field.labels[0].textContent.trim()) || field.name;
+        doc.addEventListener("beforeinput", (event) => {
+            if (!loses(event)) return;
+            const field = event.target;
+            // an input method's text cannot be refused, and comes again with each key
+            if (event.cancelable) event.preventDefault();
+            else if (held.has(field)) return;
+            // a pasted text is refused whole, so there is nothing of it in an empty field
+            if (field.value || !/Paste|Drop/.test(event.inputType)) hold(field);
+            tell(words());
+        }, true);
+        doc.addEventListener("input", (event) => {
+            const field = event.target;
+            const text = held.get(field);
+            if (!text) return;
+            const data = event.data || "";
+            // all of it typed or pasted over
+            const isAnew = !!text.now && field.value === data && !/Composition/.test(event.inputType);
+            text.now = field.value;
+            if (!data.includes(",") && (data.includes(".") || isAnew || isOf(field.value, text.at))) free(field); else mark(field);
+        }, true);
+        // before the browser validates the form for a button or Enter, and after a choice hid or disabled a field
+        ["click", "keydown"].forEach((type) => doc.addEventListener(type, look, true));
+        doc.addEventListener("change", () => setTimeout(look), true);
+        // the browser cannot show its words at a field in a closed part of the page
+        doc.addEventListener("invalid", (event) => {
+            if (held.has(event.target) && !event.target.getClientRects().length) tell(nameOf(event.target) + ": " + words());
+        }, true);
+    };
+
     // A link to another site on the page of a guarded account (the meta moqui-outside of Header.html.fancy), however it is followed: the
     // user is shown all of its address and opens it, or gets the address alone, to read and copy (as WebrootVue.qvt.js onOutsideClick).
     const onOutsideLink = (event) => {
@@ -1073,6 +1142,10 @@
     const delegate = () => {
         ["click", "auxclick", "contextmenu", "dragstart"].forEach((type) => doc.addEventListener(type, onOutsideLink, true));
         doc.addEventListener("keydown", onDateKey);
+        // the user's words for it are the page's (Header.html.fancy)
+        const meta = $("meta[name=moqui-comma]");
+        holdCommas((event) => losesComma(event, doc.documentElement.lang, root.navigator.language),
+            () => (meta && meta.content) || "Write the number without a comma, and with a point before its decimals, as in 1.5", (words) => notify(words, "warning"));
         doc.addEventListener("change", (event) => {
             const target = event.target;
             // a plain select with the style submit-on-close submits its form when it changes (a Tom Select one when its menu closes)
@@ -1192,7 +1265,7 @@
     };
 
     // The page's header lists each validation error the last submit left; the line for one a form shows by its field goes,
-    // so the line stays only for an error whose field is not on the page.
+    // so the line stays only for an error whose field is not seen on the page (one in a closed dialog is not).
     const dropPlacedErrors = () => {
         $$(".alert[data-field]").forEach((alert) => {
             const shown = $$("form").some((form) => {
@@ -1200,7 +1273,8 @@
                 if (alert.dataset.form && formName && alert.dataset.form !== formName) return false;
                 const input = form.elements[alert.dataset.field];
                 const target = input && (input.length !== undefined && !input.tagName ? input[0] : input);
-                return !!(target && target.closest && target.closest(".field[data-invalid]"));
+                const box = target && target.closest && target.closest(".field[data-invalid]");
+                return !!box && box.getClientRects().length > 0;
             });
             if (shown) alert.remove();
         });

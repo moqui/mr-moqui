@@ -168,7 +168,8 @@ The response is chosen after the actions (`pick_response`):
 The response's `url` is a `${}` template, and its `parameter` elements and `parameter-map` are evaluated in the
 context the actions left; a null in the map takes a parameter off ([What a link carries](#widget-expressions)). A `type="none"` response sends nothing: the actions answered. When they left errors and
 answered nothing themselves, the errors are the answer, as JSON with their status (400 for a refusal): a drop-down's
-choices that are refused say why.
+choices that are refused say why. When they left messages alone, a JSON request is answered `{messageInfos, messages}`, so a
+background form shows them, with the status the actions set; with no message, or a status of no body such as 204, the answer is empty. (Moqui Java sends no messages here.)
 
 A response to a screen has that screen's declared parameters from the same context, besides those it names. For `url="."` after a
 link or a form in a row, which posts the row's values of them, one that is still as posted and that the response does not name has
@@ -205,7 +206,8 @@ A transition with no `service-call` and no `actions` is read-only: a link, not a
   application/json`, is answered with JSON in place of a redirect: `screenUrl`, `screenPathList` and
   `screenParameters` for a screen, the messages and the errors. The messages are then not saved for the next page.
 - **A refusal is told in words.** The code of `CODE: words` is not in the text a page gets: a JSON answer has it in
-  `reasonCodes`, which the page's code tests ([Services](../logic/Services.md#a-refusals-code-in-an-answer)). A screen takes no code off
+  `reasonCodes`, which the page's code tests, and the refusals that name a field in `fieldRefusals`, which the form shows at the field
+  ([Services](../logic/Services.md#a-refusals-code-in-an-answer)). A screen takes no code off
   by itself in a transition.
 - `ec.artifactExecution.runAsSystem` is refused in screen actions, transitions and widget expressions. Put the work
   in a service ([JS-Service-Scripts](JS-Service-Scripts.md#authorization)).

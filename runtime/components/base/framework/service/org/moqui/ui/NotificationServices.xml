@@ -363,16 +363,22 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="send" noun="NotificationDigests" authenticate="anonymous-all" transaction-timeout="1800">
         <description>The daily digest (a ServiceJob): for each user who has the digest on for a topic
             (NotificationTopicUser.digest=Y, or NotificationTopic.digestDefault=Y and no user row that says N), one email
-            of their unviewed notifications on those topics sent in the last hours, that no email carried yet (neither the
-            immediate email of a topic the user gets by email, nor an earlier digest); each goes in one digest at most
-            (NotificationMessageUser.digestDate). The job is hourly; a user is sent only in the hour of their
+            of their unviewed notifications on those topics sent in the last hours, that no email carried yet, neither an earlier
+            digest nor an email of its own: one that went or may have gone is left out, and one that failed is taken
+            (NotificationMessageUser.emailOutcome). One whose email is still being sent waits for the next digest; after six
+            hours it counts as not sent. Each goes in one digest at most (NotificationMessageUser.digestDate), so the digest
+            looks back three days (hours), for what a digest that was not sent, or an hour in which the server was down,
+            left. Of the notifications older than a day it takes, where the user has a choice of their own for the topic,
+            only those sent since it was last changed, so that a digest just turned on does not begin with old ones. The
+            job is hourly; a user is sent only in the hour of their
             NOTIFICATION_DIGEST_HOUR preference (0–23, missing means 6) in their time zone. A user who cannot be signed
             in (disabled, terminated) or has no email address is passed over; a failing user is logged and the others
-            still get theirs. A digest refused before any connection to a mail server (the template has no From address,
-            say, or no server) is no failure of the job, which would only be refused again when tried again: each reason
-            is one error in the log, no message of it is kept, and the digests wait for the next run.</description>
+            still get theirs. A digest that was not sent (the template has no From address, say, or the mail server was not
+            reached) is no failure of the job: each reason is one error in the log, no message of it is kept, so that it is
+            not sent again from the mail queue too, and its notifications wait for the user's next digest. One that may have
+            been sent (uncertain) is not sent again; its message is in the mail queue.</description>
         <in-parameters>
-            <parameter name="hours" type="Integer" default="24"/>
+            <parameter name="hours" type="Integer" default="72"><description>How far back to look</description></parameter>
             <parameter name="emailTemplateId" default-value="NOTIFICATION_DIGEST"/>
             <parameter name="ignoreHour" type="Boolean" default="false"><description>When true, send whatever the
                 hour (a test). The scheduled job leaves this false.</description></parameter>
@@ -391,24 +397,39 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of userRows) candidates.add(row.topic)
             if (!candidates.size) return
 
-            // each user's choices for the candidate topics, for the digest and the immediate email
+            // each user's choices for the candidate topics
             const choices = new Map()
             for (const row of Array.from(ec.entity.find('moqui.security.user.NotificationTopicUser')
                     .condition('topic', 'in', Array.from(candidates)).disableAuthz().list())) choices.set(row.topic + '\u0000' + row.userId, row)
-            const since = new Date(Date.now() - (hours || 24) * 3600000)
+            const cf = ec.entity.conditionFactory
+            const HOUR = 3600000, nowMs = Date.now()
             const rows = Array.from(ec.entity.find('moqui.security.user.NotificationMessageByUser')
                     .condition('topic', 'in', Array.from(candidates)).condition('viewedDate', null).condition('digestDate', null)
-                    .condition('emailMessageId', null).condition('sentDate', '>=', since)
-                    .selectField('notificationMessageId,userId,topic').orderBy('userId,sentDate').disableAuthz().list())
+                    .condition('sentDate', '>=', new Date(nowMs - (hours || 72) * HOUR))
+                    .condition(cf.makeCondition([cf.makeCondition('emailOutcome', 'equals', null),
+                        cf.makeCondition('emailOutcome', 'in', ['failed', 'sending'])], 'or'))
+                    .selectField('notificationMessageId,userId,topic,sentDate,emailOutcome,emailMessageId').orderBy('userId,sentDate').disableAuthz().list())
+            // a stored email that failed may have been sent again since, from the mail queue
+            const failedIds = rows.filter((row) => row.emailOutcome && row.emailMessageId).map((row) => row.emailMessageId)
+            const sentSince = new Set()
+            for (let from = 0; from < failedIds.length; from += 1000)
+                for (const message of Array.from(ec.entity.find('moqui.basic.email.EmailMessage')
+                    .condition('emailMessageId', 'in', failedIds.slice(from, from + 1000)).condition(cf.makeCondition([cf.makeCondition('statusId', 'equals', 'ES_SENT'),
+                        cf.makeCondition('sendOutcome', 'equals', 'uncertain')], 'or'))
+                    .selectField('emailMessageId').disableAuthz().list())) sentSince.add(message.emailMessageId)
             const byUser = new Map()
             for (const row of rows) {
+                const at = Number(row.sentDate)
+                if (!row.emailOutcome && row.emailMessageId) continue
+                if (row.emailOutcome === 'sending' && at > nowMs - 6 * HOUR) continue
+                if (row.emailMessageId && sentSince.has(row.emailMessageId)) continue
                 const topic = topics.get(row.topic)
                 const choice = choices.get(row.topic + '\u0000' + row.userId)
                 const digest = choice?.digest ? choice.digest === 'Y' : topic?.digestDefault === 'Y'
                 if (!digest) continue
-                // a topic the user gets by email at once was emailed already
-                const immediate = choice?.emailNotifications ? choice.emailNotifications === 'Y' : topic?.emailNotifications === 'Y'
-                if (immediate && topic?.emailTemplateId) continue
+                // older than a day (26 hours: a day may have 25, and a run starts later than the last) and than the user's
+                // choice: from before the digest was wanted, as far as the rows tell. Not by the topic, which a data load changes.
+                if (at < nowMs - 26 * HOUR && choice?.digest && at < Number(choice.lastUpdatedStamp)) continue
                 if (!byUser.has(row.userId)) byUser.set(row.userId, [])
                 byUser.get(row.userId).push(row.notificationMessageId)
             }
@@ -424,10 +445,11 @@ along with this software (see the LICENSE.md file). If not, see
                     if (out?.notSentReason) {
                         refused.set(out.notSentReason, (refused.get(out.notSentReason) || 0) + 1)
                         ec.message.clearErrors()
-                        // the next run makes the digest again, so the message this one stored is not kept; it was stored
+                        // the next digest has its notifications, so the message this one stored is not kept; it was stored
                         // in a transaction of its own, which this one may not see
                         if (out.emailMessageId) ec.service.sync().name('delete#moqui.basic.email.EmailMessage')
                                 .parameters({emailMessageId: out.emailMessageId}).requireNewTransaction(true).disableAuthz().call()
+                        if (ec.message.hasError()) ec.logger.error(`The email ${out.emailMessageId} of a digest that was not sent could not be removed: ${ec.message.getErrorsString()}`)
                     } else if (ec.message.hasError()) {
                         ec.logger.error(`The notification digest of user ${userId} was not sent: ${ec.message.getErrorsString()}`)
                     } else if (out?.sentCount) {
@@ -441,19 +463,20 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             }
             for (const [reason, count] of refused)
-                ec.logger.error(`The notification digest of ${count} ${count === 1 ? 'user' : 'users'} was not sent and waits for the next run: ${reason}`)
+                ec.logger.error(`The notification digest of ${count} ${count === 1 ? 'user' : 'users'} was not sent and waits for the next one: ${reason}`)
             // the zone and locale the user digests set are for this job's session only
             if (byUser.size && !ec.user.userId) { ec.user.setTimeZone(null); ec.user.setLocale(null) }
         ]]></script></actions>
     </service>
-    <service verb="send" noun="UserNotificationDigest" authenticate="anonymous-all" allow-remote="false">
+    <service verb="send" noun="UserNotificationDigest" authenticate="anonymous-all" allow-remote="false" transaction-timeout="300">
         <description>One user's digest, for send#NotificationDigests: with nobody signed in (the job) the session takes
             the user's time zone and locale, so the dates and the topics are the user's (the system's default, instance@default-time-zone, when the account has none);
             sends the template with notificationList, notificationCount, userId and userFullName as its body parameters;
             and sets digestDate (and emailMessageId, when the email is saved) on each NotificationMessageUser row it
-            carried. Unless ignoreHour, it sends only when the local hour is the user's NOTIFICATION_DIGEST_HOUR
-            (0–23, missing means 6), read from UserPreference by userId (the job is not signed in as them), and a
-            skipped hour marks nothing. A disabled or terminated account gets none.</description>
+            carried, when it was sent or may have been (uncertain); a mail session may take longer than a transaction's
+            usual minute, so its own has five. Unless ignoreHour, it sends only when the local hour is
+            the user's NOTIFICATION_DIGEST_HOUR (0–23, missing means 6), read from UserPreference by userId (the job is not
+            signed in as them), and a skipped hour marks nothing. A disabled or terminated account gets none.</description>
         <in-parameters>
             <parameter name="userId" required="true"/>
             <parameter name="notificationMessageIdList" type="List" required="true"><parameter name="notificationMessageId"/></parameter>
@@ -461,10 +484,11 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="ignoreHour" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
-            <parameter name="sentCount" type="Integer"/>
+            <parameter name="sentCount" type="Integer"><description>The notifications of the digest that was sent; 0 for one
+                that may have been</description></parameter>
             <parameter name="emailMessageId"/>
-            <parameter name="notSentReason"><description>Why the email was refused before any connection to a mail server,
-                with an error, emailMessageId then being the message stored for it; empty for any other error</description></parameter>
+            <parameter name="notSentReason"><description>Why the email was not sent, known for sure; emailMessageId is then the
+                message stored for it. Empty for any other error.</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             sentCount = 0
@@ -493,6 +517,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const rows = Array.from(ec.entity.find('moqui.security.user.NotificationMessageByUser').condition('userId', userId)
                         .condition('notificationMessageId', 'in', Array.from(notificationMessageIdList)).condition('viewedDate', null)
                         .condition('digestDate', null).orderBy('sentDate').list())
+                        .filter((row) => !['sent', 'uncertain'].includes(row.emailOutcome))
                 if (!rows.length) return
                 const topics = new Map()
                 const notificationList = rows.map((row) => {
@@ -508,14 +533,16 @@ along with this software (see the LICENSE.md file). If not, see
                     emailTemplateId: emailTemplateId, toAddresses: account.emailAddress, toUserId: userId,
                     bodyParameters: {notificationList: notificationList, notificationCount: notificationList.length,
                         userId: userId, userFullName: account.userFullName || account.username}}).call()
-                if (ec.message.hasError()) {
-                    if (out?.deliveryOutcome === 'not-sent') {
-                        notSentReason = out.notSentReason
+                // the answer says whether it went: a mail server that refused it or was not reached is a message, not an error
+                const went = !!out?.messageId
+                if (!went && out?.deliveryOutcome !== 'uncertain') {
+                    if (out?.deliveryOutcome) {
+                        notSentReason = out.notSentReason || Array.from(ec.message.getMessages()).pop() || out.deliveryOutcome
                         emailMessageId = out.emailMessageId || null
                     }
                     return
                 }
-                emailMessageId = out?.emailMessageId || null
+                emailMessageId = out.emailMessageId || null
                 const now = ec.user.nowTimestamp
                 for (const row of rows) {
                     const messageUser = ec.entity.makeValue('moqui.security.user.NotificationMessageUser')
@@ -525,7 +552,8 @@ along with this software (see the LICENSE.md file). If not, see
                     if (emailMessageId) messageUser.emailMessageId = emailMessageId
                     messageUser.update()
                 }
-                sentCount = rows.length
+                if (went) sentCount = rows.length
+                else ec.logger.error(`The notification digest of user ${userId} may not have been sent, and is not sent again: see the mail queue`)
             } finally {
                 if (!wasDisabled) ec.artifactExecution.enableAuthz()
             }

@@ -193,6 +193,9 @@ const when = new Date(ec.user.timestampMillis(invoice.invoiceDate));   // for th
 - **Compare and add as numbers.** `a < b` on two texts compares characters, which goes wrong when the lengths
   differ. Use `ec.user.timestampMillis(a) < ec.user.timestampMillis(b)`, `Number(a) < Number(b)`, or
   `compare(a, "less", b, null, null, "Timestamp")`.
+- **`new Date(invoice.invoiceDate)` is an invalid date**, as `new Date` does not read the text of milliseconds, and every
+  comparison with it is false. `moqui lint --scripts` warns of one where the row comes from a find in the same file
+  (`new-date-of-stored-time`); give it `ec.user.timestampMillis(value)`.
 - **`+` on the text joins text.** `invoice.invoiceDate + day` is `"170964762900086400000"`.
 - **A `date` field is midnight UTC.** `ec.l10n.format` formats text of epoch milliseconds as a timestamp in the
   session's time zone, so pass `"UTC"` as the zone for a date: `ec.l10n.format(value, "yyyy-MM-dd", null, "UTC")`.

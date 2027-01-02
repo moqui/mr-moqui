@@ -293,6 +293,9 @@ struct Submitted {
     background_hide_id: String,
     background_reload_id: String,
     then: Option<Then>,
+    /// The focus it was sent from, with the text there: a refusal selects the text to be corrected where the user is
+    /// still there.
+    sent_from: (String, String),
 }
 
 /// A push topic the session joined: the component that wants it, and the frames that joined it and leave it.
@@ -338,6 +341,9 @@ pub struct Session {
     /// The focus key kept over a rebuild that had nothing to focus (a screen whose content comes in a later level),
     /// so the next rebuild comes back to it.
     focus_kept: String,
+    /// The scope the focus is in, and where it was in each scope below it, for when what is above it closes.
+    focus_scope: Scope,
+    focus_below: Vec<(Scope, String)>,
     overlays: Vec<Overlay>,
     rows: BTreeMap<String, usize>,
     selected: BTreeMap<String, BTreeSet<String>>,
@@ -398,6 +404,8 @@ pub struct Session {
     views: BTreeMap<String, String>,
     /// A list put aside while its board or calendar shows, by list id.
     view_lists: BTreeMap<String, Node>,
+    /// The `row-selection` actions of those lists, by their ids: put aside with them.
+    view_actions: BTreeMap<String, Node>,
     typed_number: String,
     drawer: Option<bool>,
     /// The mouse (Alt+P, `TUI_MOUSE`): None until chosen or read from the shell, and on then. `mouse_told` is the
@@ -432,6 +440,8 @@ pub struct Session {
     terminal_rows: u16,
     /// The lines an approval's box had room for when it was drawn last, and those it has.
     pub(crate) confirm_room: ConfirmRoom,
+    /// The pages that PgDn (PgUp, less than 0) asked the open dialog to move by, which the view takes: it knows its rows.
+    dialog_pages: isize,
     /// When Enter was last pressed on an approval or a worker's answer, or to open one, with no other key since: one that
     /// is held decides nothing.
     decision_enter: Option<Instant>,
@@ -516,6 +526,8 @@ impl Session {
             focus: Vec::new(),
             focus_at: 0,
             focus_kept: String::new(),
+            focus_scope: Scope::Main,
+            focus_below: Vec::new(),
             overlays: Vec::new(),
             rows: BTreeMap::new(),
             selected: BTreeMap::new(),
@@ -550,6 +562,7 @@ impl Session {
             frames_out: Vec::new(),
             views: BTreeMap::new(),
             view_lists: BTreeMap::new(),
+            view_actions: BTreeMap::new(),
             typed_number: String::new(),
             drawer: None,
             mouse: None,
@@ -571,6 +584,7 @@ impl Session {
             columns: 0,
             terminal_rows: 0,
             confirm_room: ConfirmRoom::default(),
+            dialog_pages: 0,
             decision_enter: None,
             extras: Vec::new(),
             tray_tab: 0,
@@ -1897,6 +1911,8 @@ impl Session {
             Action::Info => self.overlays.push(Overlay::Info),
             Action::Prompt => self.prompt(),
             Action::Refresh => self.refresh(),
+            Action::PagePrev if self.pages_dialog() => self.dialog_pages -= 1,
+            Action::PageNext if self.pages_dialog() => self.dialog_pages += 1,
             Action::PagePrev => self.turn_page(-1),
             Action::PageNext => {
                 // A wizard with no list to page: PgDn is Next.
@@ -2227,6 +2243,7 @@ impl Session {
                 background_hide_id: String::new(),
                 background_reload_id: String::new(),
                 then: None,
+                sent_from: Default::default(),
             });
             self.lanes.push(
                 Purpose::Transition,
@@ -2468,6 +2485,8 @@ impl Session {
         }
         if navigate {
             self.overlays.clear();
+            self.focus_scope = Scope::Main;
+            self.focus_below.clear();
             self.rows.clear();
             self.selected.clear();
             self.hscroll.clear();
@@ -2678,12 +2697,33 @@ impl Session {
         self.focus_kept = node.to_string();
     }
 
+    /// Where a dialog starts: the `focus-field` of its first form that has one there, else its first item.
     fn focus_first_in_scope(&mut self) {
-        self.focus_at = 0;
+        self.focus_at = self.focus_field_in_scope(None).unwrap_or(0);
     }
 
-    /// A keep-open dialog's next entry: the focus on the screen's `focus-field` when it is in the scope, else on the
-    /// first field of the scope (a field of `form` first), else on the scope's first item.
+    /// Where the `focus-field` of `form` is in the scope, else that of the first form there that has one. The rows of a list
+    /// are none: theirs is for the next row.
+    fn focus_field_in_scope(&self, form: Option<&str>) -> Option<usize> {
+        let at = |info: &forms::FormInfo| {
+            let field = &info.focus_field;
+            self.focus
+                .iter()
+                .position(|item| !field.is_empty() && item.node == *field)
+        };
+        let own = form.and_then(|form| self.index.forms.get(form)).and_then(at);
+        own.or_else(|| {
+            self.index
+                .forms
+                .values()
+                .filter(|info| !info.list_row)
+                .filter_map(at)
+                .min()
+        })
+    }
+
+    /// A keep-open dialog's next entry: the focus on the form's `focus-field`, or the screen's, when it is in the scope, else on
+    /// the first field of the scope (a field of `form` first), else on the scope's first item.
     fn focus_first_field_in_scope(&mut self, form: Option<&str>) {
         let fields = form
             .and_then(|form| self.index.forms.get(form))
@@ -2697,9 +2737,12 @@ impl Session {
             )
         };
         self.focus_at = self
-            .focus
-            .iter()
-            .position(|item| !model_focus.is_empty() && item.key == model_focus)
+            .focus_field_in_scope(form)
+            .or_else(|| {
+                self.focus
+                    .iter()
+                    .position(|item| !model_focus.is_empty() && item.key == model_focus)
+            })
             .or_else(|| {
                 self.focus
                     .iter()
@@ -2739,6 +2782,16 @@ impl Session {
             previous = std::mem::take(&mut self.focus_kept);
         }
         let scope = self.scope();
+        if scope != self.focus_scope {
+            let left = std::mem::replace(&mut self.focus_scope, scope.clone());
+            match self.focus_below.iter().position(|(below, _)| *below == scope) {
+                Some(at) => {
+                    previous = self.focus_below.swap_remove(at).1;
+                    self.focus_below.truncate(at);
+                }
+                None => self.focus_below.push((left, previous.clone())),
+            }
+        }
         let values = |key: &str| self.edits.get(key).to_string();
         self.focus = self
             .index

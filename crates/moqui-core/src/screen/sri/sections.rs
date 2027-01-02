@@ -627,7 +627,8 @@ fn render_single(
 
 /// The errors written in place of a screen's or section's widgets, or above them: in html and qvt a warning box with a
 /// line for each, in a JSON render an `error` node, else the text. Each is written by [`write_error_text`], so the text,
-/// which may quote what the request sent, is encoded for the output.
+/// which may quote what the request sent, is encoded for the output. The box is for a person, so it has the refusals in words,
+/// without their codes ([`web::refusal_codes`]); a JSON or text render, and an agent's, keeps them.
 fn write_errors(state: &RenderState, errors: &[String]) {
     if errors.is_empty() {
         return;
@@ -646,8 +647,13 @@ fn write_errors(state: &RenderState, errors: &[String]) {
             return;
         }
     };
+    let errors = if crate::screen::gate::agent_render() {
+        errors.to_vec()
+    } else {
+        web::refusal_codes::errors_in_words(errors)
+    };
     write(state, open);
-    for error in errors {
+    for error in &errors {
         write(state, "<div>");
         write_error_text(state, error);
         write(state, "</div>");
@@ -918,10 +924,7 @@ pub(crate) fn component_file(factory: &ExecutionContextFactory, screen: &str, lo
     let screen_is_file = !screen.contains("://") && !screen.starts_with("file:");
     (screen_is_file && screen_dir.as_deref().is_some_and(under))
         || under(&factory.runtime_dir().join("components"))
-        || factory
-            .components()
-            .iter()
-            .any(|component| under(&component.location))
+        || factory.components().iter().any(|component| under(&component.location))
 }
 
 pub fn append_to_after_screen_writer(state: &RenderState, text: &str) {

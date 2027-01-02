@@ -94,10 +94,11 @@ object Native {
      */
     @JvmStatic external fun reportLocation(dataDir: String, account: String, shareId: String, fix: String): String?
     /**
-     * A share stopped on the account's server (the notification's Stop, notifications off; [LocationStops]): `stopped`,
-     * `gone`, `signedOut`, or `retry` (no answer yet). Not on the main thread.
+     * A share stopped on the account's server (the notification's Stop, notifications off; [LocationStops]), with
+     * `onlySentHere` only while this phone sends it: `stopped`, `gone`, `signedOut`, or `retry` (no answer yet). Not on
+     * the main thread.
      */
-    @JvmStatic external fun stopLocation(dataDir: String, account: String, shareId: String): String?
+    @JvmStatic external fun stopLocation(dataDir: String, account: String, shareId: String, onlySentHere: Boolean): String?
     /**
      * A share read again from its server with the account's device key (`get#AppShare`), to confirm its changed
      * audience: `{state: ok, share}` (the share as `LocationShare.Sent.of` reads it, all of it the server's), `{state:

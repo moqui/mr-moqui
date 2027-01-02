@@ -18,7 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Player" default-menu-include="false" render-modes="qvue,tui">
     <!-- the source of the entries that name one: where the file is, asked just before it is played -->
-    <transition name="source" read-only="true">
+    <transition name="source" method="post" read-only="true">
         <parameter name="id"/>
         <actions><script><![CDATA[
             const id = String(ec.web?.requestParameters?.id || '')
@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the progress of the book: nothing is saved. A pause in its first ten seconds is answered as if another device had been in the
         second file since -->
-    <transition name="progress" read-only="true">
+    <transition name="progress" method="post" read-only="true">
         <actions><script><![CDATA[
             const {event, id, position, revision} = ec.web?.requestParameters || {}, next = Number(revision || 0) + 1
             if (event === 'pause' && id === 'part-1' && Number(position) < 10)

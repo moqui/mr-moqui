@@ -276,11 +276,14 @@ async fn abandon_on_signal(keeper: Arc<Keeper>) {
     let Ok(mut interrupt) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()) else {
         return;
     };
+    crate::echo::signals::answered();
     loop {
         let code = tokio::select! {
             _ = term.recv() => 143,
             _ = interrupt.recv() => 130,
         };
+        // the terminal beside this may be reading a secret
+        crate::echo::restore_held();
         let serving = SERVING.load(Ordering::SeqCst);
         // the first signal while serving marks the stop asked; a later one finds it marked
         let asked = serving && STOP_ASKED.swap(true, Ordering::SeqCst);

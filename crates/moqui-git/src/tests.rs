@@ -194,6 +194,33 @@ fn scenario(resources: &ResourceFacade, id: &str) -> String {
     first
 }
 
+/// A text that is not UTF-8 is not compared with its bytes replaced, as an old version or as the current one.
+#[test]
+fn two_versions_that_are_not_utf8_are_not_compared() {
+    let fixture = fixture("latin");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "texts", "db", None, None);
+    let resources = fixture.context.factory().resource();
+    let latin = "git://texts/latin.txt";
+    for bytes in [&b"caf\xe9 1"[..], b"caf\xe9 2", b"cafe 3"] {
+        resources.write_bytes(latin, bytes).unwrap();
+    }
+    let latins: Vec<String> = resources
+        .version_history(latin)
+        .unwrap()
+        .into_iter()
+        .map(|v| v.version_name)
+        .collect();
+    for (lhs, rhs) in [
+        (&latins[2], &latins[1]),
+        (&latins[1], &latins[0]),
+        (&latins[1], &String::new()),
+    ] {
+        let err = resources.version_diff(latin, lhs, rhs).unwrap_err().to_string();
+        assert!(err.contains(&format!("version {lhs} is not UTF-8")), "{err}");
+    }
+}
+
 /// A directory with the same files at two paths is one object in git: it counts at each path, and a walk that may not
 /// count every file and directory says so rather than answer with a part.
 #[test]

@@ -1077,6 +1077,12 @@ feature(
             later(6000)
             const browserShare = asDevice(null, "create#Share", {audienceList: [toUser(B)], thruDate: new Date(shared.now + HOUR)}).shareId
             out.browserShareBound = deviceOf(browserShare)
+            // the app's own stop (its permission gone) leaves a share the browser sends now; sent from that phone it ends it
+            out.ownStopOfOther = postApp("stopClientLocation", {shareId, onlySentHere: "true"}, renewedKey)
+            out.afterOwnStop = reportFrom(null, shareId, "40.787")
+            const phoneShare = asDevice(phone, "create#Share", {audienceList: [toUser(B)], thruDate: new Date(shared.now + HOUR)}).shareId
+            out.ownStop = postApp("stopClientLocation", {shareId: phoneShare, onlySentHere: "true"}, phone.key)
+            out.phoneShareAfter = reportFrom(phone, phoneShare, "40.788")
             out.stopped = postApp("stopClientLocation", {shareId}, renewedKey)
             out.afterStop = reportFrom(phone, shareId, "40.79")
             as(A, "stop#Share", {shareId: browserShare})
@@ -1126,6 +1132,11 @@ feature(
             out.graceAfter == null
             out.oldKeyAfter.reasonCode == "OTHER_DEVICE"
             out.browserShareBound == null
+            out.ownStopOfOther.json.stopped == false
+            out.ownStopOfOther.json.reasonCode == "OTHER_DEVICE"
+            out.afterOwnStop.statusCode == 200
+            out.ownStop.json.stopped == true
+            out.phoneShareAfter.statusCode == 410
             out.stopped.json.stopped == true
             out.afterStop.statusCode == 410
         }

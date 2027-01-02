@@ -36,10 +36,11 @@ use super::overlays;
 use super::paint::{Hits, Look, Painter, Spots, Target};
 
 /// What the view keeps between frames that a frame reads and writes: the canvas scroll (free while the wheel moved
-/// it), and the click areas it records.
+/// it), how far the dialogs over it are scrolled, and the click areas it records.
 pub struct Kept<'a> {
     pub scroll: &'a Shared<usize>,
     pub free_scroll: &'a Shared<bool>,
+    pub dialogs: &'a std::cell::RefCell<overlays::Scrolls>,
     pub reading: &'a std::cell::RefCell<Reading>,
     pub hits: &'a mut Hits,
 }
@@ -76,9 +77,12 @@ pub fn draw(
     let Kept {
         scroll,
         free_scroll,
+        dialogs,
         reading,
         hits,
     } = kept;
+    let mut dialogs = dialogs.borrow_mut();
+    dialogs.is_free = free_scroll.get();
     let width = ctx.area.width;
     let height = ctx.area.height;
     if width < 10 || height < 3 {
@@ -90,7 +94,15 @@ pub fn draw(
     let mut framed = frame_with(width - pane_columns, breakpoints, session.drawer_choice());
     framed.terminal = width;
     if let Some((id, lines)) = session.kiosk_lines(width.saturating_sub(2)) {
-        kiosk(session, theme, breakpoints, &framed, (&id, &lines), hits, ctx);
+        kiosk(
+            session,
+            theme,
+            breakpoints,
+            &framed,
+            (&id, &lines),
+            (hits, &mut dialogs),
+            ctx,
+        );
         return;
     }
     let roomy = height >= 10;
@@ -137,7 +149,6 @@ pub fn draw(
         session,
     );
     let body_rows = usize::from(body_bottom.saturating_sub(body_top));
-    let target = focus_rows(&laid, session);
     let mut top = scroll.get().min(laid.height().saturating_sub(1));
     // what others wrote came into the text: the reader has the same lines before them, wherever the focus is now
     let mut reading = reading.borrow_mut();
@@ -156,32 +167,11 @@ pub fn draw(
         None => *reading = Reading::default(),
     }
     // The wheel scrolled: the canvas stays where it went, no further than its last page, until a key or a click.
-    let target = if free_scroll.get() {
-        top = top.min(laid.height().saturating_sub(body_rows));
-        None
+    top = if free_scroll.get() {
+        top.min(laid.height().saturating_sub(body_rows))
     } else {
-        target
+        follow_focus(&laid, session, top, body_rows)
     };
-    if let Some((y, h)) = target {
-        // The first thing to focus has nothing to focus above it, only the screen's header lines: going back up to it
-        // shows them too, as far as it stays in view (Marble's home, whose first link is under its title and text). A
-        // list, tree or component counts at its top only (its first row), so moving up its rows scrolls a row at a time.
-        let first = session.focus().is_some_and(|focus| {
-            session.focus_order().first().is_some_and(|item| item.key == focus.key)
-                && match focus.kind {
-                    FocusKind::List => session.row_at(&focus.key) == 0,
-                    FocusKind::Tree | FocusKind::Component => false,
-                    _ => true,
-                }
-        });
-        if first && y + h <= top + body_rows {
-            top = top.min((y + h).saturating_sub(body_rows).min(y));
-        } else if y < top {
-            top = y;
-        } else if y + h > top + body_rows {
-            top = (y + h).saturating_sub(body_rows);
-        }
-    }
     scroll.set(top);
     paint.scroll = top;
     paint.left = canvas_x + 1;
@@ -216,7 +206,7 @@ pub fn draw(
         .filter(|at| !cut(at))
         .map_or(framed.canvas, |at| at.x.saturating_sub(canvas_x).max(10));
     let canvas = Rect::new(canvas_x, body_top, canvas_width, body_bottom - body_top);
-    overlays::draw(&mut paint, session, breakpoints, canvas, framed.class);
+    overlays::draw(&mut paint, session, breakpoints, canvas, framed.class, &mut dialogs);
 }
 
 /// Kiosk mode: the component alone, without the title, the rules, the drawer and the key line. A message still shows
@@ -227,7 +217,7 @@ fn kiosk(
     breakpoints: &Breakpoints,
     framed: &Frame,
     (id, lines): (&str, &[Line]),
-    hits: &mut Hits,
+    (hits, dialogs): (&mut Hits, &mut overlays::Scrolls),
     ctx: &mut RenderContext,
 ) {
     let width = ctx.area.width;
@@ -263,6 +253,7 @@ fn kiosk(
         breakpoints,
         Rect::new(0, 0, width, height),
         framed.class,
+        dialogs,
     );
 }
 
@@ -738,6 +729,33 @@ fn key_line(paint: &mut Painter, session: &Session, row: u16, width: u16) {
 }
 
 // ---- the focus row, for scrolling ----
+
+/// The first of the `rows` rows to show of `laid`, now shown from `top` on, so that what has the focus is among them.
+pub fn follow_focus(laid: &LaidOut, session: &Session, top: usize, rows: usize) -> usize {
+    let Some((y, h)) = focus_rows(laid, session) else {
+        return top;
+    };
+    // The first thing to focus has nothing to focus above it, only the screen's header lines: going back up to it
+    // shows them too, as far as it stays in view (Marble's home, whose first link is under its title and text). A
+    // list, tree or component counts at its top only (its first row), so moving up its rows scrolls a row at a time.
+    let first = session.focus().is_some_and(|focus| {
+        session.focus_order().first().is_some_and(|item| item.key == focus.key)
+            && match focus.kind {
+                FocusKind::List => session.row_at(&focus.key) == 0,
+                FocusKind::Tree | FocusKind::Component => false,
+                _ => true,
+            }
+    });
+    if first && y + h <= top + rows {
+        top.min((y + h).saturating_sub(rows).min(y))
+    } else if y < top {
+        y
+    } else if y + h > top + rows {
+        (y + h).saturating_sub(rows)
+    } else {
+        top
+    }
+}
 
 fn focus_rows(laid: &LaidOut, session: &Session) -> Option<(usize, usize)> {
     let item = session.focus()?;

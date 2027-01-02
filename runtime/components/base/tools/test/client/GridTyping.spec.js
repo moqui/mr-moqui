@@ -1,5 +1,5 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
-// The demo administrator types in both grids with nothing set up first (./moq test-client tools --spec GridTyping):
+// The demo administrator types in both grids with nothing set up first (./moq test-client tools --serve --spec GridTyping):
 // Records opens a cell's editor on the key typed, and Calc's data sheet, whose rows are the database's, says so and leads
 // to the sheet beside it that every new document has. Nothing is saved.
 spec({ timeout: 60 })

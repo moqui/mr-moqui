@@ -801,8 +801,9 @@ test("the shell's hooks: the palette's Ask row and record rows, the form answers
     const make = (me) => ({ me, staysAfter: comp.methods.staysAfter, $root: { setUrl() {}, hideContainer() {}, reloadContainer() {} }, submitHideId: null, submitReloadId: null, submitMessage: "Saved",
         mSubmitHide: null, fields: {}, focusRefused() {}, $emit() {} });
     const saved = make(1);
-    comp.methods.handleResponse.call(saved, { messageInfos: ["ok"] });
-    comp.methods.handleResponse.call(saved, { messageInfos: ["again"] });
+    const going = {};
+    comp.methods.handleResponse.call(saved, { messageInfos: ["ok"] }, null, going);
+    comp.methods.handleResponse.call(saved, { messageInfos: ["again"] }, null, going);
     comp.methods.handleResponse.call(make(2), { validationErrors: [{ field: "x", message: "bad" }] });
     moqui.formAnswered(make(3), { ok: false, json: { errors: "refused" }, status: 400 });
     off();

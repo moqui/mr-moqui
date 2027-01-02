@@ -76,12 +76,21 @@ pub(super) fn send_template(
         email_message_id,
     } = match prepare_template(parameters, facade) {
         Ok(Ok(ready)) => ready,
-        Ok(Err(answer)) => return Ok(answer),
+        Ok(Err(mut answer)) => {
+            let reason = answer.get("notSentReason").map(to_plain_string).unwrap_or_default();
+            // an instance with no mail server, or one that mails only some domains, is set so: no failure
+            if ![NO_HOST, NO_RECIPIENT].contains(&reason.as_str()) {
+                keep_failed(facade, parameters, &mut answer, &reason, "retryable");
+            }
+            return Ok(answer);
+        }
         Err(err) if moqui_core::context::Error::denied_of(&err).is_some() => return Err(err),
         Err(err) => {
             ExecutionContext::with_current(|ctx| ctx.message().add_caught(&err));
             let text = moqui_core::context::client_text(&err.to_string());
-            return Ok(not_sent("", format!("The email could not be made: {text}")));
+            let mut answer = not_sent("", format!("The email could not be made: {text}"));
+            keep_failed(facade, parameters, &mut answer, &text, "retryable");
+            return Ok(answer);
         }
     };
     let delivered = match &server {
@@ -100,6 +109,7 @@ pub(super) fn send_template(
         record_send_failure(facade, &email_message_id, &err, outcome);
         let mut out = ids(&email_message_id, "");
         out.insert("deliveryOutcome".into(), Value::string(outcome));
+        keep_failed(facade, parameters, &mut out, err.message(), outcome);
         return Ok(out);
     }
     if !email_message_id.is_empty() {
@@ -218,10 +228,7 @@ fn prepare_template(
                 template = %template_id,
                 "SMTP Host is empty, not sending email"
             );
-            return Ok(Err(not_sent(
-                &email_message_id,
-                "SMTP Host is empty, not sending email",
-            )));
+            return Ok(Err(not_sent(&email_message_id, NO_HOST)));
         }
     } else if let Err(text) = require_host(&host) {
         return refuse_unsent(text, &email_message_id).map(Err);
@@ -265,10 +272,7 @@ fn prepare_template(
         &email_message_id,
         false,
     ) {
-        return Ok(Err(not_sent(
-            &email_message_id,
-            "no To address is in the domains the email server is allowed to send to",
-        )));
+        return Ok(Err(not_sent(&email_message_id, NO_RECIPIENT)));
     }
     letter.attachments = match collect_attachments(facade, parameters, &template_id, &env) {
         Ok(attachments) => attachments,
@@ -874,6 +878,67 @@ fn not_sent(email_message_id: &str, reason: impl std::fmt::Display) -> BTreeMap<
     out.insert("deliveryOutcome".into(), Value::string("not-sent"));
     out.insert("notSentReason".into(), Value::string(reason.to_string()));
     out
+}
+
+/// The reasons of a mail not sent because the instance is set so.
+const NO_HOST: &str = "SMTP Host is empty, not sending email";
+const NO_RECIPIENT: &str = "no To address is in the domains the email server is allowed to send to";
+
+/// With `keepIfFailed`, a mail that did not go and has no stored message (`createEmailMessage` off) is kept as one, for
+/// Admin's mail queue: to whom, by which template and server, and why not, with its id in `answer`. Its subject and text, which
+/// its sender asked not to store and may hold a code or a link of their moment, are left out, so it is never sent
+/// again. What cannot be kept is logged, and the answer stands.
+fn keep_failed(
+    facade: &EntityFacade,
+    parameters: &BTreeMap<String, Value>,
+    answer: &mut BTreeMap<String, Value>,
+    reason: &str,
+    outcome: &str,
+) {
+    let asked = matches!(parameters.get("keepIfFailed"), Some(Value::Bool(true)));
+    if !asked || create_message(parameters) {
+        return;
+    }
+    let kept = force_new(facade, || {
+        let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
+        let mut row = facade.make_value(MESSAGE)?;
+        row.set_sequenced_id_primary(facade)?;
+        set_text(&mut row, "statusId", "ES_READY");
+        for name in ["toAddresses", "ccAddresses", "bccAddresses", "toUserId"] {
+            set_text(&mut row, name, &param_text(parameters, name));
+        }
+        let mut server_id = param_text(parameters, "emailServerId");
+        let mut email_type = param_text(parameters, "emailTypeEnumId");
+        if let Some(template) = find_one(
+            facade,
+            TEMPLATE,
+            "emailTemplateId",
+            &param_text(parameters, "emailTemplateId"),
+        )? {
+            set_text(&mut row, "emailTemplateId", &field_text(&template, "emailTemplateId"));
+            if server_id.is_empty() {
+                server_id = field_text(&template, "emailServerId");
+            }
+            if email_type.is_empty() {
+                email_type = field_text(&template, "emailTypeEnumId");
+            }
+        }
+        if find_one(facade, SERVER, "emailServerId", &server_id)?.is_some() {
+            set_text(&mut row, "emailServerId", &server_id);
+        }
+        set_text(&mut row, "emailTypeEnumId", &email_type);
+        set_text(&mut row, "sendOutcome", outcome);
+        set_text(&mut row, "sendError", &reason.chars().take(4000).collect::<String>());
+        row.create(facade)?;
+        Ok(field_text(&row, "emailMessageId"))
+    });
+    match kept {
+        Ok(id) => {
+            tracing::warn!(email_message = %id, outcome, "A mail was not sent ({reason}): see the mail queue");
+            answer.insert("emailMessageId".into(), Value::string(id));
+        }
+        Err(err) => tracing::error!(error = %err, "A mail that was not sent could not be kept for the mail queue"),
+    }
 }
 
 /// A template send refused before any transport: the refusal as an error, and the [`not_sent`] answer.

@@ -14,7 +14,8 @@
 
 //! A refusal in the answer of a page's transition: a person reads its words, so its code comes off the text and goes to
 //! a field of its own, `reasonCodes`, for the page's code or another program that acts on it. The `Error: ` of a script's
-//! throw comes off too, and a refusal that was thrown on through several services is told once.
+//! throw comes off too, and a refusal that was thrown on through several services is told once. One that names the field it
+//! is about (`CODE[field]: words`) is in `fieldRefusals` too, so the form that has the field shows it there.
 //!
 //! The services write a refusal as `CODE: words` ([`coded_line`] tells a code from a sentence). Only what is written for
 //! a page is changed: `ec.message`, what a script catches, the log, a REST answer and an agent's render keep the text as
@@ -24,10 +25,15 @@ use std::collections::HashMap;
 
 use moqui_lib::object::Value;
 
+use crate::context::ValidationError;
 use crate::service::optional::{coded_field, coded_line, thrown_words};
 
 /// The field of a JSON answer with the codes of its refusals, each once.
 const REASON_CODES: &str = "reasonCodes";
+
+/// The field of a JSON answer with the refusals whose codes name a field, `{field, message}` each. The `message` is a line of
+/// `errors` too, which a client takes out of them where it shows the refusal at the field.
+const FIELD_REFUSALS: &str = "fieldRefusals";
 
 /// `text` as a page shows it: each of its lines without the `Error: ` and the refusal code it starts with, and none that
 /// was thrown to say again what one before it says.
@@ -43,6 +49,48 @@ pub(crate) fn errors_in_words(errors: &[String]) -> Vec<String> {
         .iter()
         .filter_map(|text| codes.off_error(text, &mut lines))
         .collect()
+}
+
+/// [`errors_in_words`], with the lines whose codes name a field apart, as validation errors of no form.
+pub(crate) fn errors_by_field(errors: &[String]) -> (Vec<String>, Vec<ValidationError>) {
+    let (mut codes, mut lines) = (Codes::default(), Lines::default());
+    let mut rest = Vec::new();
+    let mut of_fields = Vec::new();
+    for error in errors {
+        let from = lines.kept.len();
+        let Some(words) = codes.off_error(error, &mut lines) else {
+            continue;
+        };
+        let refused = lines.kept[from..].iter().filter_map(Line::of_field);
+        let mut left = words;
+        for (field, message) in refused {
+            left = without_line(&left, message);
+            of_fields.push(ValidationError {
+                form: String::new(),
+                field: field.to_string(),
+                service: String::new(),
+                message: message.to_string(),
+            });
+        }
+        if !left.trim().is_empty() {
+            rest.push(left);
+        }
+    }
+    (rest, of_fields)
+}
+
+/// `text` without the first of its lines that is `words`.
+fn without_line(text: &str, words: &str) -> String {
+    let mut found = false;
+    let rest: Vec<&str> = text
+        .split('\n')
+        .filter(|line| {
+            let is_it = !found && line.trim() == words;
+            found |= is_it;
+            !is_it
+        })
+        .collect();
+    rest.join("\n")
 }
 
 /// Whether a message of this type tells of a refusal.
@@ -90,6 +138,11 @@ struct Line {
 }
 
 impl Line {
+    /// The field its code named, and its words.
+    fn of_field(&self) -> Option<(&str, &str)> {
+        Some((self.field.as_deref()?, self.words.as_str()))
+    }
+
     /// Whether `told` may be this line again: the same words, and not of another field. A service may leave the code out,
     /// and the field with it, when it throws a refusal on.
     fn is(&self, words: &str, told: &Told<'_>) -> bool {
@@ -197,13 +250,14 @@ impl Codes {
     }
 
     /// Put what the JSON answer `value` says of refusals in words (`errors`, `validationErrors` and the `danger` ones of
-    /// `messageInfos`, also where the page's script wrote them) and give the codes in `reasonCodes`, when it has any.
+    /// `messageInfos`, also where the page's script wrote them), give the codes in `reasonCodes` and the lines of `errors` that
+    /// name a field in `fieldRefusals`, when it has any.
     pub(crate) fn of_answer(mut self, value: &mut Value) {
         let Value::Map(map) = value else { return };
+        let mut lines = Lines::default();
         match map.get_mut("errors") {
-            Some(Value::String(text)) => *text = self.off(text),
+            Some(Value::String(text)) => *text = self.off_error(text, &mut lines).unwrap_or_default(),
             Some(Value::List(texts)) => {
-                let mut lines = Lines::default();
                 texts.retain_mut(|item| {
                     let Value::String(text) = item else { return true };
                     let words = self.off_error(text, &mut lines);
@@ -219,6 +273,10 @@ impl Codes {
             map.get_mut("messageInfos"),
             |info| matches!(info.get("type"), Some(Value::String(kind)) if is_refusal_type(kind)),
         );
+        let refusals = field_refusals(&lines, map.get("validationErrors"));
+        if !refusals.is_empty() && !map.contains_key(FIELD_REFUSALS) {
+            map.insert(FIELD_REFUSALS.to_string(), Value::List(refusals));
+        }
         if !self.0.is_empty() && !map.contains_key(REASON_CODES) {
             map.insert(
                 REASON_CODES.to_string(),
@@ -239,6 +297,36 @@ impl Codes {
             }
         }
     }
+}
+
+/// The `lines` whose codes named a field, as [`FIELD_REFUSALS`] has them, but for those of `validation` errors, which an answer
+/// has with their fields already (a line of `errors` is its message with the names after it).
+fn field_refusals(lines: &Lines, validation: Option<&Value>) -> Vec<Value> {
+    let validation = match validation {
+        Some(Value::List(errors)) => errors.as_slice(),
+        _ => &[],
+    };
+    let text_of = |error: &Value, name: &str| match error {
+        Value::Map(error) => error
+            .get(name)
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    let is_told = |field: &str, words: &str| {
+        let told = |error: &Value| text_of(error, "field") == field && words.starts_with(&text_of(error, "message"));
+        validation.iter().any(told)
+    };
+    let refused = lines.kept.iter().filter_map(Line::of_field);
+    refused
+        .filter(|(field, words)| !is_told(field, words))
+        .map(|(field, words)| {
+            Value::Map(moqui_lib::object::ValueMap::from_iter([
+                ("field".to_string(), Value::string(field)),
+                ("message".to_string(), Value::string(words)),
+            ]))
+        })
+        .collect()
 }
 
 #[cfg(test)]

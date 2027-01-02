@@ -160,6 +160,9 @@ abstract class WryActivity : AppCompatActivity() {
     // made again or ends; the app does what the page no longer can
     open fun onRendererGone() { }
 
+    // MR Moqui patch: the page that started last is drawn from the next frame on (RustWebViewClient.onPageCommitVisible)
+    open fun onPageVisible(webView: WebView) { }
+
     // MR Moqui patch: whether a file another app answered a page's file field with goes to the page, which reads it with
     // the app's own rights; the app's MainActivity says
     open fun takesPicked(uri: Uri): Boolean = true

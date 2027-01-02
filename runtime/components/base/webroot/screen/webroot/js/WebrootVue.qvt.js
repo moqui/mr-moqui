@@ -409,12 +409,15 @@
         moqui.confirmAction(localized("Close this without saving what you typed?")).then((isAgreed) => {
             if (!isAgreed || !popup.isConnected) return;
             typedInto.forEach((el) => { if (popup.contains(el)) typedInto.delete(el); });
-            escapePopup();
+            // a dialog that asks the same itself (Files' text editor) does not ask again
+            moqui.back.agreed = true;
+            try { escapePopup(); } finally { moqui.back.agreed = false; }
         });
     };
     moqui.back = {
         base: null,
         closing: false,
+        agreed: false,
         // the element in front of the page: the floating window with the focus, else the open tray (m-qapps-root's)
         front() {
             const doc = root.document;
@@ -2263,26 +2266,37 @@
     moqui.validationErrorText = (ve) => (ve.message || "") + "(" + (ve.fieldPretty ? "for field " + ve.fieldPretty : "") +
         (ve.formPretty ? " on form " + ve.formPretty : "") + (ve.serviceNamePretty ? " of service " + ve.serviceNamePretty : "");
 
-    // The validation errors of a form's own fields go to the form (m-form fieldErrors), shown by the field. A copy of the response without
-    // them, and without their text in errors, is what is left to notify. An error for another form or for no field stays in the copy.
+    // The validation errors of a form's own fields, and the refusals whose codes name one (fieldRefusals, each a line of errors), go to
+    // the form (m-form fieldErrors), shown by the field. A copy of the response without them, and without their text in errors, is what is
+    // left to notify. One for another form, for no field or for a field that shows no error (showsErrorOf) stays in the copy, told once.
     moqui.placeFieldErrors = (form, resp) => {
-        if (!form || !resp || !moqui.isPlainObject(resp) || !Array.isArray(resp.validationErrors)) return resp;
+        if (!form || !resp || !moqui.isPlainObject(resp)) return resp;
         const formName = form.fields ? form.fields.moquiFormName : null;
+        const shows = (name) => !!name && Object.prototype.hasOwnProperty.call(form.fields || {}, name) && (!form.showsErrorOf || form.showsErrorOf(name));
         const placed = [];
-        const rest = resp.validationErrors.filter((ve) => {
-            if (!moqui.isPlainObject(ve) || !ve.field || (ve.form && formName && ve.form !== formName)) return true;
-            if (!Object.prototype.hasOwnProperty.call(form.fields, ve.field)) return true;
+        const given = Array.isArray(resp.validationErrors) ? resp.validationErrors : [];
+        const rest = given.filter((ve) => {
+            if (!moqui.isPlainObject(ve) || (ve.form && formName && ve.form !== formName) || !shows(ve.field)) return true;
             placed.push(ve);
             return false;
         });
-        if (!placed.length) return resp;
-        form.setFieldErrors(placed);
-        const placedText = placed.map((ve) => ve.message).concat(placed.map(moqui.validationErrorText));
-        const copy = Object.assign({}, resp, { validationErrors: rest, fieldErrorsPlaced: placed.length });
-        if (moqui.isString(resp.errors)) {
-            const lines = resp.errors.split("\n").filter((line) => placedText.indexOf(line) === -1);
-            copy.errors = lines.length ? lines.join("\n") : null;
-        } else if (Array.isArray(resp.errors)) copy.errors = resp.errors.filter((line) => placedText.indexOf(line) === -1);
+        const text = moqui.isString(resp.errors);
+        const all = text ? resp.errors.split("\n") : Array.isArray(resp.errors) ? resp.errors : [];
+        // one that is not placed is notified as what it is, and not as a line of errors too
+        const told = placed.map((ve) => ve.message).concat(given.filter(moqui.isPlainObject).map(moqui.validationErrorText));
+        const lines = all.filter((line) => told.indexOf(line) === -1);
+        (Array.isArray(resp.fieldRefusals) ? resp.fieldRefusals : []).forEach((refusal) => {
+            const at = lines.findIndex((line) => moqui.isString(line) && line.trim() === refusal.message);
+            if (at < 0 || !shows(refusal.field)) return;
+            lines.splice(at, 1);
+            placed.push(refusal);
+        });
+        if (placed.length) form.setFieldErrors(placed);
+        else if (lines.length === all.length) return resp;
+        const copy = Object.assign({}, resp, { fieldErrorsPlaced: placed.length });
+        if (given.length) copy.validationErrors = rest;
+        if (text) copy.errors = lines.length ? lines.join("\n") : null;
+        else if (Array.isArray(resp.errors)) copy.errors = lines;
         return copy;
     };
 
@@ -2519,8 +2533,8 @@
             const any = parts.some((part) => wanted.includes(part));
             return operator === "not-equals" ? !any : any;
         },
-        // The style of a field shown only while another field has a value.
-        shown: (expected, actual, operator) => ({ display: qvt.helpers.holds(expected, actual, operator) ? "" : "none" })
+        // The style of a field shown only while another field has a value; --m-when tells it from one in a closed box (holdCommas of MoquiLib.js).
+        shown: (expected, actual, operator) => (qvt.helpers.holds(expected, actual, operator) ? {} : { display: "none", "--m-when": "none" })
     };
 
     qvt.formatValue = (value, pattern, type) => {
@@ -2528,6 +2542,15 @@
         let kind = type === "date-time" ? "timestamp" : type;
         // Server Timestamps serialize as epoch text, including when a date widget supplies its explicit type.
         if (kind === "timestamp" && typeof value === "string" && /^-?\d+$/.test(value.trim())) value = Number(value.trim());
+        // the day of epoch text, as shown_day of moqui-core (screen/sri/fields.rs): a whole UTC day is that day, another the UTC day
+        // too, but where the user is east of UTC at that time the user's
+        if (kind === "date" && /^-?\d+$/.test(String(value).trim())) {
+            const millis = Number(value);
+            const utc = moqui.l10n.formatTimestamp(millis, "yyyy-MM-dd HH:mm:ss", "UTC");
+            const isEast = millis % 86400000 !== 0 && moqui.l10n.formatTimestamp(millis, "yyyy-MM-dd HH:mm:ss") > utc;
+            if (isEast) { kind = "timestamp"; value = millis; pattern = pattern || "yyyy-MM-dd"; }
+            else value = utc.slice(0, 10);
+        }
         // No pattern: epoch millis text (a time stamp in the screen's data) is the time stamp, as l10n.rs epoch_millis_text
         if (!kind && !pattern && typeof value === "string" && /^\d{12,13}$/.test(value.trim())) {
             const millis = Number(value.trim());
@@ -4267,19 +4290,23 @@
         moqui.formAnswerListeners.push(fn);
         return () => { const index = moqui.formAnswerListeners.indexOf(fn); if (index >= 0) moqui.formAnswerListeners.splice(index, 1); };
     };
-    // The forms whose submit has no answer yet. moqui.onFormSent(fn): fn(form, sending) as one is sent, and once it was answered or failed.
-    moqui.formsSending = new Set();
+    // The forms with a submit that has no answer yet, and how many of each. moqui.onFormSent(fn): fn(form, sending) as one is sent, and once
+    // all it sent was answered or failed.
+    moqui.formsSending = new Map();
     moqui.formSentListeners = [];
     moqui.onFormSent = (fn) => { moqui.formSentListeners.push(fn); };
     const formSending = (vm, sending) => {
-        if (sending) moqui.formsSending.add(vm);
+        const out = moqui.formsSending.get(vm) || 0;
+        if (sending) moqui.formsSending.set(vm, out + 1);
+        else if (out > 1) { moqui.formsSending.set(vm, out - 1); return; }
         else if (!moqui.formsSending.delete(vm)) return;
         moqui.formSentListeners.forEach((fn) => { try { fn(vm, sending); } catch (err) { console.error("form listener failed", err); } });
     };
-    moqui.formAnswered = (vm, info) => {
+    // going: the submit it answers (what m-form's takes gave). A form may be sent again before its first answer.
+    moqui.formAnswered = (vm, info, going) => {
         // once per submit: an answer whose handling failed is not told again as refused
-        if (!vm || vm.answerTold) return;
-        vm.answerTold = true;
+        if (!vm || (going && going.told)) return;
+        if (going) going.told = true;
         const answer = Object.assign({ form: vm }, info);
         if (moqui.watch && moqui.watch.sent) moqui.watch.sent(answer);
         moqui.formAnswerListeners.slice().forEach((fn) => {
@@ -4648,6 +4675,8 @@
         created() {
             this.placedSave = false;
             if (this.validationErrorsInitial && this.validationErrorsInitial.length) moqui.placeFieldErrors(this, { validationErrors: this.validationErrorsInitial });
+            // the widgets in the form that can show an error (fieldMixin)
+            this.errorWidgets = new Set();
             // a keep-open dialog opened again after a submit: the values the user kept, for the fields this form has
             const kept = this.mKeepOpen && this.mKeepOpen.keptValues;
             if (kept) Object.keys(kept).forEach((name) => {
@@ -4673,6 +4702,10 @@
                 if (this.disable) return;
                 // in a list the button may be outside the form
                 const by = event && event.submitter;
+                if (moqui.holdsComma && moqui.holdsComma(this.$refs.qForm.$el)) {
+                    if (this.mWizard) this.mWizard.stepRefused(this);
+                    return;
+                }
                 if (this.noValidate) this.submitGo(by);
                 else this.$refs.qForm.validate().then((success) => {
                     if (success) this.submitGo(by);
@@ -4685,11 +4718,18 @@
                 return true;
             },
             fieldChanged(name) { return moqui.fieldChanged(this.fields, this.fieldsOriginal, name); },
+            // Whether an error of the field is seen at it: not at a hidden field, one that another field's value hides, or a widget that has
+            // no place for it. Until the widgets are there (validation-errors-initial) each is taken to show it.
+            showsErrorOf(name) {
+                return !this.errorWidgets || Array.from(this.errorWidgets).some((widget) => widget.name === name && widget.showsError() &&
+                    !!widget.$el && (!widget.$el.getClientRects || widget.$el.getClientRects().length > 0));
+            },
             setFieldErrors(list) {
                 const errors = {};
                 const values = {};
                 list.forEach((ve) => {
-                    errors[ve.field] = errors[ve.field] ? errors[ve.field] + "; " + ve.message : ve.message;
+                    const said = errors[ve.field] ? errors[ve.field].split("; ") : [];
+                    if (!said.includes(ve.message)) errors[ve.field] = said.concat(ve.message).join("; ");
                     values[ve.field] = this.fields[ve.field];
                 });
                 this.fieldErrors = errors;
@@ -4739,7 +4779,7 @@
                 question.finally(() => { this.asking = false; }).then(() => {
                     const changed = this.sentFor(going.by) !== going.is || (going.by && !going.by.isConnected);
                     if (!changed && !this.heldBack()) { this.send(going, reauthed); return; }
-                    if (reauthed) moqui.formAnswered(this, { ok: false, json: null, status: 0 });
+                    if (reauthed) moqui.formAnswered(this, { ok: false, json: null, status: 0 }, going);
                     if (!changed) return;
                     changedSince();
                     if (this.mWizard) this.mWizard.stepRefused(this);
@@ -4783,7 +4823,6 @@
             send(going, reauthed) {
                 const { button, formData, sent, method, acknowledgeDraft } = going;
                 this.fieldErrors = {};
-                this.answerTold = false;
                 if (button) disableButton(button);
                 // the token of now: a confirmed sign-in may have another
                 formData.set("moquiSessionToken", this.$root.moquiSessionToken);
@@ -4831,7 +4870,7 @@
                         if (acknowledgeDraft) acknowledgeDraft(answer);
                         if (shared) shared(!moqui.responseHasErrors(answer));
                         if (button && (moqui.responseHasErrors(answer) || this.staysAfter(answer))) enableButton(button);
-                        this.handleResponse(answer, sent);
+                        this.handleResponse(answer, sent, going);
                     });
                 }).catch((err) => {
                     if (!arrived) root_.loading = Math.max(0, root_.loading - 1);
@@ -4843,17 +4882,17 @@
                     if (err && err.reauth && !reauthed && moqui.reauth) {
                         this.sendOnce(moqui.reauth.confirm(), going, true, (no) => {
                             // the page was left at the question: there is nobody to show the refusal to
-                            if (no && no.left) moqui.formAnswered(this, { ok: false, json: null, status: 0 });
-                            else this.submitRefused(err);
+                            if (no && no.left) moqui.formAnswered(this, { ok: false, json: null, status: 0 }, going);
+                            else this.submitRefused(err, going);
                         });
                         return;
                     }
-                    this.submitRefused(err);
+                    this.submitRefused(err, going);
                 }).finally(() => formSending(this, false));
             },
-            submitRefused(err) {
+            submitRefused(err, going) {
                 const { shownOn } = (err && err.json) || {};
-                moqui.formAnswered(this, { ok: false, json: err && moqui.isPlainObject(err.json) ? err.json : null, status: err && err.status !== undefined ? err.status : 0 });
+                moqui.formAnswered(this, { ok: false, json: err && moqui.isPlainObject(err.json) ? err.json : null, status: err && err.status !== undefined ? err.status : 0 }, going);
                 if (err && err.json) err = Object.assign({}, err, { json: moqui.placeFieldErrors(this, err.json) });
                 // it has taken back what it counted itself, and the page may be loading
                 moqui.handleAjaxError(err && err.status !== undefined ? err : { status: 0, error: err, text: "" });
@@ -4911,8 +4950,8 @@
                     formFocus.quiet(this, target);
                 }
             },
-            // sent: the values the form was submitted with
-            handleResponse(resp, sent) {
+            // sent: the values the form was submitted with; going: the submit (takes)
+            handleResponse(resp, sent, going) {
                 let rest = null;
                 // the step form of a wizard: the wizard goes where the answer says (docs/ui/Qvt-Client.md, Wizard and stack panels)
                 const wizard = this.mWizard && this.mWizard.isStepForm(this) ? this.mWizard : null;
@@ -4967,7 +5006,7 @@
                 if (good && hidden && resp && resp.shownOn) Promise.resolve(hidden).then(() => inPlace.shownOn(this.$root, resp.shownOn));
                 if (wizard) wizard.stepAnswered(this, resp);
                 if (!moqui.responseHasErrors(resp)) this.$emit("submitted", resp);
-                moqui.formAnswered(this, { ok: !moqui.responseHasErrors(resp), json: moqui.isPlainObject(resp) ? resp : null, status: 200 });
+                moqui.formAnswered(this, { ok: !moqui.responseHasErrors(resp), json: moqui.isPlainObject(resp) ? resp : null, status: 200 }, going);
                 if (moqui.responseHasErrors(resp)) this.focusRefused();
             }
         },
@@ -5030,7 +5069,7 @@
         computed: { hasFieldsChanged() { return moqui.fieldValuesDiff(this.fields, this.fieldsOriginal); } },
         methods: {
             submitForm() {
-                if (this.disable) return;
+                if (this.disable || (moqui.holdsComma && moqui.holdsComma(this.$refs.qForm.$el))) return;
                 if (this.noValidate) this.submitGo();
                 else this.$refs.qForm.validate().then((success) => { if (success) this.submitGo(); });
             },
@@ -5441,7 +5480,13 @@
                 const message = form && this.name && form.fieldErrors ? form.fieldErrors[this.name] : null;
                 return message ? { error: true, errorMessage: message } : {};
             }
-        }
+        },
+        methods: {
+            // whether the widget as it is drawn shows errorAttrs
+            showsError() { return true; }
+        },
+        mounted() { if (this.mForm && this.mForm.errorWidgets) this.mForm.errorWidgets.add(this); },
+        beforeUnmount() { if (this.mForm && this.mForm.errorWidgets) this.mForm.errorWidgets.delete(this); }
     };
 
     // A value held here that follows the value given by the parent: the same widget works inside a form (v-model) and alone.
@@ -6637,6 +6682,8 @@
         watch: { editorType() { this.loadCode(); }, errorAttrs(attrs) { if (attrs.error) this.preview = false; } },
         created() { this.loadCode(); },
         methods: {
+            // the formatted text's own widget (m-rich-text) shows it
+            showsError() { return !["html", "rich", "rich-light"].includes(this.editorType) && !(this.editorType === "code" && this.codeReady); },
             loadCode() {
                 const markdown = this.editorType === "md" && this.highlight;
                 if (!(markdown || this.editorType === "code") || this.codeReady) return;
@@ -6707,6 +6754,7 @@
             needsOptionName() { return !!(this.tooltip || this.label) && this.options.some((option) => this.blankOptionLabel(option)); }
         },
         methods: {
+            showsError() { return this.options.length > 0 && !this.noWrapper; },
             blankOptionLabel(option) { return !String(option.label == null ? "" : option.label).trim(); }
         }
     });
@@ -12889,7 +12937,7 @@
         const savedNow = () => { due = behind = true; around = pageMade(); };
         // whether the page is wanted for a form that does not load with the list
         const whole = () => !!wanted && host.apart(wanted);
-        const formsOut = () => Array.from(moqui.formsSending).some((form) => moqui.screenForms.includes(form) && inPage(form));
+        const formsOut = () => Array.from(moqui.formsSending.keys()).some((form) => moqui.screenForms.includes(form) && inPage(form));
         // the open dialogs a form is in
         const dialogsOf = (form) => {
             const out = [];

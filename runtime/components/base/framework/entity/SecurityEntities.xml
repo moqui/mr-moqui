@@ -1171,7 +1171,8 @@ along with this software (see the LICENSE.md file). If not, see
             NotificationTopicUser.pushNotifications value then use this as the default. Empty: Y for a topic in the
             NinNotifications inbox (or with no inbox), N for NinUpdates. A notification goes out by Web Push only when it is
             persisted (so it is in the user's notification list) and the user has a WebPushSubscription.</description></field>
-        <field name="emailMessageSave" type="text-indicator"/>
+        <field name="emailMessageSave" type="text-indicator"><description>If Y each mail of the topic is stored as an EmailMessage.
+            Else only one that could not be sent is, without its subject and text, for the mail queue.</description></field>
         <field name="approveServiceName" type="text-medium"><description>A notification on this topic asks its recipients for a
             decision: org.moqui.ui.NotificationServices.approve#NotificationMessage calls this service with recordEntityName,
             recordId, message (the messageJson as a Map) and notificationMessageId. An unviewed message of such a topic is an
@@ -1288,6 +1289,9 @@ along with this software (see the LICENSE.md file). If not, see
             its own links or of the topic's (NotificationTopicLink), the first they could open when the message was sent</description></field>
         <field name="digestDate" type="date-time"><description>When the notification went out in the user's daily digest
             email (send#NotificationDigests); a notification goes in one digest at most</description></field>
+        <field name="emailOutcome" type="text-short"><description>What became of the notification's own email: sending (until its
+            result is known), sent, uncertain (it may have gone) or failed (it did not go); empty when none was to go. The daily
+            digest takes one with none, and one whose email failed.</description></field>
         <relationship type="one" related="moqui.security.user.NotificationMessage" short-alias="notification"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" related="moqui.basic.email.EmailMessage" short-alias="emailMessage"/>
@@ -1306,6 +1310,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="NMU" name="viewedDate"/>
         <alias entity-alias="NMU" name="emailMessageId"/>
         <alias entity-alias="NMU" name="digestDate"/>
+        <alias entity-alias="NMU" name="emailOutcome"/>
     </view-entity>
     <!-- hemp: framework:data-statement/Notification#dd59r -->
     <entity entity-name="WebPushSubscription" package="moqui.security.user" cache="never">

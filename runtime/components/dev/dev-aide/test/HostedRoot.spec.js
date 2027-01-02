@@ -276,20 +276,69 @@ feature("a Save over a file the branch moved past is a conflict with the branch'
     }
 })
 
+feature("the terminal's Save of a hosted root's file commits with the message its form gives, kept through a conflict and a refusal", {
+    when() {
+        const tui = () => ec.screen.makeTest().rootScreen("component://dev-aide/screen/DevAide.xml")
+        const save = fields => tui().render("WorkspaceTui/saveFile", {rootId, path: "README.md", ...fields}, "post")
+        const top = () =>
+            asSystem(() => call(GIT + "get#GitLog", {repositoryId: REPO, revision: "main", limit: 1}).out.commitList || [])[0]
+                ?.summary
+        const opened = call(WS + "get#File", {rootId, path: "README.md"}).out
+        const named = save({baseHash: opened.hash, fileText: opened.text + "Named.\n", commitMessage: "Name it"})
+        const first = top()
+        // the branch moved past the text read first
+        save({baseHash: opened.hash, fileText: opened.text + "Mine again.\n", commitMessage: "Say it my way"})
+        const moved = top()
+        // what is refused otherwise than for a conflict keeps the text and its message too
+        asSystem(() => call(GIT + "store#GitBranchRule", {repositoryId: REPO, refPattern: "main", requireMergeRequest: "Y"}))
+        const refused = save({overDisk: "true"})
+        asSystem(() => ec.entity.find("moqui.resource.GitBranchRule").condition("repositoryId", REPO).deleteAll())
+        const over = save({overDisk: "true"})
+        const page = String(tui().renderMode("tui").render("WorkspaceTui", {rootId, path: "README.md"}, null).output)
+        return {
+            errors: [named, over].flatMap(one => Array.from(one.errorMessages)),
+            refusal: Array.from(refused.errorMessages).join(),
+            first,
+            moved,
+            last: top(),
+            text: call(WS + "get#File", {rootId, path: "README.md"}).out.text,
+            page
+        }
+    },
+    then({errors, refusal, first, moved, last, text, page}) {
+        errors.join() == ""
+        refusal.includes("protected")
+        first == "Name it"
+        moved == "Name it"
+        last == "Say it my way"
+        text.endsWith("Mine again.\n")
+        page.includes('"Edit README.md"')
+        page.includes(REPO + " · main · no working tree")
+        page.includes("Each Save is a commit to main as you.")
+        !page.includes("Saves are refused")
+    }
+})
+
 feature("a branch whose rules refuse a direct commit refuses the Save, and the root says why", {
     when() {
         asSystem(() => call(GIT + "store#GitBranchRule", {repositoryId: REPO, refPattern: "main", requireMergeRequest: "Y"}))
         const root = call(HOSTED + "get#HostedRoot", {rootId}).out
         const file = call(WS + "get#File", {rootId, path: "README.md"}).out
         const refused = call(WS + "save#File", {rootId, path: "README.md", text: file.text + "Refused.\n", baseHash: file.hash})
+        const page = String(
+            ec.screen.makeTest().rootScreen("component://dev-aide/screen/DevAide.xml").renderMode("tui")
+                .render("WorkspaceTui", {rootId, path: "README.md"}, null).output
+        )
         asSystem(() => ec.entity.find("moqui.resource.GitBranchRule").condition("repositoryId", REPO).deleteAll())
-        return {root, file, refused, after: call(WS + "get#File", {rootId, path: "README.md"}).out}
+        return {root, file, refused, page, after: call(WS + "get#File", {rootId, path: "README.md"}).out}
     },
-    then({root, file, refused, after}) {
+    then({root, file, refused, page, after}) {
         root.canCommit == false
         root.refusal.includes("protected")
         file.readOnly == true
         refused.errors.includes("protected")
+        page.includes("Saves are refused: " + root.refusal)
+        !page.includes('"commitMessage"')
         !after.text.includes("Refused.")
     }
 })

@@ -1090,7 +1090,7 @@ help and their helpers, and `scripts/moq-test.sh` tests them all.
 ./moq run lint --screens       # moqui's own commands, with the same conf
 ./moq load                     # all data types; ./moq load seed seed-initial install
 ./moq test mr-mantle           # run a component's JavaScript specs; extra args go to moqui test (--spec, --db snapshot)
-./moq test-client framework    # a component's test/client specs against the running server (docs/dev/JS-Test-Client.md)
+./moq test-client framework -p 8443   # a component's test/client specs against the running server (docs/dev/JS-Test-Client.md)
 ./moq test-load mr-marble --script OrderToCash   # a load script against the running server (docs/tools/Load-Runner.md)
 ./moq gate mr-boss --data dir  # the app gate on a copy of production-scale data (docs/tools/Gate.md)
 ./moq test-apps                # the application specs under runtime/components/addon, no Rust tests
@@ -1522,7 +1522,7 @@ The engine is [moqui/quickjs-oxide](https://github.com/moqui/quickjs-oxide), pin
 | Purpose | Catch a regression while developing: does what I changed break a rule? | Guard approved core user flows: transcript, layout, loading, and old-data upgrade | Validate the system: complete scenarios, access and isolation walks, one screen sweep per app and mode, browser walks, load and media |
 | When | The specs of what you touch while working and before a commit; all of it in [the full run](#the-full-run) at the end of a batch or work session | On merge requests (changed components and dependents), on main, and on release tags | On a schedule, on each release tag, before a release, and when asked |
 | Where | `test/**/*.spec.js`, `test/client/**/*.spec.js` (outside `test/acceptance`), and the security proofs, `test/proofs/**/*.spec.js` | `test/journeys/**/*.journey.js` with recorded `.transcript.txt`, `.layout.txt`, `.loading.txt` and `catalog.txt` | `test/acceptance/**/*.spec.js`, `test/acceptance/client/**/*.spec.js` |
-| Command | `moqui test`, `moqui test-client`, `moqui test-client --proofs`, `./moq test-apps`, `./moq test-framework`, `./moq test-all` | `moqui journey run`, `moqui journey upgrade`, `moqui journey gate` (`moqui journey record` only with approval) | `./moq accept [component...]` (`moqui test --acceptance`, `moqui test-client --acceptance`), `./moq accept-all` |
+| Command | `moqui test`, `moqui test-client --serve`, `moqui test-client --serve --proofs`, `./moq test-apps`, `./moq test-framework`, `./moq test-all` | `moqui journey run`, `moqui journey upgrade`, `moqui journey gate` (`moqui journey record` only with approval) | `./moq accept [component...]` (`moqui test --acceptance`, `moqui test-client --acceptance`), `./moq accept-all` |
 | Failure | Of a focused spec, blocks the commit; in the full run, fixed in a follow-up commit | Blocks the gate (any transcript diff, layout bug/significant change, or loading limit breach) | Reported; a test that fails on two runs in a row is fixed or deleted |
 
 A spec is in one suite or another by the directory it is in. Everything that is a test sits under a component's
@@ -1546,7 +1546,7 @@ Acceptance tests can be deleted freely, since nothing depends on them.
   with its id (`v5.0.0-6.2.6: ...`): a public library that a builder or a certifier can run against their own
   deployment ([security proofs](security/proofs/README.md)). They are regression tests under the same 15-second rule,
   run by `./moq test-framework` and `./moq test-apps` (`moqui test-client --serve --proofs`) and alone with `moqui
-  test-client <component> --proofs`, which writes the results by requirement (`proofs.json`, `proofs.md`). A proof is
+  test-client <component> --proofs --serve` (or `--server URL`), which writes the results by requirement (`proofs.json`, `proofs.md`). A proof is
   filed only for an industry-standard requirement; a test of one internal bug stays in `test/client/`.
 - **Fixtures.** Acceptance fixtures live under `test/acceptance/`, never among the regression specs. Helper libraries a spec loads by
   `component://<component>/test/...` stay in `test/`, for both suites.
@@ -1686,7 +1686,7 @@ client = 30
 ```
 
 `server` limits `moqui test`, `client` `moqui test-client`, and `proofs`, when a component has the line,
-`moqui test-client --proofs`. A run warns when a component's feature time goes over its
+`moqui test-client --serve --proofs`. A run warns when a component's feature time goes over its
 budget, and fails over 1.5 times it, or when one spec takes over 15 seconds. The margin keeps a slower machine from
 failing a run; the warning keeps the growth visible. A new app adds its own budget. A budget is raised only with the
 user's agreement, like any other performance regression; cut duplicates or move scenarios to acceptance instead.

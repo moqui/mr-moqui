@@ -18,17 +18,17 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="List" default-menu-index="2" menu-image="sym_o_view_list" menu-image-type="icon">
 
-    <transition name="detail"><default-response url="../Detail"/></transition>
-    <transition name="landing"><default-response url="../Landing"/></transition>
-    <transition name="createEnum">
+    <transition name="detail" method="get"><default-response url="../Detail"/></transition>
+    <transition name="landing" method="get"><default-response url="../Landing"/></transition>
+    <transition name="createEnum" method="post">
         <actions><message>Gallery: nothing is written. A real New dialog would create the enumeration "${description}" of type ${enumTypeId}.</message></actions>
         <default-response url="."/>
     </transition>
-    <transition name="bulkTag">
+    <transition name="bulkTag" method="post">
         <actions><message>Gallery: ${enumId ? enumId.split(',').length : 0} selected row(s) would be tagged "${tag}" (${enumId}); nothing is written.</message></actions>
         <default-response url="."/>
     </transition>
-    <transition name="cloneEnum">
+    <transition name="cloneEnum" method="post">
         <actions><message>Gallery: cloning ${enumId} is a no-op; nothing is written.</message></actions>
         <default-response url="."/>
     </transition>

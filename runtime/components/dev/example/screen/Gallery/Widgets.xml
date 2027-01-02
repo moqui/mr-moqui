@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
     </transition>
     <!-- a drop-down with server search: the term comes in as 'term', the answer is a list of value and label -->
-    <transition name="searchEnum" read-only="true">
+    <transition name="searchEnum" method="get" read-only="true">
         <actions>
             <entity-find entity-name="moqui.basic.Enumeration" list="enumSearchList" limit="20">
                 <econditions combine="or">
@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the # record links of the rich editors: a fixed list, the shape a record search answers ({id, label, entity}) -->
-    <transition name="recordSearch" read-only="true">
+    <transition name="recordSearch" method="get" read-only="true">
         <actions><script><![CDATA[
             ec.web.sendJsonResponse([
                 {id: '100050', label: 'SO100050', entity: 'mantle.order.OrderHeader'},
@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the @ mentions of the rich editors: users whose name or username has the term, answered as [{id, label}] -->
-    <transition name="mentionSearch" read-only="true">
+    <transition name="mentionSearch" method="get" read-only="true">
         <actions>
             <entity-find entity-name="moqui.security.UserAccount" list="userList" limit="10">
                 <econditions combine="or">
@@ -73,8 +73,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the dynamic container loads this screen again with dynPart=Y, which renders only the DynamicPart section -->
-    <transition name="loadPart"><default-response url="."/></transition>
-    <transition name="openDetail"><default-response url="../Detail"/></transition>
+    <transition name="loadPart" method="get"><default-response url="."/></transition>
+    <transition name="openDetail" method="get"><default-response url="../Detail"/></transition>
 
     <!-- the chips of a filter: the chosen one is the filled primary button (btn-type from an expression) -->
     <parameter name="chip"/>

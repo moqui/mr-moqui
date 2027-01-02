@@ -236,7 +236,7 @@ color, so a `text-<color>` class picks it, not `color=`, whose `bg-*` class woul
 
 | Component | For |
 |---|---|
-| `m-form` | form-single and rows of a form-list: `fields-initial`, `v-slot:default="formProps"` (`fields`, `hasFieldsChanged`, `fieldChanged`, checkbox set), submit by `fetch` (JSON answer, or a download), `submit-stay` (Background submits, below), `submit-message`, `submit-reload-id` (`_screen`: the screen the page shows, as behind a dialog), `submit-hide-id`, `focus-field`, `recent-auth` (the user confirms who they are before the form is sent, [Recent sign-in](../security/Recent-Auth.md#in-the-browser)), the `submitted` event (with the answer, the JSON or the text) after a submit whose answer has no errors, for a `.qvue` host (`<m-form @submitted="...">`), `exclude-empty-fields`, `parent-checkbox-set`, `validation-errors-initial`; the validation errors of its own fields go in `fieldErrors`, which the field wrappers show on the Quasar field. A `link` with `recent-auth` to a transition that posts is such a form, and one to a download is a plain anchor with `data-recent-auth`, which the browser follows once the user confirmed (`qvt.onRecentAuthClick`) |
+| `m-form` | form-single and rows of a form-list: `fields-initial`, `v-slot:default="formProps"` (`fields`, `hasFieldsChanged`, `fieldChanged`, checkbox set), submit by `fetch` (JSON answer, or a download), `submit-stay` (Background submits, below), `submit-message`, `submit-reload-id` (`_screen`: the screen the page shows, as behind a dialog), `submit-hide-id`, `focus-field`, `recent-auth` (the user confirms who they are before the form is sent, [Recent sign-in](../security/Recent-Auth.md#in-the-browser)), the `submitted` event (with the answer, the JSON or the text) after a submit whose answer has no errors, for a `.qvue` host (`<m-form @submitted="...">`), `exclude-empty-fields`, `parent-checkbox-set`, `validation-errors-initial`; the validation errors of its own fields, and the refusals that name one (`fieldRefusals`, [Services](../logic/Services.md#a-refusals-code-in-an-answer)), go in `fieldErrors`, which the field wrappers show on the Quasar field; one whose field shows none (a hidden one, a single checkbox) is notified. A `link` with `recent-auth` to a transition that posts is such a form, and one to a download is a plain anchor with `data-recent-auth`, which the browser follows once the user confirmed (`qvt.onRecentAuthClick`) |
 | `m-form-link` | a form that goes to a screen: the fields become the query. Slot `fields`, `clearForm`. With a `target` other than `_self` (a link's `target-window`) the URL opens in that target, as an `m-link`'s does; a form with body parameters stays in the shell |
 | `m-checkbox-set` | selected rows: `checkbox-count`, `checkbox-parameter`, `checkbox-list-mode`, `checkbox-values` |
 | `m-form-list` | a list drawn by the client from rows it fetches, with sort, pages, selection (the `m-sel` column) and sub rows (see below); the page buttons are written again under a list of more than one page, after the table |
@@ -987,7 +987,8 @@ and `track(vm, isOpen, close)` (in `mounted`; the returned function in `beforeUn
 the page root's own history (the desktop and mobile shell's), and answers whether it closed something. What is in front
 goes first (`front()`: the floating window with the focus, else the open tray): while it is there only its layers close,
 and with none `pop` answers false, so Esc then closes the tray. `within` keeps it to the layers inside an element (Chat's
-Esc). `closing` is true while a layer closes, so a link it follows is a step back in the shell's history. Esc asks
+Esc). `closing` is true while a layer closes, so a link it follows is a step back in the shell's history, and `agreed` while a dialog closes
+whose typed text the user agreed to lose, so that one which asks that itself does not ask again. Esc asks
 `pop({popups: false, base: false})`; the shell's Back and Android's back gesture ask `pop()`. Layers are not in the browser's
 history, so the browser's Back does not close them.
 
@@ -1710,6 +1711,16 @@ locale: given `65,000` it shows an empty field. So for that:
   server-static screen (`package_json` in `statics.rs`), whose links and forms the browser makes: there it is text, which
   the page cannot tell from a code. A number the page has as a number is written so as it is sent (`moqui.sentNumber`).
 
+A browser whose numbers have a decimal point drops a comma from a number input without a word, so 1,5 became 15. Where the user's numbers
+have a point too, a comma typed, pasted or dropped there is refused and the user told to write a point (`moqui.losesComma` of
+`MoquiLib.js`, a `beforeinput` listener of the page; `losesComma` of `moqui-html.js`). It is never read as a point. The field is then
+invalid, and its form does not go, until a point is typed, what came after the comma is deleted, or the field is emptied, typed over or set:
+what is typed after the comma would still make 15 of 1,5, and 1,234 is looked at once too (`holdCommas` of both). An arrow key's step does
+not free it. What an input method writes cannot be refused and is held the same way. The hold is for a field the
+user can see and edit: one disabled, hidden by its `visible-when` or taken out of the page sends what it has; for one in a closed box the
+message names the field. Only a form is held: a `.qvue`
+screen that sends a number input's value with no form (mr-pass Cart and Purchase) is told of the comma and sends what the field has.
+
 `input-mode` (HTML's `inputmode`) gives a `text-line` a phone's number keys and leaves it a text field: `decimal` for a quantity that
 a scanner may type a code into, which a number input would cut to its digits without a word.
 
@@ -1717,6 +1728,18 @@ A form's number text is read by the user's locale wherever it goes: a service pa
 parameters of its own (`form_number` in `service/call.rs`), and a find form. In a JSON body an entity-auto service reads a
 number written as text as a program writes it (`1.234` is 1.234 in every locale). The separators of a locale are one table in
 `format.rs` and `MoquiL10n.js` (`separators`), which `moqui.setNumberSeparators` takes them from.
+
+## Days kept as times
+
+A `date-time type="date"` on a `date-time` field shows a day and posts it, and the server keeps it as the midnight of who saved it. Which
+day such a time is shown as, in every render mode (`shown_day` of `fields.rs`, `formatValue` of `WebrootVue.qvt.js`):
+
+- A whole day of UTC is that day, for everybody.
+- Any other time is the user's day where the user is east of UTC at that time, and the UTC day elsewhere.
+
+So a form saved as it is keeps its day for a user alone anywhere, and for colleagues anywhere west of UTC (or on it), who all see the same
+day. Colleagues on both sides of UTC, or in two zones east of it, can still see, and by a save move, such a day by one. Where that
+matters make the field a `date`, which is the same for everybody.
 
 ## Record panels, rich text, avatars and record cards
 
@@ -3328,7 +3351,7 @@ user-specific permission decisions.
   An expression that is not in the table throws.
 - **`$mq`** (`qvt.helpers`): `str`, `dflt`, `nul`, `cur` (current value of a drop-down, check or radio), `fmt` (a value as text with a Java pattern, picking number,
   date or time from the pattern for a string; epoch millis text is a time stamp with any date pattern, and with no pattern, as `ec.l10n.format`
-  on the server), `merge`, `url` / `qs` (path and query from a parameter map), `link` (the url a `${}` expression of a link or number-card gave:
+  on the server; of the type `date`, as a `date-time type="date"` has, the day by the rule in [Days kept as times](#days-kept-as-times)), `merge`, `url` / `qs` (path and query from a parameter map), `link` (the url a `${}` expression of a link or number-card gave:
   a relative path resolved against the screen's own path, as the server render resolves a link's url; an absolute path or an external URL as
   it is), `shown` and `holds` (`visible-when` and `require-when`, with their operator; [Db-Forms](Db-Forms.md)), `btnKind` and `btnText` (the color and classes of a link or menu button whose `btn-type` is an expression, as
   `ScreenQvt.js` writes them), `color` (the color of a submit or a dialog's button whose `type` is an expression), `cols` (the
@@ -3360,7 +3383,7 @@ level at the path itself (no walk down the default subscreens), which is how the
 
 - **The envelope.** `{v: 1, screen: {path, pathList, pathTitles, title, renderModes, standalone}, parameters, messages: {info, errors,
   validationErrors: [{form, field, message}]}, focus, c}`, and for a session that watches the screen for changes `ago`, the words for a time ago where they are not the English ones. `pathTitles` is each name's menu title (the name itself where there is none); `parameters` are the request's, credential names stripped; `messages` the flash of
-  the last transition; `focus` the first `focus-field` as `form.field`; `c` the level's nodes. A client refuses a `v` it does not know.
+  the last transition (the terminal adds `field_refusals` to what a transition answered it, from `fieldRefusals`); `focus` the first `focus-field` outside a dialog as `form.field` (a dialog's form has its own as `focusField`); `c` the level's nodes. A client refuses a `v` it does not know.
 - **Nodes** carry `t` and an `id`. Ids are stable across renders and unique in the document: an element's own id or name, else its element
   path, with `~2`, `~3` for a repeat (an iterated section, a section included twice). Structure: `section`, `container` (`row` when its style has the `row` class: the widgets of its sections flow on its line), `box` (`title`, `type`,
   `initial` open or closed for a collapsible box; a `region` named `toolbar` first in `c`), `row` and `col` (`xs` to `lg` spans), `panel`

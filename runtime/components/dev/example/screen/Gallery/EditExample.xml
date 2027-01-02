@@ -19,9 +19,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="exampleId" required="true"/>
 
-    <transition name="updateExample"><service-call name="update#moqui.example.Example"/>
+    <transition name="updateExample" method="post"><service-call name="update#moqui.example.Example"/>
         <default-response url="."/></transition>
-    <transition name="search"><default-response url="../Search"/></transition>
+    <transition name="search" method="get"><default-response url="../Search"/></transition>
 
     <actions>
         <entity-find-one entity-name="moqui.example.Example" value-field="example"/>

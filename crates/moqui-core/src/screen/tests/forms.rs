@@ -69,6 +69,15 @@ impl Site {
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition name="refuse">
+        <actions><script><![CDATA[
+            ec.message.addError('VALUE_INVALID[title]: Write a title')
+            ec.message.addError('VALUE_INVALID[facilityId]: Choose a facility')
+            ec.message.addError('ORDER_CLOSED: The order is closed')
+        ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
     <transition name="ajax" require-session-token="false">
         <actions><script>ec.web.sendJsonResponse({ok: true})</script></actions>
         <default-response type="none"/>
@@ -164,6 +173,36 @@ fn a_validation_error_shows_by_its_field_and_a_message_keeps_its_type_after_the_
         "{html}"
     );
     assert!(html.contains("Title needs a letter (for field Title)</div>"), "{html}");
+}
+
+/// A service's refusal that names a field (`CODE[field]: words`) is at the field of the next page, where the page has it, and
+/// at the top where it does not; the line at the top of one shown by its field is dropped by the html client.
+#[test]
+fn a_refusal_that_names_a_field_shows_by_its_field_after_the_redirect() {
+    let site = Site::new("refused-field");
+    let world = World::open("");
+    let mut jar = Vec::new();
+    let page = serve_at(&world.factory, request("GET", "/"), &site.root);
+    cookies(&page, &mut jar);
+    let token = token_of(&page.body_text());
+    let posted = serve_at(
+        &world.factory,
+        with_cookies(form_post("/refuse", &format!("moquiSessionToken={token}")), &jar),
+        &site.root,
+    );
+    assert_eq!(posted.status, 302, "{}", posted.body_text());
+    cookies(&posted, &mut jar);
+    let html = serve_at(&world.factory, with_cookies(request("GET", "/"), &jar), &site.root).body_text();
+    for expected in [
+        "<div class=\"field-error\" role=\"alert\">Write a title</div>",
+        "data-type=\"danger\" data-field=\"title\"",
+        "Choose a facility (for field Facility ID)</div>",
+        "The order is closed</div>",
+    ] {
+        assert_eq!(html.matches(expected).count(), 1, "{expected}: {html}");
+    }
+    assert_eq!(html.matches("data-type=\"danger\"").count(), 3, "{html}");
+    assert!(!html.contains("VALUE_INVALID"), "{html}");
 }
 
 /// A validation error for a field that is not on the page, such as a required service parameter the form does not
@@ -1404,6 +1443,74 @@ fn a_date_time_starts_on_its_minute_step() {
         !value("textDate").is_empty() && !value("textDate").ends_with("10:00"),
         "{html}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A day saved as the user's midnight reaches the date widget again as epoch text, and shows as that day, so a form saved as it
+/// is keeps it: for a user alone anywhere, and for colleagues in turn west of UTC. The text of a whole UTC day is that day for
+/// everybody.
+#[test]
+fn a_date_widget_shows_the_users_day_of_a_time_stamp() {
+    let dir = std::env::temp_dir().join(format!("moqui-forms-user-day-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.join("Form.xml").to_string_lossy().into_owned();
+    std::fs::write(
+        &root,
+        r#"<screen require-authentication="false">
+    <transition name="save"><default-response url="."/></transition>
+    <widgets>
+        <form-single name="Edit" transition="save">
+            <field name="fromDate"><default-field><date-time type="date"/></default-field></field>
+        </form-single>
+    </widgets>
+</screen>"#,
+    )
+    .unwrap();
+    let world = World::open("");
+    let shown = |zone: &str, text: &str| {
+        let mut get = request("GET", "/");
+        get.query.push(("fromDate".into(), text.to_string()));
+        let html = crate::l10n::with_time_zone(zone, || serve_at(&world.factory, get, &root)).body_text();
+        let (_, value) = html
+            .split_once("id=\"Edit_fromDate\" value=\"")
+            .unwrap_or_else(|| panic!("{html}"));
+        value.split('"').next().unwrap_or_default().to_string()
+    };
+    let millis = |text: &str| text.parse::<jiff::Timestamp>().unwrap().as_millisecond().to_string();
+    // what a save stores: the day is read as the user's midnight
+    let save = |zone: &str, day: &str| {
+        let of_zone = crate::l10n::zone_by_name(zone).unwrap();
+        let midnight = moqui_lib::object::parse_timestamp(day, &of_zone).unwrap();
+        midnight.as_millisecond().to_string()
+    };
+    for day in ["2026-08-01", "2026-12-31"] {
+        let utc = millis(&format!("{day}T00:00:00Z"));
+        for zone in [
+            "Pacific/Auckland",
+            "Asia/Kolkata",
+            "Europe/Berlin",
+            "America/Chicago",
+            "UTC",
+        ] {
+            let mut stored = save(zone, day);
+            for _ in 0..2 {
+                assert_eq!(shown(zone, &stored), day, "{zone}");
+                stored = save(zone, &shown(zone, &stored));
+            }
+            assert_eq!(shown(zone, &utc), day, "{zone}");
+            assert_eq!(shown(zone, day), day, "{zone}");
+        }
+        let mut stored = save("America/New_York", day);
+        for turn in 0..5 {
+            let zone = ["America/Chicago", "America/New_York"][turn % 2];
+            assert_eq!(shown(zone, &stored), day, "save {turn}, {zone}");
+            stored = save(zone, &shown(zone, &stored));
+        }
+    }
+    // the user's day of a time east of UTC, the UTC day west of it
+    assert_eq!(shown("Pacific/Auckland", &millis("2026-08-01T20:30:00Z")), "2026-08-02");
+    assert_eq!(shown("America/Chicago", &millis("2026-08-02T03:30:00Z")), "2026-08-02");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

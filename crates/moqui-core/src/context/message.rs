@@ -335,6 +335,28 @@ impl MessageFacade {
         })
     }
 
+    /// Whether `thrown` [restates the refusals added since `mark`](Self::restates_refusals_since) and says nothing more:
+    /// each of its lines is a line of theirs. Recorded too, it would show the user the same words twice.
+    pub fn only_restates_since(&self, mark: ErrorMark, thrown: &str) -> bool {
+        if !self.restates_refusals_since(mark, thrown) {
+            return false;
+        }
+        let refusals = self.errors.get(mark.errors..).unwrap_or_default();
+        let validation = self.validation_errors.get(mark.validation_errors..).unwrap_or_default();
+        let forms = validation.iter().map(ValidationError::to_string_pretty);
+        let said: Vec<String> = refusals
+            .iter()
+            .cloned()
+            .chain(forms)
+            .flat_map(|form| form.lines().map(normalized_line).collect::<Vec<_>>())
+            .collect();
+        thrown
+            .lines()
+            .map(normalized_line)
+            .filter(|line| !line.is_empty())
+            .all(|line| said.contains(&line))
+    }
+
     /// The kind that stands for the errors added since `mark` taken as one error, so a caller that records it again
     /// records it as they were: a general error (a fault) with a fault among them, else a sign-in or an authorization
     /// refusal's kind with one, else a Conflict (a refusal); `None` with none.
