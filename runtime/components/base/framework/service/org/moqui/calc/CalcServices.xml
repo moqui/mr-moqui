@@ -436,7 +436,8 @@
         <description>A saved document as an xlsx with its data and calculated values, opened in no room: what a scheduled
             report of the document sends (org.moqui.report.ReportServices). The saved version is read; the data sheets are
             read as the caller under profileId, or with none under their current access, and each must read whole: a sheet
-            not available, or with more than 100,000 rows, refuses the run.</description>
+            not available, or with more than 100,000 rows, refuses the run, and so do formulas that take longer than two
+            minutes together.</description>
         <in-parameters>
             <parameter name="definitionId" required="true"/>
             <parameter name="profileId"/>

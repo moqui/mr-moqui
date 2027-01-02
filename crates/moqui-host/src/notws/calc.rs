@@ -263,6 +263,11 @@ fn joined(
         Ok((None, _)) => return error(&**out, &room, &client, 403, "Open the document first"),
         Err(err) => return error(&**out, &room, &client, 503, err.message()),
     };
+    let presence = Presence::of(factory);
+    // the place first: another person's view may have the client id, and this one is no member then
+    if !watch && !presence.set(&doc, &client, user_id, &name, None, Json::Null) {
+        return error(&**out, &room, &client, 409, TAKEN);
+    }
     let member = Member {
         slot: Arc::downgrade(out),
         slot_id: out.id(),
@@ -281,8 +286,6 @@ fn joined(
         out.send(&json!({"topic": topic(&room), "type": "joined", "client": client, "userId": user_id, "peers": []}));
         return;
     }
-    let presence = Presence::of(factory);
-    presence.set(&doc, &client, user_id, &name, None, Json::Null);
     // the member's own user, so that its view tells its user's other clients (another tab) from the others
     let answer = json!({"topic": topic(&room), "type": "joined", "client": client, "userId": user_id,
         "peers": presence.peers(&doc, &client)});
@@ -291,6 +294,9 @@ fn joined(
     broadcast(&doc, Some(&client), None, &peer);
     publish(factory, &doc, &peer);
 }
+
+/// What a view is told whose client id another person's view has in the document.
+const TAKEN: &str = "another view of the document has this client id";
 
 /// Put `member` among the members; false when the socket closed while the join was worked. Its close found no member
 /// to take away then, so the member leaves at once (SEC-TLS-111).
@@ -552,7 +558,9 @@ fn select(factory: &ExecutionContextFactory, out: &dyn Out, room: &str, client: 
         .and_then(Json::as_u64)
         .and_then(|sheet| u32::try_from(sheet).ok());
     let area = message.get("area").map_or(Json::Null, together::place_of);
-    Presence::of(factory).set(&member.doc, client, &member.user_id, &member.name, sheet, area.clone());
+    if !Presence::of(factory).set(&member.doc, client, &member.user_id, &member.name, sheet, area.clone()) {
+        return error(out, room, client, 409, TAKEN);
+    }
     let frame = json!({"type": "select", "client": client, "userId": member.user_id, "name": member.name,
         "sheet": sheet, "area": area});
     tell_place(factory, &member, frame);
@@ -629,7 +637,9 @@ fn gone_peer(factory: &ExecutionContextFactory, member: &Member) {
         return;
     }
     lock(places()).remove(&(member.slot_id, member.client.clone()));
-    Presence::of(factory).leave(&member.doc, &member.client);
+    if !Presence::of(factory).leave(&member.doc, &member.client, &member.user_id) {
+        return;
+    }
     let frame = json!({"type": "peer", "client": member.client, "userId": member.user_id, "name": member.name,
         "joined": false});
     broadcast(&member.doc, None, None, &frame);
@@ -650,19 +660,24 @@ fn deliver_presence(factory: &ExecutionContextFactory, message: &TopicMessage) {
         return;
     };
     let client = frame["client"].as_str().unwrap_or_default();
+    let user_id = frame["userId"].as_str().unwrap_or_default();
     let presence = Presence::of(factory);
-    if frame["type"] == "peer" && frame["joined"] == false {
-        presence.leave(doc, client);
+    let kept = if frame["type"] == "peer" && frame["joined"] == false {
+        presence.leave(doc, client, user_id)
     } else {
         let sheet = frame["sheet"].as_u64().and_then(|sheet| u32::try_from(sheet).ok());
         presence.set(
             doc,
             client,
-            frame["userId"].as_str().unwrap_or_default(),
+            user_id,
             frame["name"].as_str().unwrap_or_default(),
             sheet,
             frame["area"].clone(),
-        );
+        )
+    };
+    if !kept {
+        // the client id is another person's here
+        return;
     }
     broadcast(doc, Some(client), None, frame);
 }
@@ -997,7 +1012,7 @@ mod tests {
         named().await;
         assert_eq!(told(), ("select".into(), "Bob Hill".into(), Some(4)));
         // one who left meanwhile is not back
-        Presence::of(&factory).leave(doc, "b1");
+        Presence::of(&factory).leave(doc, "b1", "calc-names-bob");
         named().await;
         assert!(ann_rx.try_recv().is_err());
         socket_closed(&factory, ann.id);
@@ -1012,7 +1027,7 @@ mod tests {
         let (ann, mut ann_rx) = slot("ann-self");
         let doc = "calc-self-regression";
         // the user's other tab, as the document's presence has it
-        Presence::of(&factory).set(doc, "a2", "ann-self", "Ann", Some(0), Json::Null);
+        assert!(Presence::of(&factory).set(doc, "a2", "ann-self", "Ann", Some(0), Json::Null));
         let out: Arc<dyn Out> = Arc::clone(&ann) as Arc<dyn Out>;
         let found = || Ok((Some(doc.to_string()), "Ann".to_string()));
         joined(
@@ -1057,7 +1072,7 @@ mod tests {
             (Some("w1"), Some("ann-self"))
         );
         socket_closed(&factory, ann.id);
-        Presence::of(&factory).leave(doc, "a2");
+        Presence::of(&factory).leave(doc, "a2", "ann-self");
     }
 
     /// DASH-UI-008: a watcher (a dashboard's range panel) is told of the document's changes on its room's topic, but
