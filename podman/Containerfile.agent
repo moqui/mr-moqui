@@ -63,17 +63,17 @@ RUN if [ "$WITH_CHROMIUM" = "package" ]; then \
 ARG RUST_VERSION=
 ENV RUSTUP_HOME=/usr/local/rustup
 COPY theseus/ /opt/theseus/
+COPY rustup.sh /tmp/rustup.sh
 RUN if [ -n "$RUST_VERSION" ]; then \
         apt-get update \
         && apt-get install -y --no-install-recommends build-essential cmake pkg-config \
         && rm -rf /var/lib/apt/lists/* \
-        && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh \
-        && CARGO_HOME=/usr/local/cargo sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
+        && CARGO_HOME=/usr/local/cargo sh /tmp/rustup.sh -y --no-modify-path --profile minimal \
             --default-toolchain "$RUST_VERSION" --component rustfmt --component clippy \
-        && rm -f /tmp/rustup-init.sh \
         && ln -s /usr/local/cargo/bin/* /usr/local/bin/ \
         && chmod -R a+rX /usr/local/rustup /usr/local/cargo; \
-    fi
+    fi \
+    && rm -f /tmp/rustup.sh
 # an empty volume takes the permissions of the folder it is mounted at, and a run's user is any uid
 RUN mkdir -p /workspace/target && chmod 1777 /workspace/target
 

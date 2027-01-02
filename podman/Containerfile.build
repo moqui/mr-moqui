@@ -66,11 +66,11 @@ RUN apt-get update \
 # browser module, scripts/vault-wasm.sh), for every user and read only: a job installs none.
 ENV RUSTUP_HOME=/usr/local/rustup \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+COPY rustup.sh /tmp/rustup.sh
 RUN test -n "$RUST_VERSION" \
-    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh \
-    && CARGO_HOME=/usr/local/cargo sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
+    && CARGO_HOME=/usr/local/cargo sh /tmp/rustup.sh -y --no-modify-path --profile minimal \
         --default-toolchain "$RUST_VERSION" --component rustfmt --component clippy --target wasm32-unknown-unknown \
-    && rm -f /tmp/rustup-init.sh \
+    && rm -f /tmp/rustup.sh \
     && if [ "$WITH_DESKTOP" = "1" ]; then test -n "$TAURI_CLI_VERSION" \
         && CARGO_HOME=/usr/local/cargo /usr/local/cargo/bin/cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked \
         && rm -rf /usr/local/cargo/registry /usr/local/cargo/git; fi \
