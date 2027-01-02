@@ -96,6 +96,8 @@ spec({
                 .find("moqui.security.user.NotificationMessage")
                 .condition("notificationMessageId", "in", messageIds)
                 .deleteAll()
+        // the mails kept of notices that could not be sent
+        ec.entity.find("moqui.basic.email.EmailMessage").condition("toUserId", "in", users).deleteAll()
         ec.entity.find(HISTORY).condition("userId", "in", users).deleteAll()
         ec.entity.find(VISIT).condition("userId", "in", users).deleteAll()
         ec.entity.find("moqui.security.UserAccount").condition("userId", "in", users).deleteAll()
