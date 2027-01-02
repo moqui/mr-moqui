@@ -22,6 +22,7 @@
 //! once) and `cssString(v)` (a quoted CSS string that cannot end a `<style>` element, for `@page` margin boxes).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,12 @@ use moqui_lib::sync::lock;
 use crate::context::{Error, ExecutionContextFactory};
 
 const MAX_COMPILED: usize = 4096;
+/// The longest template source, in bytes, that is compiled: twice what a theme's template may be with its snippets.
+const MAX_SOURCE_BYTES: usize = 2 * 1024 * 1024;
+/// The most bytes each map of [`CompiledCache`] keeps, sources and compiled texts together, and the most bytes of file
+/// texts a registry keeps.
+const COMPILED_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const FILES_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const LOCKED_TIME_LIMIT: Duration = Duration::from_secs(5);
 const LOCKED_MEMORY_LIMIT: usize = 32 * 1024 * 1024;
 
@@ -434,13 +441,13 @@ impl TemplateRegistry {
         }
         Self {
             by_extension,
-            files: Mutex::new(super::bounded::BoundedMap::new(MAX_COMPILED)),
+            files: Mutex::new(super::bounded::BoundedMap::with_bytes(MAX_COMPILED, FILES_CACHE_BYTES)),
         }
     }
 
     /// The registered extensions, in conf order without repeats (`ResourceFacade.getTemplateRendererExtensionSet`).
     pub fn extensions(&self) -> Vec<String> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         self.by_extension
             .iter()
             .filter(|(extension, _)| seen.insert(extension.clone()))
@@ -571,7 +578,7 @@ impl TemplateRegistry {
             None => resource.read_text()?,
         };
         let text: Arc<str> = prepare(&source)?.into();
-        lock(&self.files).insert(key.to_string(), (stamp, Arc::clone(&text)));
+        lock(&self.files).insert_sized(key.to_string(), (stamp, Arc::clone(&text)), text.len());
         Ok(text)
     }
 }
@@ -589,21 +596,31 @@ fn text_stamp(text: &str) -> i64 {
 // ---- cache of compiled functions, by source text ----
 
 /// One map for each escape and scope, so a render looks its source up by `&str`, with no key made per render. Each
-/// map holds at most `MAX_COMPILED` entries.
+/// map holds at most `MAX_COMPILED` entries of at most `COMPILED_CACHE_BYTES`.
 type CompiledCache = Mutex<[super::bounded::BoundedMap<String, Arc<str>>; 4]>;
 
 fn cache() -> &'static CompiledCache {
     static CACHE: std::sync::OnceLock<CompiledCache> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(std::array::from_fn(|_| super::bounded::BoundedMap::new(MAX_COMPILED))))
+    CACHE.get_or_init(|| {
+        Mutex::new(std::array::from_fn(|_| {
+            super::bounded::BoundedMap::with_bytes(MAX_COMPILED, COMPILED_CACHE_BYTES)
+        }))
+    })
 }
 
 fn compiled(source: &str, escape: Escape, scope: Scope) -> Result<Arc<str>, Error> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return Err(Error::new(format!(
+            "the template has {} bytes and may have {MAX_SOURCE_BYTES}",
+            source.len()
+        )));
+    }
     let slot = usize::from(escape == Escape::Html) * 2 + usize::from(scope == Scope::Snapshot);
     if let Some(found) = lock(cache())[slot].get(source) {
         return Ok(found);
     }
     let made: Arc<str> = Arc::from(compile(source, escape, scope)?);
-    lock(cache())[slot].insert(source.to_string(), Arc::clone(&made));
+    lock(cache())[slot].insert_sized(source.to_string(), Arc::clone(&made), source.len() + made.len());
     Ok(made)
 }
 
@@ -672,10 +689,12 @@ fn compile_on_stack(source: &str, escape: Escape, scope: Scope) -> Result<String
     // An `<#assign>` is a `var` of the function, and a `var` is hoisted: without this, the name reads `undefined`
     // before the assign instead of the context's value. The live form starts each assigned name from the context.
     let mut declared = String::new();
+    let mut assigned = HashSet::new();
     for token in tokenize(source)? {
         if let Token::Assign(name, _) = token {
-            if !declared.contains(&format!("var {name} ")) {
+            if !assigned.contains(&name) {
                 declared.push_str(&format!("var {name} = globalThis.{name};\n"));
+                assigned.insert(name);
             }
         }
     }
@@ -713,9 +732,9 @@ fn compile_on_stack(source: &str, escape: Escape, scope: Scope) -> Result<String
 /// and the global object.
 fn snapshot_names(body: &str) -> Vec<String> {
     use serde_json::Value as Json;
-    fn walk(node: &Json, names: &mut Vec<String>) {
+    fn walk<'a>(node: &'a Json, seen: &mut HashSet<&'a str>, names: &mut Vec<String>) {
         match node {
-            Json::Array(items) => items.iter().for_each(|item| walk(item, names)),
+            Json::Array(items) => items.iter().for_each(|item| walk(item, seen, names)),
             Json::Object(fields) => {
                 let kind = fields.get("type").and_then(Json::as_str).unwrap_or("");
                 if kind == "Identifier" {
@@ -739,7 +758,7 @@ fn snapshot_names(body: &str) -> Vec<String> {
                                     | "yield"
                                     | "await"
                             )
-                            && !names.iter().any(|seen| seen == name);
+                            && seen.insert(name);
                         if kept {
                             names.push(name.to_string());
                         }
@@ -755,7 +774,7 @@ fn snapshot_names(body: &str) -> Vec<String> {
                         _ => false,
                     };
                     if !skipped {
-                        walk(child, names);
+                        walk(child, seen, names);
                     }
                 }
             }
@@ -766,7 +785,7 @@ fn snapshot_names(body: &str) -> Vec<String> {
         let parsed = oxc_parser::Parser::new(allocator, body, oxc_span::SourceType::default()).parse();
         let mut names = Vec::new();
         if let Ok(tree) = serde_json::from_str::<Json>(&parsed.program.to_estree_json(false, false)) {
-            walk(&tree, &mut names);
+            walk(&tree, &mut HashSet::new(), &mut names);
         }
         names
     })

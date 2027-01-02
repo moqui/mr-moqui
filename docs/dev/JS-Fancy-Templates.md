@@ -254,9 +254,9 @@ screen file and line.
 ## Caching
 
 - **The compiled function** is kept by the template's source text, for each of the four combinations of escaping and
-  trusted or locked, up to 4096 sources each. The same text compiles once however it is reached: a file, inline
+  trusted or locked, up to 4096 sources and 16 MiB each. A source of more than 2 MiB is refused. The same text compiles once however it is reached: a file, inline
   text, or a string from the database.
-- **A file's text** is kept by location and last-modified time, up to 4096 files, so a changed file is read again on
+- **A file's text** is kept by location and last-modified time, up to 4096 files and 64 MiB, so a changed file is read again on
   its next render. A resource with no modified time (a database resource, a version named with `#version`, storage
   that keeps versions) is kept by a hash of its text.
 - **A markdown file's HTML** is kept the same way, so the markdown is converted once. While a screen with a
