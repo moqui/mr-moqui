@@ -121,8 +121,9 @@ account, so `TERMINAL_HOST` goes only to people trusted with it.
   AIDE's Run locally opens a shell in the working tree with `sh <script>` typed into it, the script being a job's steps
   of its `ci.xml` ([Dev-AIDE, group servers](../tools/Dev-AIDE.md#group-servers)).
 - **Environment.** The server's, less every variable that names a property of the Moqui conf, with `TERM`, `COLORTERM`,
-  a UTF-8 locale, `TERM_PROGRAM=mr-moqui`, `MOQUI_TERMINAL_SESSION`, `MOQUI_RUNTIME` and `MOQUI_USER` set. No credential
-  of the Moqui user is in it.
+  a UTF-8 locale, `TERM_PROGRAM=mr-moqui`, `MOQUI_TERMINAL_SESSION` and `MOQUI_USER` set. No credential of the Moqui
+  user is in it. `MOQUI_RUNTIME` is not set, so `moq` and `moqui` work on the checkout they are run in, as in any other
+  terminal; a profile's `env` may name one.
 - **At the prompt.** `sh [profile]` runs a host program on the command line's own stream and the prompt comes back
   when it ends, in the browser and over SSH; `profiles` lists them and `sessions` your sessions. Over SSH, `attach
   <id>` (the id or its start; Tab completes it) makes the SSH window the session's, as a page's would be: the session's
