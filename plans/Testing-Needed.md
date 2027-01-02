@@ -159,7 +159,7 @@ runs under 15 s with the add-ons since 2026-11-26.
 | Generic data tools | The pages of Tools on records that only their own services write: the message is clear, and says where to change them | [Security-Review2](Security-Review2.md#untested-changes) |
 | Screens that follow changes | Two people on separate browsers with typed text, on My time, the Skills matrix, Station, the Variant builder, Store categories and a merge request's changes: specs run them, nobody has used them | mr-boss `test/client/`, [Qvt-Client](../docs/ui/Qvt-Client.md) |
 | Comma in a number field | A phone's own keyboard, and an input method, in an English browser: a comma is refused with its hint, and the form goes once the number is corrected | [Qvt-Client](../docs/ui/Qvt-Client.md) |
-| Secrets typed at a terminal on Windows | Nothing typed shows in the wait after a wrong entry, and echo is on again after Ctrl-C (checked on Linux) | `crates/moqui-host/src/operator/terminal.rs`, `echo.rs` |
+| Secrets typed at a terminal on Windows | Nothing typed shows in the wait after a wrong entry, and echo is on again after Ctrl-C (checked on Linux) | `crates/moqui-host/src/operator/terminal.rs`, `crates/moqui-host/src/echo.rs` |
 | Texts of 2027-01-02 in Spanish and Chinese | A native reader's check of the refusals, hints and notices added that day | mr-l10n |
 
 ### Entity Watch
