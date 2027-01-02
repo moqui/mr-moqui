@@ -12,7 +12,7 @@
 > done units and of findings that are all closed is of the other seven.
 >
 > **2026-12-30: the Low findings are in files of their own**, [Low1](Security-Review2-Low1.md) of this review (none open), and [Low2](Security-Review2-Low2.md)
-> (122 open) and [Low3](Security-Review2-Low3.md) (100 open) of an outside scan, all of whose entries have now been read.
+> (19 open on 2027-01-01) and [Low3](Security-Review2-Low3.md) (2 open) of an outside scan, all of whose entries have now been read.
 >
 > The scripted runs of December 20 and 21 found one High (fixed the day it was found), 8 Medium and 7 Low, all fixed.
 > Their reports, tables and scripts are in
@@ -875,8 +875,7 @@ left:
   - mr-three `c4a149e`: the village, the venues and `/threestatic` are private, and a venue's room id is cut out of traced addresses.
   - mr-moqui `96ed048d9`, mr-three `01b8ff0`: a replay ends for good where the town is behind a page, and presses on the town count for nothing.
   - mr-moqui `0aa9c98b4`: a visit keeps the path alone of a private address.
-  - Older than these, and open: `scrub` in `telemetry/browser.rs` reads the camelCase names of OTLP alone, while the decoder takes `resource_spans`
-    too, so a post made by hand keeps the `service.name` and the span kind it claims.
+  - Older than these, and fixed since (mr-moqui `a5d266c7fb`): `scrub` in `telemetry/browser.rs` read the camelCase names of OTLP alone.
 - **And what a count or a sign told of others' records:** Support's account card counts the cases that the person may list (mr-mantle `2e57a6d36`,
   `c77eec7e2`: `accountCard` in `SupportPortal.js`), and the town's day leaves out the events of a household (mr-three `e032e77`: `TodaysEvents.js`).
 - **And the mods of the town**, by which a component adds a house, a room, readings, an agent, a script of the page and a look (mr-three, in

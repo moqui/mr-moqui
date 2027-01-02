@@ -46,21 +46,10 @@ Low ones may be among them.
 | DEV | 4 | 4 |
 | **All** | **101** | **86** |
 
-## Where to begin
+## What is left open
 
-By what they can cost in ordinary use, not by who could misuse them:
-
-- SEC-TLS-247: a backup directory that cannot be read makes the mirror delete the remote copies.
-- SEC-MAIL-212: a mail to accounts of two paired nodes with the same id reaches one of them.
-- SEC-COM-290: a recording loses part of a track after a reconnect.
-- SEC-AI-256: the production warnings about the presenter's browser worker never show.
-- SEC-WEB-232: a CAPTCHA that is shown and not checked.
-- SEC-TLS-249: too many metric series stop the metric summaries.
-- SEC-MAIL-215: a mail import reads a message of any size into memory.
-- SEC-RTE-211: a spreadsheet export holds every row in memory.
-- SEC-FIL-229: the zip of a drive has no size limit.
-- SEC-RTE-208: a REST list body has no limit on its elements.
-- SEC-BAP-275: the support channel settings list everybody's mail accounts.
+SEC-FIL-228 and SEC-CLI-237, on purpose: [Remaining-Work](Remaining-Work.md) gives the reason for each. The others, and the
+ordinary bugs, were fixed by 2027-01-01, but for one that is accepted.
 
 ## Web authentication and controls
 
