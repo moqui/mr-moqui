@@ -247,7 +247,8 @@ The other direction: an agent here delegates to a remote A2A 1.0 agent through a
   form with one answer field); the answer goes back to the same remote task. `TASK_STATE_AUTH_REQUIRED` pauses it
   AuthRequired with the remote's link (a `url` in its status data, as Moqui's approval link is, else the first URL of its
   text; https, or http only to an internal host of a private row, else no link is shown) with the link's host on a line
-  of its own, said to be the remote's, and Done or Cancel; Done reads the task again and follows it, Cancel cancels it.
+  of its own, said to be the remote's or, for another scheme, host or port than the row's, to lead to another site (both
+  hosts are named), and Done or Cancel; Done reads the task again and follows it, Cancel cancels it.
   The task waits for the origin it was approved for: when an admin moves the row meanwhile, Done sends nothing. A local
   run on the A2A surface that waits so is `TASK_STATE_AUTH_REQUIRED` with a `moqui.remoteLink` data part (the text, the
   `url`, the options Done and Cancel); the caller answers it with a message, and a stream ends there (it follows only

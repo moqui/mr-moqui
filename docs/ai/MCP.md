@@ -656,7 +656,7 @@ The code is `crates/moqui-llm/src/mcp/client.rs` (the client), `crates/moqui-llm
   all the pages) and kept for its `ttlMs` (else `tools-ttl-ms`, and at least 10 s) per server, address and credential; a server that fails is not asked again for a
   minute, and its tools alone are left out of the catalog (logged).
 - **MRTR**: an `input_required` with a URL elicitation pauses the local run AuthRequired with the server's link (https,
-  or http only to an internal host of a private row; its host on a line of its own) and Done or Cancel; Done goes on
+  or http only to an internal host of a private row; its host on a line of its own, and whether it is the server's own or another site's) and Done or Cancel; Done goes on
   only to the origin the call waits on (a row moved meanwhile sends nothing); Done retries the call with its `requestState` and the elicitation accepted (the server's own approval
   may still wait: the run waits again with the same link), Cancel ends it. Against a Moqui server this is its approval
   link: the remote's owner approves there, then Done here runs the call once.

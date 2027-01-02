@@ -928,8 +928,8 @@ fn a_remote_link_pauses_the_run_auth_required_and_done_reads_the_task_again() {
         asked[0]["text"]
             .as_str()
             .unwrap()
-            .contains("\nThe link is the remote's own, at idp.example.com:\nhttps://idp.example.com/login\n"),
-        "the link's host on its own line: {asked:?}"
+            .contains("), to idp.example.com:\nhttps://idp.example.com/login\nOpen it only if you trust that site"),
+        "the link's host on the line before it: {asked:?}"
     );
     assert!(
         a2a.seen()
@@ -1363,7 +1363,7 @@ fn an_auth_pause_on_the_a2a_surface_tells_the_caller_its_link_and_ends_the_strea
         parts[0]["text"]
             .as_str()
             .unwrap()
-            .contains("The link is the remote's own, at idp.example.com"),
+            .contains("The link leads to another site than the remote's"),
         "{wire}"
     );
     assert_eq!(parts[1]["data"]["type"], "moqui.remoteLink", "{wire}");

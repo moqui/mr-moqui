@@ -424,6 +424,7 @@ impl DelegateTool {
             } else {
                 AskUser::Link {
                     url: task.link(&self.1.address),
+                    origin: self.1.address.origin.clone(),
                     message: crate::prompt::one_line(&task.status_text, 600),
                 }
             };
@@ -720,7 +721,12 @@ pub(crate) enum AskUser {
     /// The remote asked a question (A2A input-required): the user's answer goes back to it.
     Question { text: String },
     /// The remote needs the user at a link (A2A auth-required, an MCP URL elicitation): Done or Cancel.
-    Link { url: Option<String>, message: String },
+    /// `origin` is the remote's own.
+    Link {
+        url: Option<String>,
+        origin: String,
+        message: String,
+    },
 }
 
 /// The user's answer to [`ask_user`]'s question.
@@ -752,18 +758,14 @@ pub(crate) fn ask_user(ctx: &mut TurnContext<'_>, remote_name: &str, ask: AskUse
                 said,
             )
         }
-        AskUser::Link { url, message } => {
+        AskUser::Link { url, origin, message } => {
             let what = if message.is_empty() {
                 "needs you to sign in or approve there.".to_string()
             } else {
                 message.clone()
             };
-            // the link's host on a line of its own, said to be the remote's, so the user sees where it goes
             let question = match &url {
-                Some(url) => format!(
-                    "{remote_name}: {what}\nThe link is the remote's own, at {}:\n{url}\nOpen it, then choose Done (or Cancel).",
-                    remote::link_host(url)
-                ),
+                Some(url) => format!("{remote_name}: {what}\n{}", link_said(url, &origin)),
                 None => format!("{remote_name}: {what}\nChoose Done when you have (or Cancel)."),
             };
             (
@@ -790,6 +792,20 @@ pub(crate) fn ask_user(ctx: &mut TurnContext<'_>, remote_name: &str, ask: AskUse
         }
         ToolOutcome::Failed(text) | ToolOutcome::Done(ToolResult { text, .. }) => Err(format!("{said} ({text})")),
     }
+}
+
+/// What the user is told of a remote's link, its host on the line before it so that they see where it goes: that it is the
+/// remote's own, or for one to another scheme, host or port than `origin` that it leads to another site.
+fn link_said(url: &str, origin: &str) -> String {
+    let host = remote::link_host(url);
+    if remote::origin_of(url).as_deref() == Some(origin) {
+        return format!("The link is the remote's own, at {host}:\n{url}\nOpen it, then choose Done (or Cancel).");
+    }
+    format!(
+        "The link leads to another site than the remote's ({}), to {host}:\n{url}\nOpen it only if you trust that site, \
+         then choose Done (or Cancel).",
+        remote::link_host(origin)
+    )
 }
 
 /// The user's answer to a remote's question, and the question marked answered: Cancel (by choice or as the text) is a

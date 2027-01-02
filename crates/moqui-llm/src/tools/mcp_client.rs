@@ -662,6 +662,7 @@ impl McpTool {
                     &format!("{} on the MCP server {}", self.remote_name, self.server.name),
                     AskUser::Link {
                         url: link,
+                        origin: self.server.address.origin.clone(),
                         message: crate::prompt::one_line(&message, 600),
                     },
                 ) {
