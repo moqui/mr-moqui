@@ -185,3 +185,59 @@ fn a_long_path_keeps_its_component_and_its_file() {
         "entity:mantle.order.OrderHeader"
     );
 }
+
+/// A page's text as an outline or a picture has it: the value under or beside a secret's label is taken out, and text about
+/// secrets keeps its words.
+#[test]
+fn a_secret_under_or_beside_its_label_is_taken_out_of_a_page() {
+    let read = |text: &str| without_secrets(text, &["badgeNo".to_string()]);
+    for (shown, wanted) in [
+        (
+            "* text \"Access token\"\n  * text \"ab12cd\"",
+            "* text \"Access token\"\n  * text \"[redacted]\"",
+        ),
+        ("Token\n\nab12cd\nCreated", "Token\n\n[redacted]\nCreated"),
+        ("badgeNo\n77", "badgeNo\n[redacted]"),
+        (
+            "[e5] row \"API key | ab12cd | 2026-12-01\" selected",
+            "[e5] row \"API key | [redacted] | 2026-12-01\" selected",
+        ),
+    ] {
+        assert_eq!(read(shown), wanted);
+        assert_eq!(read(wanted), wanted, "once");
+    }
+    for kept in [
+        "Change your password every 90 days\nIt has 12 characters",
+        "text \"Password\"\ntext \"Last changed 2026-12-01\"",
+        "[e1] row \"Name | Token | Created\" header\n[e2] row \"ab1 | none | 2026-12-01\"",
+        "Token economy\n2026",
+        "Order\nab12cd",
+    ] {
+        assert_eq!(read(kept), kept);
+    }
+}
+
+/// A shell's script and a file of environment settings lose what they assign to a secret's name, quoted or not; code loses
+/// what is in quotes.
+#[test]
+fn a_file_is_read_by_its_kind() {
+    for path in [
+        "bin/deploy.sh",
+        "run.PS1",
+        ".env",
+        "conf/.env.local",
+        "a/build.cmd",
+        "x.yml",
+    ] {
+        assert_eq!(
+            file_as_read(path, "+DB_PASSWORD=correct\n+PORT=80"),
+            "+DB_PASSWORD=[redacted]\n+PORT=80",
+            "{path}"
+        );
+    }
+    let code = "let token = read();\nlet password = \"correct\";";
+    assert_eq!(
+        file_as_read("src/main.rs", code),
+        "let token = read();\nlet password = [redacted];"
+    );
+}

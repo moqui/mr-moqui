@@ -168,40 +168,141 @@ pub(super) fn clean(text: &str, extra_keys: &[String]) -> String {
     hide_named(&usage::redact(&line, extra_keys), extra_keys, false)
 }
 
-/// `text` of several lines with its secrets taken out: token-shaped words, and on each line the values it names.
+/// `text` of several lines with its secrets taken out: token-shaped words, on each line the values it names, and the value
+/// after a label ([`Labels`]).
 pub(crate) fn without_secrets(text: &str, extra_keys: &[String]) -> String {
+    let mut labels = Labels::new(extra_keys);
     usage::redact(text, extra_keys)
         .split('\n')
-        .map(|line| hide_named(line, extra_keys, false))
+        .map(|line| labels.clean(line))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
+/// The most words of a label ([`Labels`]).
+const LABEL_WORDS: usize = 4;
+
+/// Finds, line by line, the secrets that a page shows under or beside their label with no colon between: a line, or a cell
+/// of a table's row, that is nothing but a secret's name, and the line or the cell after it where that is a single word
+/// with a digit in it. Within a sentence a name is no label, or ordinary text about passwords would lose words.
+pub(crate) struct Labels<'a> {
+    extra_keys: &'a [String],
+    /// The last line that says anything is a label.
+    named: bool,
+}
+
+impl<'a> Labels<'a> {
+    pub(crate) fn new(extra_keys: &'a [String]) -> Self {
+        Self {
+            extra_keys,
+            named: false,
+        }
+    }
+
+    /// The next `line` with the values it names or has after a label replaced.
+    pub(crate) fn clean(&mut self, line: &str) -> String {
+        let mut line = line.to_string();
+        // from the last, so that the places of those before it stay
+        for value in self.values_in(&line).into_iter().rev() {
+            line.replace_range(value, usage::REDACTED);
+        }
+        hide_named(&line, self.extra_keys, false)
+    }
+
+    /// Where the values of labels are in the next `line`, in bytes and in their order.
+    fn values_in(&mut self, line: &str) -> Vec<std::ops::Range<usize>> {
+        let said = said_in(line);
+        if said.is_empty() {
+            return Vec::new();
+        }
+        let mut named = std::mem::take(&mut self.named);
+        let (mut values, mut at) = (Vec::new(), said.start);
+        let mut cells = 0;
+        for cell in line[said].split('|') {
+            let text = cell.trim();
+            if named && is_value(text) {
+                let start = at + (cell.len() - cell.trim_start().len());
+                values.push(start..start + text.len());
+            }
+            named = self.is_label(text);
+            cells += 1;
+            at += cell.len() + 1;
+        }
+        // the label at the end of a row names nothing in the next one
+        self.named = named && cells == 1;
+        values
+    }
+
+    fn is_label(&self, text: &str) -> bool {
+        let text = text.trim_end_matches([':', '*', ' ']);
+        let plain = |ch: char| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_');
+        !text.is_empty()
+            && text.chars().all(plain)
+            && text.split_whitespace().count() <= LABEL_WORDS
+            && usage::secret_name(&text.split_whitespace().collect::<String>(), self.extra_keys)
+    }
+}
+
+fn is_value(text: &str) -> bool {
+    !text.contains(char::is_whitespace) && text.contains(|ch: char| ch.is_ascii_digit())
+}
+
+/// What a line says: all of it but the spaces around, or the text that a page's outline has in quotes for a text and a
+/// table's row (`* text "Token"`, `[e5] row "Token | abc1"`).
+fn said_in(line: &str) -> std::ops::Range<usize> {
+    let shown = line.trim();
+    let start = line.len() - line.trim_start().len();
+    let whole = start..start + shown.len();
+    let node = shown.strip_prefix("* ").unwrap_or(shown);
+    let quoted = if let Some(text) = node.strip_prefix("text \"") {
+        text.strip_suffix('"').map(|text| (text, 1))
+    } else {
+        let row = node
+            .strip_prefix('[')
+            .and_then(|rest| rest.split_once("] row \""))
+            .filter(|(reference, _)| !reference.contains(' '));
+        // its states come after the quotes
+        row.and_then(|(_, rest)| rest.rfind('"').map(|end| (&rest[..end], rest.len() - end)))
+    };
+    quoted.map_or(whole.clone(), |(text, after)| {
+        whole.end - after - text.len()..whole.end - after
+    })
+}
+
 /// What a file holds that is given to a model unasked (a change to review): `text` of the file `path` with its secrets taken
-/// out. Token-shaped words go in any file. What a line names as a secret goes in a file of settings; in another, as code and
-/// XML, where it is a text in quotes, as `token = read()` and `password: String` tell nothing and are what is reviewed.
+/// out. Token-shaped words go in any file. What a line names as a secret goes in a file of settings, and in a shell's script,
+/// which assigns without quotes; in another, as code and XML, where it is a text in quotes, as `token = read()` and
+/// `password: String` tell nothing and are what is reviewed.
 #[must_use]
 pub fn file_as_read(path: &str, text: &str) -> String {
     const SETTINGS: &[&str] = &[
+        "bash",
+        "bat",
         "cfg",
+        "cmd",
         "conf",
         "env",
         "ini",
         "json",
+        "ksh",
         "properties",
+        "ps1",
+        "sh",
         "toml",
         "txt",
         "yaml",
         "yml",
+        "zsh",
     ];
     let keys = moqui_core::context::ExecutionContext::with_current(|ec| {
         crate::facade(ec.factory()).conf().content_log.redact_keys.clone()
     })
     .unwrap_or_default();
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    let settings = name
-        .rsplit_once('.')
-        .is_none_or(|(_, extension)| SETTINGS.contains(&extension));
+    let settings = name.starts_with(".env")
+        || name
+            .rsplit_once('.')
+            .is_none_or(|(_, extension)| SETTINGS.contains(&extension));
     text.split('\n')
         .map(|line| hide_named(&usage::redact(line, &keys), &keys, !settings))
         .collect::<Vec<_>>()

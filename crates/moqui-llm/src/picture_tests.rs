@@ -36,6 +36,10 @@ fn the_spans_of_secrets_are_what_the_outline_redacts() {
     // a name over its value, and one whose value ends as the marker does
     assert_eq!(held("Access token:\n\nabc123\nCreated"), ["abc123"]);
     assert_eq!(held("token=d]").len(), 1);
+    // a label with no colon, its value under it or in the next cell of its row
+    assert_eq!(held("API key\nab12cd\nCreated\n2026-12-01"), ["ab12cd"]);
+    assert_eq!(held("\u{1f600}\nToken | ab12cd | 7"), ["ab12cd"]);
+    assert_eq!(held("Token\nCreated\nPassword\nnot set yet"), [""; 0]);
     for covered in [
         "password=[redacted] and on",
         "Access token:\n[redacted]\nCreated",

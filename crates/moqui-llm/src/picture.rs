@@ -98,16 +98,18 @@ pub fn as_read(text: &str, redact_keys: &[String]) -> String {
 
 /// The parts of a page's text that hold a secret, by the one rule for what a page shows (`without_secrets`, which the
 /// outline of a page goes through): from and to, in UTF-16 units as the page counts. None exactly when the rule changes
-/// nothing in the text, and also where a line ends with a secret's name and the next has its value (`Token:` over it).
+/// nothing in the text, and also where a line ends with a secret's name and a colon and the next has its value, whatever that
+/// is (`Token:` over it).
 #[must_use]
 pub fn secret_spans(text: &str, redact_keys: &[String]) -> Vec<(usize, usize)> {
     let clean = |line: &str| as_read(line, redact_keys);
     let units = |text: &str| text.encode_utf16().count();
     let mut spans = Vec::new();
     let (mut at, mut named) = (0, false);
+    let mut labels = crate::tools::title::Labels::new(redact_keys);
     for line in text.split('\n') {
         let length = units(line);
-        let cleaned = clean(line);
+        let cleaned = labels.clean(&crate::usage::redact(line, redact_keys));
         if cleaned != line {
             // from the first character that the rule changes to the last
             let ahead = |(one, other): &(char, char)| one == other;
