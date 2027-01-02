@@ -507,6 +507,69 @@
                 if (moqui.isString(value) && /^-?\d{1,3}\.\d{3}$/.test(value)) data.set(field.name, value + "0");
             });
         },
+        // Whether a number input would lose a comma of what is typed or pasted into it (a beforeinput event): a browser whose numbers have
+        // a decimal point drops it without a word, so 1,5 becomes 15. Not where the user's numbers, or the browser's, have a decimal comma.
+        losesComma: (event, language = root.navigator && root.navigator.language) => {
+            const field = event.target;
+            if (moqui.decimalSeparator !== "." || !field || field.tagName !== "INPUT" || field.type !== "number") return false;
+            const text = event.data || (event.dataTransfer && event.dataTransfer.getData("text/plain")) || "";
+            return text.includes(",") && new Intl.NumberFormat(language || "en").format(0.5).includes(".");
+        },
+        // After a refused comma a number input is invalid and its form does not go, since what is typed on makes 15 of 1,5: until a point is
+        // typed, what came after the comma is deleted, or the field is emptied, typed over or set. An arrow's step changes nothing in that.
+        // `words` gives what to say; `tell` shows it. moqui-html.js has the same.
+        // Returns what finds such a field of a form, and shows it there, for a form that a script sends.
+        holdCommas: (doc, loses, words, tell) => {
+            const isHidden = (field) => root.getComputedStyle(field).getPropertyValue("--m-when").trim() === "none";
+            // by field: its text where the comma was refused, and as it was last seen
+            const held = new Map();
+            const free = (field) => { held.delete(field); field.setCustomValidity(""); };
+            // an empty field can go, and so can one the user cannot correct: disabled, or hidden by its visible-when. That one is invalid
+            // again when it can be corrected
+            const mark = (field) => field.setCustomValidity(field.value && field.willValidate && !isHidden(field) ? words() : "");
+            const look = () => held.forEach((text, field) => { if (!field.isConnected || field.value !== text.now) free(field); else mark(field); });
+            const hold = (field) => { if (!held.has(field)) held.set(field, { at: field.value, now: field.value }); mark(field); };
+            // whether one text is the other with letters taken out of it
+            const isOf = (part, whole) => {
+                let at = 0;
+                for (const letter of whole) if (letter === part[at]) at++;
+                return at === part.length;
+            };
+            const nameOf = (field) => field.getAttribute("aria-label") || (field.labels && field.labels[0] && field.labels[0].textContent.trim()) || field.name;
+            doc.addEventListener("beforeinput", (event) => {
+                if (!loses(event)) return;
+                const field = event.target;
+                // an input method's text cannot be refused, and comes again with each key
+                if (event.cancelable) event.preventDefault();
+                else if (held.has(field)) return;
+                // a pasted text is refused whole, so there is nothing of it in an empty field
+                if (field.value || !/Paste|Drop/.test(event.inputType)) hold(field);
+                tell(words());
+            }, true);
+            doc.addEventListener("input", (event) => {
+                const field = event.target;
+                const text = held.get(field);
+                if (!text) return;
+                const data = event.data || "";
+                // all of it typed or pasted over
+                const isAnew = !!text.now && field.value === data && !/Composition/.test(event.inputType);
+                text.now = field.value;
+                if (!data.includes(",") && (data.includes(".") || isAnew || isOf(field.value, text.at))) free(field); else mark(field);
+            }, true);
+            // before the browser validates the form for a button or Enter, and after a choice hid or disabled a field
+            ["click", "keydown"].forEach((type) => doc.addEventListener(type, look, true));
+            doc.addEventListener("change", () => setTimeout(look), true);
+            // the browser cannot show its words at a field in a closed part of the page
+            doc.addEventListener("invalid", (event) => {
+                if (held.has(event.target) && !event.target.getClientRects().length) tell(nameOf(event.target) + ": " + words());
+            }, true);
+            return (form) => {
+                look();
+                const field = Array.from(held.keys()).find((one) => one.form === form && one.validity.customError);
+                if (field) field.reportValidity();
+                return !!field;
+            };
+        },
         // A value as a request sends it: a number (not a text) of a script or of a screen's data written as sendNumbers writes one.
         sentNumber: (value) => (moqui.decimalSeparator !== "." && typeof value === "number" && /^-?\d{1,3}\.\d{3}$/.test(String(value)) ? value + "0" : value),
         // The separators the server writes and reads numbers with (MoquiL10n.js), which are not the browser's own in every locale:
@@ -1860,6 +1923,10 @@
         }
     });
 
+    // such a comma is refused, and the user told, on every page with a number input. moqui-html.js does the same
+    if (root.document && root.addEventListener) moqui.holdsComma = moqui.holdCommas(root.document, moqui.losesComma,
+        () => moqui.t("Write the number without a comma, and with a point before its decimals, as in 1.5"),
+        (message) => { if (moqui.notifyMessages) moqui.notifyMessages([{ type: "warning", message }]); });
     if (root.document && root.addEventListener && root.crypto) {
         moqui.sound = moqui.soundOf(root.BroadcastChannel ? new root.BroadcastChannel(moqui.scopedKey("moqui.sound")) : null);
         root.document.addEventListener("play", (event) => { if (event.target.dataset && event.target.dataset.sound) moqui.sound.watch(event.target); }, true);

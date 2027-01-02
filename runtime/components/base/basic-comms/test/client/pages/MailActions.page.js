@@ -441,3 +441,21 @@ test("Compose posts what waits for its timed save as the page goes, one draft wi
         el.remove();
     }
 });
+
+test("the Outbox is not said to be empty over the mail that waits in the app", async () => {
+    moqui.request = async () => ({ ok: true, status: 200, json: { accountList: [], mailboxList: [], searchList: [], me: {}, totals: {}, prefs: {}, threadList: [], storeList: ["email"] } });
+    const { app, el, screen: mail } = mountMailScreen("Mail", { view: "outbox" }, []);
+    const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 0)); await Vue.nextTick(); };
+    try {
+        await settle();
+        await settle();
+        assert.ok(el.textContent.includes("The Outbox is empty"));
+        mail.outbox = [{ id: "m1", kind: "mail-send", state: "queued", attempts: 0, error: null, createdMs: 2, payload: { clientRef: "m1", fields: { subject: "Quarterly report", toJson: "[]" }, files: [] } }];
+        await settle();
+        assert.ok(el.querySelector(".m-inbox-outbox-item").textContent.includes("Quarterly report"));
+        assert.ok(!el.textContent.includes("The Outbox is empty"));
+    } finally {
+        app.unmount();
+        el.remove();
+    }
+});

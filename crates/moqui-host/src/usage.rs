@@ -826,19 +826,20 @@ fixtures, else deployment, where no fixture user signs in and a spec takes an ac
 (--param java=URL) and on the run's server and fail where the answers differ, after the masks and
 the reviewed differences of the component's test/compare/rules.json (docs/dev/JS-Test-Client.md).
 
-  moqui test-client framework
   moqui test-client framework --serve
+  moqui test-client framework --server https://localhost:8443
   moqui test-client framework --proofs --serve
   moqui test-client framework --proofs --server https://test.example.com --param user=auditor
   moqui test-client framework --compare --serve --param java=http://localhost:8080
-  moqui test-client framework --spec SecurityAuthn --param user=john.doe
+  moqui test-client framework --serve --spec SecurityAuthn --param user=john.doe
   moqui test-client runtime/components/addon/my-site/test/client --server https://test.example.com
   moqui test-client --server http://localhost:8081 --wait 120 --junit build/test-results
   moqui test-client mr-marble --serve --spec FindScreens --param screen=Survey/FindSurvey --headed
   moqui test-client mr-marble --serve --spec FindScreens --param phase=before --video --out /tmp/run
 
 Options:
-  --server URL                    The server, https://localhost:8443 by default, or MOQUI_TEST_SERVER.
+  --server URL                    The server that runs, such as https://localhost:8443, or MOQUI_TEST_SERVER.
+                                  This, --serve or --offline is needed, as the specs write to the server.
                                   Plain http is only for this machine unless --allow-http.
   --serve                         Start each suite's declared server, as above, instead of --server.
                                   Its SSH listener, when it has one, is where ssh.connect goes.

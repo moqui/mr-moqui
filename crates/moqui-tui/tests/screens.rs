@@ -19,11 +19,12 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use moqui_tui::render_text;
 use moqui_tui::{
-    gallery_link, AdminSetup, Agent, AppView, FakeLink, Key, KeyPress, MenuItem, Role, ScreenLink, ScreenModel,
-    Session, ShellInfo, Target, Theme, TransitionOutcome, GALLERY_DETAIL_PATH, GALLERY_LIST_PATH,
+    gallery_link, AdminSetup, Agent, AppView, FakeLink, Key, KeyPress, MenuItem, Mouse, MouseKind, Role, ScreenLink,
+    ScreenModel, Session, ShellInfo, Target, Theme, TransitionOutcome, GALLERY_DETAIL_PATH, GALLERY_LIST_PATH,
 };
 use revue::layout::Rect;
 use revue::render::{Buffer, Modifier};
@@ -248,6 +249,99 @@ fn an_open_dialog_and_a_validation_mark_are_on_the_frame() {
     press(&mut view, Key::Escape);
     assert!(view.session().dialogs_open().is_empty());
     assert_eq!(view.session().focus_id(), "New");
+}
+
+/// A dialog with more rows than there is room for shows the one in focus, PgUp and PgDn and the wheel scroll it, and its frame
+/// says there is more. The screen behind it stays where it was.
+#[test]
+fn a_dialog_higher_than_the_screen_scrolls_with_its_focus_by_page_and_by_the_wheel() {
+    let fields: Vec<String> = (1..=30)
+        .map(|n| {
+            format!(
+                r#"{{ "t": "field", "id": "F.f{n:02}", "name": "f{n:02}", "title": "Field {n:02}", "w": {{ "kind": "textLine", "value": "" }} }}"#
+            )
+        })
+        .collect();
+    let json = format!(
+        r#"{{ "v": 1, "screen": {{ "path": "/long", "title": "Long" }}, "c": [
+          {{ "t": "dialog", "id": "D", "title": "Many", "button": "Many", "c": [
+            {{ "t": "form", "id": "F", "name": "F", "transitionUrl": "/save", "c": [{}] }} ] }},
+          {{ "t": "dialog", "id": "T", "title": "Terms", "button": "Terms", "c": [
+            {{ "t": "text", "id": "terms", "text": {} }} ] }} ] }}"#,
+        fields.join(","),
+        serde_json::to_string(&(1..=40).map(|n| format!("term {n:02}")).collect::<Vec<_>>().join("\n")).unwrap()
+    );
+    let link = FakeLink::from_json(&[json.as_str()]).unwrap();
+    let mut view = view_of(ScreenModel::from_json(&json).unwrap(), link);
+    view.screen_text(80, 24);
+    press(&mut view, Key::Enter);
+    let text = view.screen_text(80, 24);
+    assert!(text.contains("Field 01  :") && !text.contains("Field 30  :"), "{text}");
+    assert!(text.contains("▼") && !text.contains("▲"), "{text}");
+    for _ in 0..29 {
+        press(&mut view, Key::Tab);
+    }
+    assert_eq!(view.session().focus_id(), "F.f30");
+    let text = view.screen_text(80, 24);
+    assert!(text.contains("Field 30  :") && !text.contains("Field 01  :"), "{text}");
+    assert!(text.contains("▲") && !text.contains("▼"), "{text}");
+    // the wheel, then a key brings the focus back into view
+    let wheel = Mouse::at(MouseKind::WheelUp, 30, 10);
+    for _ in 0..20 {
+        view.on_mouse(&wheel, Instant::now());
+        view.screen_text(80, 24);
+    }
+    let text = view.screen_text(80, 24);
+    assert!(text.contains("Field 01  :") && !text.contains("Field 30  :"), "{text}");
+    press(&mut view, Key::End);
+    assert!(view.screen_text(80, 24).contains("Field 30  :"));
+    press(&mut view, Key::Escape);
+
+    // a text with nothing to focus scrolls by page
+    assert!(view.session_mut().focus_key("T"));
+    press(&mut view, Key::Enter);
+    let text = view.screen_text(80, 24);
+    assert!(text.contains("term 01") && !text.contains("term 40"), "{text}");
+    for _ in 0..3 {
+        press(&mut view, Key::PageDown);
+        view.screen_text(80, 24);
+    }
+    let text = view.screen_text(80, 24);
+    assert!(text.contains("term 40") && !text.contains("term 01"), "{text}");
+    press(&mut view, Key::PageUp);
+    let text = view.screen_text(80, 24);
+    assert!(text.contains("term 20") && !text.contains("term 40"), "{text}");
+    // opened again it starts at its top
+    press(&mut view, Key::Escape);
+    view.screen_text(80, 24);
+    assert!(view.session_mut().focus_key("T"));
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(80, 24).contains("term 01"));
+}
+
+/// A dialog that closes leaves the focus at what opened it, in the dialog under it as on the screen.
+#[test]
+fn a_closed_dialog_leaves_the_focus_at_what_opened_it() {
+    let json = r#"{ "v": 1, "screen": { "path": "/nest", "title": "Nest" }, "c": [
+      { "t": "link", "id": "first", "text": "First", "url": "/first" },
+      { "t": "dialog", "id": "Outer", "title": "Outer", "button": "Outer", "c": [
+        { "t": "link", "id": "inFirst", "text": "In first", "url": "/second" },
+        { "t": "dialog", "id": "Inner", "title": "Inner", "button": "Inner", "c": [
+          { "t": "link", "id": "deep", "text": "Deep", "url": "/third" } ] } ] } ] }"#;
+    let link = FakeLink::from_json(&[json]).unwrap();
+    let mut view = view_of(ScreenModel::from_json(json).unwrap(), link);
+    for round in 0..2 {
+        assert!(view.session_mut().focus_key("Outer"));
+        press(&mut view, Key::Enter);
+        assert_eq!(view.session().focus_id(), "inFirst", "{round}");
+        assert!(view.session_mut().focus_key("Inner"));
+        press(&mut view, Key::Enter);
+        assert_eq!(view.session().focus_id(), "deep");
+        press(&mut view, Key::Escape);
+        assert_eq!(view.session().focus_id(), "Inner");
+        press(&mut view, Key::Escape);
+        assert_eq!(view.session().focus_id(), "Outer");
+    }
 }
 
 fn menu() -> Vec<MenuItem> {

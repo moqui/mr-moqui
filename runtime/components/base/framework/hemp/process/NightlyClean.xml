@@ -25,6 +25,7 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="implements" artifact="service:org.moqui.resource.ResourceServices.gc#ContentBlobs"/>
     <link type="implements" artifact="service:org.moqui.git.GitServices.gc#GitRepositories"/>
     <link type="implements" artifact="service:org.moqui.mail.EmailClientServices.clean#MailChanges"/>
+    <link type="implements" artifact="service:org.moqui.mail.EmailServices.clean#UnsentNotices"/>
     <link type="implements" artifact="service:org.moqui.chat.ChatServices.clean#ChatRetention"/>
     <link type="implements" artifact="service:org.moqui.agent.AgentAdminServices.clean#AgentData"/>
     <link type="implements" artifact="service:org.moqui.resource.TrashServices.purge#Trash"/>

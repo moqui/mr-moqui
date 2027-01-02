@@ -1278,7 +1278,7 @@ empty, and a send needs a request.
 | `declineSession()` | Sends this response no session: no session or visitor cookie and no session token ([Attack-Surface](../security/Attack-Surface-Web.md#pages-without-a-session)) |
 | `noteAuthFailure()` | This request tried a credential that was not valid, one the script checks itself (a wrong client secret): the web protection counts it toward the client address's `auth-failure` ban, as a wrong password ([Attack-Surface](../security/Attack-Surface-Web.md)). Nothing outside a request |
 | `getPageMessages()` | The messages, errors and validation errors for the page, the saved ones first: each `{message, typeString}`, a validation error also with `field` and `form` |
-| `savedMessages`, `savedErrors`, `savedValidationErrors` | What the response before this one saved for the page, a transition's refusals in words, without their codes |
+| `savedMessages`, `savedErrors`, `savedValidationErrors` | What the response before this one saved for the page, a transition's refusals in words, without their codes. One that names a field (`CODE[field]: words`) is a validation error of the field |
 | `errorParameters` | The parameters of the submit that led here with an error, or null. A `form-single` shows them again by itself, only for the same record: what the form sends and nobody types (`hidden`, `display`) must be what the submit had. A script that reads them compares the record as well as `moquiFormName` |
 | `getFieldValidationErrors(fieldName)` | The validation errors of one field, of the submit that led here and of this request |
 | `saveScreenLastInfo(path)` | Remembers the current screen path, or the one given, so a login can go back to it |
@@ -1415,7 +1415,7 @@ A notification to users, by topic. Each setter returns the builder.
 | `type(type)` | `info`, `success`, `warning` or `danger` |
 | `showAlert(flag)`, `alertNoAutoHide(flag)` | Whether the client shows an alert, and one that stays |
 | `persistOnSend(flag)` | Whether the send saves the notification |
-| `emailTemplateId(id)`, `emailMessageSave(flag)` | An email of the notification, and whether the email is saved |
+| `emailTemplateId(id)`, `emailMessageSave(flag)` | An email of the notification, and whether the email is saved; one that is not and could not be sent is kept without its subject and text |
 | `reason(reason)`, `reasonEnumId(enumId)` | A `NotificationReason` enumeration id, or the short name of a seeded one (`mention`, `assignment`, `approval`, `dateAlert`, `reminder`, `comment`, `system`) |
 | `record(entityName, recordId)`, `recordEntityName(name)`, `recordId(id)` | The record the notification is about |
 | `actorUserId(userId)` | Who did what the notification tells of; the current user when not set |

@@ -857,7 +857,8 @@
                 format: maskFormat(format), ...requiredAttrs(n, check), ":rules": at(n, "rules") ? "[" + at(n, "rules") + "]" : null,
                 "auto-year": at(n, "auto-year") || "true", ":minute-step": at(n, "minute-stepping") || "5", form: owner(), tooltip: tip(n)
             }, bindOnly(name, value))) + "></m-date-time>");
-            // a date and time is another text in another time zone; a date or a time alone is the same for all, when it is whole
+            // a date and time is another text in another time zone; a date or a time alone is sent as its text, when it is whole. (What
+            // a time stamp shows as at first may be another day east of UTC: sri.getFieldValueString.)
             together(n, (/^(date|time)$/.test(at(n, "type")) ? "date " : "instant ") + maskFormat(format));
         };
 
@@ -1545,7 +1546,7 @@
         };
         const visibleStyle = (when) => {
             const holds = whenExpr(when);
-            return holds ? "{display:(" + holds + "?'':'none')}" : null;
+            return holds ? "(" + holds + "?{}:{display:'none','--m-when':'none'})" : null;
         };
 
         const formOpen = (n, formAttrs) => {

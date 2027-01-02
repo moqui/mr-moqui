@@ -1167,12 +1167,12 @@ else an installed one). It opens no database, binds no port and writes only its 
 so it runs beside the server in
 the same runtime directory. Arguments go to moqui test-client; the moq options below are read first
 and any other option is passed on:
-  ./moq test-client framework
-  ./moq test-client framework -p 8081          the server at https://localhost:8081
-  ./moq test-client framework --spec SecurityAuthn --param user=john.doe
+  ./moq test-client framework -p 8443          the server at https://localhost:8443
+  ./moq test-client framework -p 8443 --spec SecurityAuthn --param user=john.doe
   ./moq test-client --server https://test.example.com --insecure
   ./moq test-client framework --serve          start the server its test/client/suite.js declares
                                                (a child moqui test --serve), run, then stop it
+  ./moq test-client webroot --offline          the specs that need no server
   ./moq test-client mr-marble --serve --spec FindScreens --param screen=Order/FindOrder --headed
 --acceptance runs the acceptance client specs (test/acceptance/client/) instead, only when asked
 (./moq accept). --proofs runs the security proofs (test/proofs/) instead and writes proofs.json and
@@ -1181,8 +1181,10 @@ proofs.md, the results by requirement; against a server it did not start the pro
   ./moq test-client framework --proofs --serve
   ./moq test-client framework --proofs --server https://test.example.com --param user=auditor
 
+The specs write to the server, so the run names it: -p, --server (or MOQUI_TEST_SERVER) or --serve.
+
 Options: --lite, --debug, --release, --enterprise, --nobuild, and
-  -p, --port N  The server at https://localhost:N (--server); the default is https://localhost:8443
+  -p, --port N  The server at https://localhost:N (--server)
   --            End of moq options; everything after it goes to moqui test-client
 EOF
 }

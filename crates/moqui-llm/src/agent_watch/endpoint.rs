@@ -488,23 +488,54 @@ pub(crate) fn say_paused(factory: &ExecutionContextFactory, paused: &Paused) {
         paused.endpoint_id,
         paused.failures
     );
-    let answer = paused
-        .status
-        .map(|status| format!(" (it answered {status})"))
-        .unwrap_or_default();
-    let message = json!({"kind": "wake", "wakeEndpointId": paused.endpoint_id,
-        "detail": format!("Nothing is sent any more to the address where your agent of another program is woken, as that failed{answer}. \
-            An administrator turns it on again (System, LLM and Agents, Triggers, Wake Endpoints). What the agent watches is watched on \
-            until that runs out, and the agent is woken for what came meanwhile once it is on again, within {ENDED_UNTOLD_DAYS} days.")});
-    quietly(|| {
-        crate::trigger::inbox(
-            factory,
-            std::slice::from_ref(&paused.user_id),
-            // a user without the agent screens reads this alone
-            "Your agent is not woken for changes any more, as the address it is woken at failed. An administrator can turn that on again.",
-            &message,
-        );
-    });
+    let locale = factory
+        .entity()
+        .and_then(|facade| crate::constitution::snapshot::user_locale(&facade, &paused.user_id));
+    let say = |text: &str, with: &[(&str, &str)]| worded(text, locale.as_deref(), with);
+    let failed = match paused.status {
+        Some(status) => say(
+            "Nothing is sent any more to the address where your agent of another program is woken, as that failed (it answered \
+             ${status}).",
+            &[("status", &status.to_string())],
+        ),
+        None => say(
+            "Nothing is sent any more to the address where your agent of another program is woken, as that failed.",
+            &[],
+        ),
+    };
+    let detail = [
+        failed,
+        say(
+            "An administrator turns it on again (System, LLM and Agents, Triggers, Wake Endpoints).",
+            &[],
+        ),
+        say(
+            "What the agent watches is watched on until that runs out, and the agent is woken for what came meanwhile once it is on \
+             again, within ${days} days.",
+            &[("days", &ENDED_UNTOLD_DAYS.to_string())],
+        ),
+    ]
+    .join(" ");
+    let message = json!({"kind": "wake", "wakeEndpointId": paused.endpoint_id, "detail": detail});
+    // a user without the agent screens reads this alone
+    let title = say(
+        "Your agent is not woken for changes any more, as the address it is woken at failed. An administrator can turn that on again.",
+        &[],
+    );
+    quietly(|| crate::trigger::inbox(factory, std::slice::from_ref(&paused.user_id), &title, &message));
+}
+
+/// `text` in `locale`, else in the user's own, with its `${name}`s filled in.
+fn worded(text: &str, locale: Option<&str>, with: &[(&str, &str)]) -> String {
+    let said = match locale {
+        Some(locale) => moqui_core::l10n::localize_in(text, locale),
+        None => moqui_core::l10n::localize(text),
+    };
+    let mut said = said.unwrap_or_else(|_| text.to_string());
+    for (name, value) in with {
+        said = said.replace(&format!("${{{name}}}"), value);
+    }
+    said
 }
 
 // ---- the services of an administrator ----
@@ -517,8 +548,13 @@ fn param(parameters: &Parameters, key: &str) -> Option<String> {
     Some(to_plain_string(value).trim().to_string()).filter(|text| !text.is_empty())
 }
 
-fn refuse(text: impl Into<String>) -> Out {
-    let text = text.into();
+/// Refuse in the administrator's language.
+fn refuse(text: &str) -> Out {
+    refuse_with(text, &[])
+}
+
+fn refuse_with(text: &str, with: &[(&str, &str)]) -> Out {
+    let text = worded(text, None, with);
     ExecutionContext::with_current(|ctx| ctx.message().add_error(text));
     Ok(BTreeMap::new())
 }
@@ -760,7 +796,7 @@ fn store_wake_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let existing = match given("wakeEndpointId") {
         None => None,
         Some(id) => match locked(facade, &id)? {
-            None => return refuse(format!("there is no wake endpoint {id}")),
+            None => return refuse_with("there is no wake endpoint ${id}", &[("id", &id)]),
             row => row,
         },
     };
@@ -814,10 +850,10 @@ fn store_wake_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return refuse("url is required");
     };
     if url.len() > URL_MAX {
-        return refuse(format!("url is longer than {URL_MAX} characters"));
+        return refuse_with("url is longer than ${max} characters", &[("max", &URL_MAX.to_string())]);
     }
     if let Err(error) = push::check_url(&factory, &url) {
-        return refuse(format!("url: {}", error.message));
+        return refuse_with("url: ${why}", &[("why", &worded(&error.message, None, &[]))]);
     }
     let disabled = text_of(&row, "disabled").unwrap_or_else(|| "N".to_string());
     if disabled != "Y" && disabled != "N" {
@@ -829,9 +865,10 @@ fn store_wake_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out {
         .as_ref()
         .is_some_and(|token| token.len() > TOKEN_MAX || !token.bytes().all(|byte| byte.is_ascii_graphic()))
     {
-        return refuse(format!(
-            "the token is at most {TOKEN_MAX} letters, digits and signs, with no space"
-        ));
+        return refuse_with(
+            "the token is at most ${max} letters, digits and signs, with no space",
+            &[("max", &TOKEN_MAX.to_string())],
+        );
     }
     if disabled == "N" && !may_watch(&factory, facade, &user_id, &caller)? {
         return refuse(
@@ -884,7 +921,7 @@ fn delete_wake_endpoint(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let endpoint_id = param(parameters, "wakeEndpointId").unwrap_or_default();
     let Some(row) = locked(facade, &endpoint_id)? else {
-        return refuse(format!("there is no wake endpoint {endpoint_id}"));
+        return refuse_with("there is no wake endpoint ${id}", &[("id", &endpoint_id)]);
     };
     let waiting = config_ids(facade, "wakeEndpointId", &endpoint_id)?;
     push::fail_waiting(facade, waiting, "the wake endpoint was deleted")?;

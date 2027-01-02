@@ -1208,6 +1208,64 @@ fn links_follow_the_listeners_while_https_enabled_is_not_set() {
     assert_eq!(enabled.factory().webapp_root_url("webroot"), "https://erp.example");
 }
 
+/// The listeners of a server started on ports of the kernel's choosing.
+struct BoundTo(&'static [(&'static str, &'static str)]);
+
+impl crate::listeners::ListenerControl for BoundTo {
+    fn listeners(&self) -> Vec<crate::listeners::ListenerInfo> {
+        let row = |(name, address): &(&str, &str)| crate::listeners::ListenerInfo {
+            name: (*name).to_string(),
+            state: crate::startup::State::On((*address).to_string()),
+            since: None,
+            cause: None,
+            address: Some((*address).to_string()),
+            live: true,
+            pending: None,
+            last_error: None,
+            connections: None,
+            dependents: Vec::new(),
+            selectors: Vec::new(),
+        };
+        self.0.iter().map(row).collect()
+    }
+
+    fn reconcile(
+        &self,
+        _request: crate::listeners::ReconcileRequest,
+        _wait: std::time::Duration,
+    ) -> Result<Vec<crate::listeners::Outcome>, String> {
+        Ok(Vec::new())
+    }
+
+    fn reconcile_later(&self, _request: crate::listeners::ReconcileRequest, _delay: std::time::Duration) {}
+
+    fn check_port(&self, _name: &str, _host: Option<&str>, _port: u16) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A server on port 0 is on a port of the kernel's choosing: the redirect to https and the links name that port.
+#[test]
+fn a_port_of_0_in_a_link_is_the_one_the_listener_is_bound_to() {
+    let context = ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><webapp-list><webapp name="webroot" http-host="erp.example" http-port="0" https-enabled="true"
+            https-port="0" http-listen-enabled="true" https-listen-enabled="true" https-listen-port="0"/></webapp-list></moqui-conf>"#,
+    );
+    let factory = context.factory();
+    let bound = BoundTo(&[("HTTP", "0.0.0.0:41080"), ("HTTPS", "[::]:41443")]);
+    crate::listeners::install(factory, std::sync::Arc::new(bound));
+    assert_eq!(
+        factory.webapp_https("webroot"),
+        Some((String::new(), "41443".to_string())),
+        "the redirect's"
+    );
+    assert_eq!(factory.webapp_root_url("webroot"), "https://erp.example:41443");
+    assert_eq!(
+        factory.webapp_root_url_for("webroot", Some(false)),
+        "http://erp.example:41080"
+    );
+}
+
 /// A full URL made in a request to a host a `root-screen` names keeps the request's host, with the conf's scheme and
 /// port (plans/archive/Edge-Node2.md §4.2); any other host, an odd host, a host whose root refuses the framework's routes and a
 /// link made outside a request keep the conf's.

@@ -15,6 +15,8 @@
 //! What draws over the canvas: dialogs and the find dialog (90% wide, full screen at xs), the drop-down list under its
 //! field, the date picker, the confirmation, the help, the info box and the login.
 
+use std::collections::BTreeMap;
+
 use revue::layout::Rect;
 
 use crate::keys::{Action, KeyScheme, ACTIONS};
@@ -22,13 +24,76 @@ use crate::layout::{display_width, layout_nodes, truncate_width, Breakpoints, Wi
 use crate::model::{walk, Node};
 use crate::session::{Columns, Editor, Menu, Overlay, PromptThen, Session};
 use crate::state::ConfirmKind;
-use crate::theme::Role;
+use crate::theme::{Glyph, Role};
 
-use super::draw::draw_piece;
+use super::draw::{draw_piece, follow_focus};
 use super::paint::{Look, Painter, Target};
 
-pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, canvas: Rect, class: WidthClass) {
+/// How far the open dialogs are scrolled, kept from frame to frame.
+#[derive(Debug, Default)]
+pub struct Scrolls {
+    /// The first row shown of each.
+    tops: BTreeMap<String, usize>,
+    /// The one on top, which has the focus.
+    front: String,
+    /// The rows it shows at once.
+    rows: usize,
+    /// It stays where the wheel or a page key took it; else it follows the focus.
+    pub is_free: bool,
+}
+
+impl Scrolls {
+    /// Move the dialog on top by so many rows, as far as it goes. False when none is open.
+    pub fn scroll(&mut self, rows: isize) -> bool {
+        let Some(top) = self.tops.get_mut(&self.front) else {
+            return false;
+        };
+        *top = top.saturating_add_signed(rows);
+        true
+    }
+
+    /// Move it by so many pages, each with a row of the one before.
+    pub fn page(&mut self, pages: isize) -> bool {
+        let rows = isize::try_from(self.rows.saturating_sub(1).max(1)).unwrap_or(1);
+        self.scroll(pages * rows)
+    }
+}
+
+/// What a dialog is known by in [`Scrolls`]; None for an overlay that is no dialog.
+fn dialog_key(overlay: &Overlay) -> Option<String> {
+    match overlay {
+        Overlay::Dialog(id) => Some(id.clone()),
+        Overlay::Find(list) => Some(format!("{list}~find")),
+        Overlay::Row(list, row) => Some(format!("{list}~row{row}")),
+        _ => None,
+    }
+}
+
+/// Where the dialogs are drawn.
+struct Place<'a> {
+    breakpoints: &'a Breakpoints,
+    canvas: Rect,
+    class: WidthClass,
+}
+
+pub fn draw(
+    paint: &mut Painter,
+    session: &Session,
+    breakpoints: &Breakpoints,
+    canvas: Rect,
+    class: WidthClass,
+    scrolls: &mut Scrolls,
+) {
+    let place = &Place {
+        breakpoints,
+        canvas,
+        class,
+    };
+    let open: Vec<String> = session.overlays().iter().filter_map(dialog_key).collect();
+    scrolls.tops.retain(|key, _| open.contains(key));
+    scrolls.front = open.last().cloned().unwrap_or_default();
     for overlay in session.overlays() {
+        let key = dialog_key(overlay).unwrap_or_default();
         match overlay {
             Overlay::Dialog(id) => {
                 let title = session.index().dialogs.get(id).cloned().unwrap_or_default();
@@ -41,7 +106,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                             tone: String::new(),
                         });
                     }
-                    body_box(paint, session, breakpoints, canvas, class, &title, &nodes);
+                    body_box(paint, session, place, (&mut *scrolls, &key), &title, &nodes);
                 }
             }
             Overlay::Row(list, row) => {
@@ -57,7 +122,7 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                     false => "Enter edits a value",
                 };
                 let title = format!("Row {} · {keys} · Esc closes", row + 1);
-                body_box(paint, session, breakpoints, canvas, class, &title, &nodes);
+                body_box(paint, session, place, (&mut *scrolls, &key), &title, &nodes);
             }
             Overlay::Menu(menu) => menu_box(paint, menu, canvas),
             Overlay::Palette(_) => palette(paint, session, canvas),
@@ -163,11 +228,10 @@ pub fn draw(paint: &mut Painter, session: &Session, breakpoints: &Breakpoints, c
                     body_box(
                         paint,
                         session,
-                        breakpoints,
-                        canvas,
-                        class,
+                        place,
+                        (&mut *scrolls, &key),
                         "Find",
-                        &found.header_fields.clone(),
+                        &found.header_fields,
                     );
                 }
             }
@@ -382,22 +446,23 @@ fn dialog_nodes(session: &Session, id: &str) -> Option<Vec<Node>> {
     found
 }
 
-/// A dialog's body, laid out at its own width and drawn in a box over the canvas.
+/// A dialog's body, laid out at its own width and drawn in a box over the canvas. One with more rows than there is room for
+/// is scrolled, and its frame has `▲` and `▼` where there is more.
 fn body_box(
     paint: &mut Painter,
     session: &Session,
-    breakpoints: &Breakpoints,
-    canvas: Rect,
-    class: WidthClass,
+    place: &Place,
+    (scrolls, key): (&mut Scrolls, &str),
     title: &str,
     nodes: &[Node],
 ) {
+    let (canvas, class) = (place.canvas, place.class);
     let width = if class == WidthClass::Xs {
         canvas.width
     } else {
         canvas.width * 9 / 10
     };
-    let laid = layout_nodes(nodes, width.saturating_sub(4), breakpoints, session);
+    let laid = layout_nodes(nodes, width.saturating_sub(4), place.breakpoints, session);
     let height = u16::try_from(laid.height() + 2).unwrap_or(u16::MAX).min(canvas.height);
     let x = canvas.x + (canvas.width - width) / 2;
     let y = if class == WidthClass::Xs {
@@ -408,10 +473,31 @@ fn body_box(
     let rect = Rect::new(x, y, width, height);
     clear_around(paint, rect, canvas);
     paint.fixed_frame(rect, &format!(" {title} "));
+    let rows = usize::from(height.saturating_sub(2));
+    let last = laid.height().saturating_sub(rows);
+    let mut top = scrolls.tops.get(key).copied().unwrap_or_default();
+    if scrolls.front == key {
+        scrolls.rows = rows;
+        if !scrolls.is_free {
+            top = follow_focus(&laid, session, top, rows);
+        }
+    }
+    top = top.min(last);
+    scrolls.tops.insert(key.to_string(), top);
+    let edge = x + width.saturating_sub(3);
+    for (row, mark) in [
+        (y, (top > 0).then_some(Glyph::Up)),
+        (y + height.saturating_sub(1), (top < last).then_some(Glyph::Down)),
+    ] {
+        if let Some(mark) = mark {
+            let mark = paint.theme.glyph(mark);
+            paint.fixed(edge, row, mark, Look::role(Role::Text), 1);
+        }
+    }
     let saved = (paint.top, paint.bottom, paint.scroll, paint.left, paint.right);
     paint.top = y + 1;
     paint.bottom = y + height.saturating_sub(1);
-    paint.scroll = 0;
+    paint.scroll = top;
     paint.left = x + 1;
     paint.right = x + width.saturating_sub(1);
     let mut at = 0;

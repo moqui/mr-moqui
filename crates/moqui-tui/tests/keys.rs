@@ -845,6 +845,130 @@ fn an_errors_line_repeating_a_validation_error_is_left_out() {
     assert_eq!(session.message(), "The customer was not saved");
 }
 
+/// A refusal whose code names a field (`fieldRefusals` beside its line in `errors`) is at the field where the form shows it, and
+/// then no more on the line; one of a field that the form does not show stays there. Each is told once.
+#[test]
+fn a_refusal_that_names_a_field_is_at_the_field_and_told_once() {
+    let (mut session, link) = edit_session();
+    let of = |field: &str, message: &str| ValidationError {
+        form: String::new(),
+        field: field.to_string(),
+        message: message.to_string(),
+    };
+    let refused = |errors: &str, refusals: Vec<ValidationError>| TransitionOutcome {
+        screen_url: String::new(),
+        messages: Messages {
+            errors: vec![errors.to_string()],
+            field_refusals: refusals,
+            ..Messages::default()
+        },
+        parameters: BTreeMap::new(),
+    };
+    link.answer_transition(
+        "/edit/update",
+        refused(
+            "It is taken\nIt is too short\nThe party is closed\nThe order is closed",
+            vec![
+                of("name", "It is taken"),
+                of("name", "It is too short"),
+                of("partyId", "The party is closed"),
+            ],
+        ),
+    );
+    session.set_buffer("Edit.name", "Ann".to_string());
+    assert!(session.focus_key("Edit.password"));
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.mark("Edit.name"), Some("It is taken; It is too short"));
+    assert_eq!(session.message(), "The party is closed; The order is closed");
+    assert_eq!(session.focus_id(), "Edit.name");
+    // the text refused is selected: what is typed next takes its place
+    assert_eq!(session.selection("Edit.name"), Some((0, 3)));
+    typed(&mut session, &link, "Bo");
+    assert_eq!(session.buffer("Edit.name"), "Bo");
+}
+
+/// Where a form in a dialog has a `focus-field` (the form node's `focusField`) the dialog starts there, and after a refusal
+/// that marks no field the cursor is there again, its text selected. A dialog without one starts at its first item.
+#[test]
+fn a_dialog_starts_at_its_forms_focus_field_and_a_refusal_comes_back_to_it() {
+    let form = |id: &str, focus: &str| {
+        format!(
+            r#"{{ "t": "dialog", "id": "{id}", "title": "{id}", "button": "{id}", "c": [
+              {{ "t": "form", "id": "{id}.F", "name": "F", "transitionUrl": "/add", "focusField": "{focus}", "c": [
+                {{ "t": "field", "id": "{id}.a", "name": "a", "title": "A", "w": {{ "kind": "textLine", "value": "one" }} }},
+                {{ "t": "field", "id": "{id}.b", "name": "b", "title": "B", "w": {{ "kind": "textLine", "value": "two" }} }},
+                {{ "t": "field", "id": "{id}.go", "name": "go", "title": "Go", "w": {{ "kind": "submit", "text": "Go" }} }} ] }} ] }}"#
+        )
+    };
+    let json = format!(
+        r#"{{ "v": 1, "screen": {{ "path": "/d", "title": "D" }}, "c": [{}, {}] }}"#,
+        form("Plain", ""),
+        form("Aimed", "b")
+    );
+    let link = FakeLink::from_json(&[json.as_str()]).unwrap();
+    let mut session = Session::new(ScreenModel::from_json(&json).unwrap());
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.focus_id(), "Plain.a");
+    press(&mut session, &link, Key::Escape);
+    assert!(session.focus_key("Aimed"));
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.focus_id(), "Aimed.b");
+
+    let mut refused = TransitionOutcome::saved("");
+    refused.messages.info.clear();
+    refused.messages.errors = vec!["Not now".to_string()];
+    link.answer_transition("/add", refused);
+    assert!(session.focus_key("Aimed.go"));
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.message(), "Not now");
+    assert_eq!(session.focus_id(), "Aimed.b");
+    assert_eq!(session.selection("Aimed.b"), Some((0, 3)));
+}
+
+/// An answer that comes after the user has gone on to another field marks the field refused and says so, and leaves the cursor
+/// where it is, so that what is typed next goes where the user is.
+#[test]
+fn a_late_refusal_leaves_the_cursor_where_the_user_has_gone() {
+    let error = ValidationError {
+        form: String::new(),
+        field: "name".to_string(),
+        message: "It is taken".to_string(),
+    };
+    let messages = [
+        Messages {
+            validation_errors: vec![error.clone()],
+            ..Messages::default()
+        },
+        Messages {
+            errors: vec!["It is taken".to_string()],
+            field_refusals: vec![error],
+            ..Messages::default()
+        },
+    ];
+    for messages in messages {
+        let (mut session, link) = edit_session();
+        link.answer_transition(
+            "/edit/update",
+            TransitionOutcome {
+                screen_url: String::new(),
+                messages,
+                parameters: BTreeMap::new(),
+            },
+        );
+        session.set_buffer("Edit.name", "xx".to_string());
+        assert!(session.focus_key("Edit.name"));
+        session.on_key(&KeyPress::plain(Key::Enter));
+        assert!(session.focus_key("Edit.password"));
+        session.run_now(&link);
+        assert_eq!(session.mark("Edit.name"), Some("It is taken"));
+        assert_eq!(session.message(), "It is taken");
+        assert_eq!(session.focus_id(), "Edit.password");
+        typed(&mut session, &link, "r");
+        assert_eq!(session.buffer("Edit.name"), "xx");
+        assert_eq!(session.buffer("Edit.password"), "r");
+    }
+}
+
 #[test]
 fn paging_and_sort_ask_again_with_the_parameters_of_the_screen() {
     let link = gallery_link();

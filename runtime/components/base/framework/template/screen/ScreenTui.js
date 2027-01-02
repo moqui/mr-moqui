@@ -27,6 +27,8 @@
     const prelude = `
 let $comma = false;
 const $stack = [];
+// Within a dialog: its focus-field is for when it opens (focusField of the form node), and not where the page starts.
+let $inDialog = false;
 // While $captured runs, the writes go to its array rather than the output: a node a list cell holds as a value.
 let $sink = null;
 const $w = (text) => { if ($sink) $sink.push(text); else sri.write(text); };
@@ -92,18 +94,19 @@ const $closeRender = () => { $w("}"); };
 const $openChildren = (fields) => {
     $sep();
     $w($scrub(fields).slice(0, -1) + ',"c":[');
-    $stack.push($comma);
+    $stack.push([$comma, $inDialog]);
     $comma = false;
+    if (fields.t === "dialog") $inDialog = true;
 };
 const $closeChildren = () => {
     $w("]");
-    $comma = $stack.pop();
+    [$comma, $inDialog] = $stack.pop();
     $w("}");
 };
 // The nodes the statements of body write, as values: a container-dialog of a list row. A failure is an error node in
 // their place, and the document stays whole.
 const $captured = (body, failure) => {
-    const $was = {sink: $sink, comma: $comma, depth: $stack.length};
+    const $was = {sink: $sink, comma: $comma, depth: $stack.length, inDialog: $inDialog};
     $sink = [];
     $comma = false;
     let $nodes;
@@ -118,6 +121,7 @@ const $captured = (body, failure) => {
         $sink = $was.sink;
         $comma = $was.comma;
         $stack.length = $was.depth;
+        $inDialog = $was.inDialog;
     }
     return $nodes;
 };
@@ -1142,7 +1146,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
             ? `const $made = sri.makeUrlByType(${jsString(transition)}, "transition", ${S.nodeLit(node, false)}, "true");\n$transitionUrl = $made ? ($made.url || "") : "";\n$formWrites = !!$made && (!$made.isScreenUrl() || $made.isTransition()) && !$made.isReadOnly();\nif ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";\n`
             : "";
         const focusCode = focus
-            ? `const $focusName = ec.resource.expandNoL10n(${jsString(focus)}, "");\nif ($focusName && $focusName !== "null") sri.setFocusField(${jsString(name)} + "." + $focusName);\n`
+            ? `const $focusName = ec.resource.expandNoL10n(${jsString(focus)}, "");\nif ($focusName && $focusName !== "null" && !$inDialog) sri.setFocusField(${jsString(name)} + "." + $focusName);\n`
             : "";
         // A form with a file field posts as multipart.
         const multipart = childrenNamed(node, "field").some((field) => field.children.some((sub) => !!child(sub, "file")));
@@ -1326,7 +1330,7 @@ try {
             $openChildren({t:"row",id:$uid(${jsString(listName + "." + kind + ".row")})});
             ${fieldsCode}$closeChildren();
             $closeChildren();
-            ${focusRow === kind ? "if ($focusId) sri.setFocusField($focusId);\n            " : ""}}
+            ${focusRow === kind ? "if ($focusId && !$inDialog) sri.setFocusField($focusId);\n            " : ""}}
     } finally {
         sri.popContext();
     }
@@ -1370,7 +1374,7 @@ try {
         const drawsIn = (kind) => !!attr(node, "transition-" + kind + "-row") && fields.some((field) => attr(field, "name") === focusName && S.takesInput(field, kind + "-row-field"));
         const inRows = fields.some((field) => attr(field, "name") === focusName && S.takesInput(field));
         const focusRow = !focusName ? "" : drawsIn("first") ? "first" : drawsIn("second") ? "second" : inRows ? "r" : drawsIn("last") ? "last" : "";
-        const focusListCode = focusRow === "r" ? `        if ($info.count > 0) sri.setFocusField($list.id);
+        const focusListCode = focusRow === "r" ? `        if ($info.count > 0 && !$inDialog) sri.setFocusField($list.id);
 ` : "";
         const specialRows = ["first", "second", "last"].map((kind) => specialRowCode(node, kind, focusRow)).filter((code) => code)
             .map((code) => code.replace(/^/gm, "        ")).join("");

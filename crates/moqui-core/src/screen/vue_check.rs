@@ -425,8 +425,7 @@ fn literal_templates(script: &str) -> Result<std::collections::BTreeSet<String>,
         if parsed.fatal_error || parsed.diagnostics.has_errors() {
             return Err(Error::new("Invalid qvue component script"));
         }
-        let tree: serde_json::Value = serde_json::from_str(&parsed.program.to_estree_json(false, false))
-            .map_err(|err| Error::new(err.to_string()))?;
+        let tree = crate::script::parse::estree(&parsed.program.to_estree_json(false, false))?;
         let mut found = std::collections::BTreeSet::new();
         let mut nodes = vec![&tree];
         while let Some(node) = nodes.pop() {

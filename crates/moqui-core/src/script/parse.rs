@@ -68,6 +68,44 @@ pub(crate) fn on_parse_stack<R: Send>(body: impl FnOnce() -> R + Send) -> Result
     })
 }
 
+/// The deepest syntax tree [`estree`] reads, in the levels of its JSON (a level of the script is two or three): past any
+/// script a person or a compiler writes, and far within [`PARSE_STACK`].
+const MAX_TREE: usize = 8192;
+
+/// The syntax tree oxc wrote as ESTree JSON, past the 128 levels `serde_json` reads by default, which a template nested
+/// some forty deep has. Call it in [`on_parse_stack`] and drop the tree there: reading, walking and dropping it recurse.
+///
+/// # Errors
+///
+/// The tree is deeper than [`MAX_TREE`], or is not JSON.
+pub(crate) fn estree(json: &str) -> Result<serde_json::Value, Error> {
+    if depth_of(json) > MAX_TREE {
+        return Err(Error::new(format!("the script nests deeper than {MAX_TREE} levels")));
+    }
+    let mut reader = serde_json::Deserializer::from_str(json);
+    reader.disable_recursion_limit();
+    serde::Deserialize::deserialize(&mut reader).map_err(|err| Error::new(err.to_string()))
+}
+
+/// How deep the arrays and objects of `json` nest.
+fn depth_of(json: &str) -> usize {
+    let (mut depth, mut deepest, mut quoted, mut escaped) = (0usize, 0, false, false);
+    for byte in json.bytes() {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b'[' | b'{' if !quoted => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b']' | b'}' if !quoted => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
 /// An arena past this after a parse is let go rather than kept for the next.
 const ARENA_KEEP: usize = 4 << 20;
 

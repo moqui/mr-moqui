@@ -368,6 +368,10 @@ body.m-float-over-modal .q-menu, body.m-float-over-modal .q-dialog.m-assist-popu
     border-top:1px solid var(--m-border); box-shadow:0 -4px 16px rgba(0,0,0,.18); }
 .m-watch-bar--over { z-index:6001; }
 .m-watch-chips { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(12px + var(--m-layout-bottom, 0px) + var(--m-foot, 0px)); z-index:2049; display:flex; gap:8px; }
+.m-watch-chips--over { z-index:6001; }
+/* a dialog that fills a phone's screen leaves the chips over it a strip, so they cover none of its buttons */
+body:has(.m-watch-chips--over > .q-btn) .q-dialog__inner--maximized { bottom:calc(56px + var(--m-layout-bottom, 0px) + var(--m-foot, 0px)); }
+body:has(.m-watch-chips--over > .q-btn) .q-dialog__inner--maximized .m-dialog-body { max-height:calc(100dvh - 104px - var(--m-layout-bottom, 0px) - var(--m-foot, 0px)) !important; }
 .m-watch-conflict { border-bottom:1px solid var(--m-divider); padding-bottom:12px; }
 /* a field someone else is in, of a form filled in together (js/WebrootTogether.js) */
 [data-with] { position:relative; outline:2px solid var(--q-secondary); outline-offset:1px; border-radius:4px; }

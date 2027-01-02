@@ -1270,11 +1270,13 @@ fn transition_outcome(
         return outcome_from(output);
     }
     check_status(output)?;
-    // A plain text answer (a click-to-edit text's transition sends the new text) did its work and has no screen: the
-    // current one loads again.
-    if output
-        .header("Content-Type")
-        .is_some_and(|kind| kind.trim_start().starts_with("text/plain"))
+    // An answer with nothing (a `type="none"` response of actions that said nothing), or a plain text one (a click-to-edit
+    // text's transition sends the new text), did its work and has no screen: the current one loads again.
+    let is_empty = (200..300).contains(&output.status) && trimmed.is_empty();
+    if is_empty
+        || output
+            .header("Content-Type")
+            .is_some_and(|kind| kind.trim_start().starts_with("text/plain"))
     {
         return Ok(TransitionOutcome {
             screen_url: String::new(),
@@ -1445,8 +1447,16 @@ fn model_from(output: &RenderOutput) -> Result<ScreenModel, LinkError> {
         tracing::warn!("Terminal page refused: {}", snippet(&output.body_text()));
         return Err(LinkError::Remote(NOT_YOUR_PAGE.into()));
     }
-    check_status(output)?;
     let text = output.body_text();
+    if output.status >= 400 && output.status != 401 {
+        // what the JSON answer says, in words. Assist reads the text of `check_status`, which keeps the answer as it came
+        let said = serde_json::from_str(&text).map(|value| outcome_of(&value).messages.errors.join("; "));
+        if let Some(said) = said.ok().filter(|said| !said.trim().is_empty()) {
+            tracing::warn!("Terminal page failed: HTTP {}: {}", output.status, snippet(&text));
+            return Err(LinkError::Remote(said));
+        }
+    }
+    check_status(output)?;
     let mut model =
         ScreenModel::from_json(&text).map_err(|err| LinkError::Remote(format!("{err}: {}", snippet(&text))))?;
     if tab_ask().is_some() {
@@ -1577,6 +1587,7 @@ fn outcome_of(value: &serde_json::Value) -> TransitionOutcome {
         }
     }
     messages.validation_errors = validation_of(value.get("validationErrors"));
+    messages.field_refusals = validation_of(value.get("fieldRefusals"));
     TransitionOutcome {
         screen_url: screen_url_of(value),
         messages,

@@ -249,6 +249,91 @@ fn a_page_the_user_does_not_have_is_refused_in_plain_words() {
     assert_eq!(model_from(&output).err(), Some(LinkError::Remote(NOT_YOUR_PAGE.into())));
 }
 
+/// A page that fails says why, as the browser does, and not the JSON of its answer. One that says nothing in words is as it came,
+/// and so is every other request: Assist reads the code in the text of those.
+#[test]
+fn a_page_that_is_refused_says_why_in_words() {
+    let output = |status: u16, body: &str| RenderOutput {
+        status,
+        headers: Vec::new(),
+        body: body.as_bytes().to_vec(),
+    };
+    let said = |status: u16, body: &str| model_from(&output(status, body)).err();
+    let remote = |text: &str| Some(LinkError::Remote(text.into()));
+    let busy = r#"{"errorCode": 429, "errors": "Too many requests, try again in a minute"}"#;
+    assert_eq!(said(429, busy), remote("Too many requests, try again in a minute"));
+    assert_eq!(
+        said(
+            400,
+            r#"{"errorCode": 400, "errors": ["Choose an order", "Choose a day"]}"#
+        ),
+        remote("Choose an order; Choose a day")
+    );
+    assert_eq!(said(502, "Bad gateway"), remote("HTTP 502: Bad gateway"));
+    assert_eq!(
+        said(500, r#"{"errorCode": 500}"#),
+        remote(r#"HTTP 500: {"errorCode": 500}"#)
+    );
+    assert!(matches!(said(401, busy), Some(LinkError::Auth(_))));
+    assert_eq!(
+        check_status(&output(429, busy)).err(),
+        remote(&format!("HTTP 429: {busy}"))
+    );
+}
+
+/// A link's transition that answers nothing (`type="none"`) did its work: the screen shown loads again. The transition is not
+/// asked for as a screen, which a transition of method post refuses.
+#[test]
+fn a_transition_that_answers_nothing_stays_on_the_screen() {
+    let output = |status: u16, kind: &str, body: &str| RenderOutput {
+        status,
+        headers: vec![("Content-Type".into(), kind.into())],
+        body: body.as_bytes().to_vec(),
+    };
+    let fields = BTreeMap::from([("id".to_string(), "1".to_string())]);
+    let outcome = |output: &RenderOutput| transition_outcome("/apps/x/markRead", &fields, output).unwrap();
+    for (status, kind) in [(200, "text/html"), (204, "")] {
+        let none = outcome(&output(status, kind, ""));
+        assert_eq!(none.screen_url, "", "{status}");
+        assert_eq!(none.messages, Messages::default());
+    }
+    // what its actions said is shown
+    let said = outcome(&output(
+        200,
+        "application/json",
+        r#"{"messageInfos":[{"message":"Marked as read","type":"success"}],"messages":"Marked as read"}"#,
+    ));
+    assert_eq!(
+        (said.screen_url.as_str(), &said.messages.info[..]),
+        ("", &["Marked as read".to_string()][..])
+    );
+    // a screen in its answer is that screen, with what was posted
+    assert_eq!(
+        outcome(&output(200, "text/html", "<p>x</p>")).screen_url,
+        "/apps/x/markRead?id=1"
+    );
+}
+
+#[test]
+fn a_refusal_of_a_field_keeps_its_line_and_names_its_field() {
+    let refused = outcome_from(&RenderOutput {
+        status: 400,
+        headers: Vec::new(),
+        body:
+            br#"{"errors":"Write a title\nIt is closed","fieldRefusals":[{"field":"title","message":"Write a title"}]}"#
+                .to_vec(),
+    })
+    .unwrap();
+    assert_eq!(refused.messages.errors, ["Write a title\nIt is closed"]);
+    let named: Vec<(&str, &str)> = refused
+        .messages
+        .field_refusals
+        .iter()
+        .map(|one| (one.field.as_str(), one.message.as_str()))
+        .collect();
+    assert_eq!(named, [("title", "Write a title")]);
+}
+
 #[test]
 fn a_failed_transition_is_never_a_navigation_and_keeps_its_errors() {
     let output = |status: u16, body: &str| RenderOutput {

@@ -577,3 +577,211 @@ feature("the preview of a Markdown text area stands in place of its text, its li
         assert.equal(page.evaluate(() => vm.long), 'onex\ntwoy')
     },
 })
+
+// A service refuses with CODE[field]: words. The page's answer has the words in errors, and each of a field in fieldRefusals too.
+// Every refusal is told once: at its field where the form shows one there, else as a notification. The code is in neither.
+// A form that is sent again before its first answer (Enter in a form without a submit button) tells of each.
+feature("a refusal that names a field is shown at it, and as a message where the form does not show the field; a form sent twice tells of each refusal", {
+    expect() {
+        const page = browser.newPage({settleAfterAction: false})
+        page.allowProblems(/warning|request failed|status of 400/)
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <m-form ref="edit" action="/edit" :fields-initial="{moquiFormName:'Edit',title:'',partyId:'P1',hiddenReason:'',agree:'N',page:'',note:''}" v-slot="form">
+                <m-text-line id="title" name="title" label="Title" v-model="form.fields.title"></m-text-line>
+                <div style="display:none"><m-text-line id="hiddenReason" name="hiddenReason" label="Reason" v-model="form.fields.hiddenReason"></m-text-line></div>
+                <m-check id="agree" name="agree" single-label="Agree" true-value="Y" false-value="N" v-model="form.fields.agree"></m-check>
+                <m-text-area id="page" name="page" label="Page" editor-type="html" v-model="form.fields.page"></m-text-area>
+                <m-text-area id="note" name="note" label="Note" v-model="form.fields.note"></m-text-area>
+            </m-form></div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.told=[];window.waiting=[];window.answers=[];window.sentTold=[];
+            window.fetch=()=>new Promise(resolve=>waiting.push((body,status)=>resolve(new Response(JSON.stringify(body),
+                {status:status||400,headers:{'Content-Type':'application/json'}}))));
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'t',loading:0};},
+                methods:{getCsrfToken(){},addNotify(message){told.push(message);},setUrl(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-line','m-text-area','m-check','m-field'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            moqui.onFormAnswer(({ok,json})=>answers.push([ok,json&&json.errors||null]));
+            moqui.onFormSent((form,sending)=>sentTold.push(sending));
+            </script></body></html>`)
+        page.waitFor(() => window.vm && document.querySelector("#title"))
+        const texts = {
+            title: "Write a title",
+            partyId: "The party is closed",
+            hiddenReason: "Give a reason",
+            agree: "Tick the box",
+            page: "Write the page",
+            note: "Write a title",
+            other: "Write a title"
+        }
+        const body = {
+            errors: Object.values(texts).concat("The order is closed").join("\n"),
+            fieldRefusals: Object.entries(texts).map(([field, message]) => ({field, message})),
+            reasonCodes: ["VALUE_INVALID", "ORDER_CLOSED"]
+        }
+        const at = (id) =>
+            page.evaluate((of) => document.getElementById(of).closest(".q-field").querySelector(".q-field__messages").textContent, id)
+        page.evaluate(() => { vm.$refs.edit.submitForm(); return true })
+        page.waitFor(() => waiting.length === 1)
+        page.evaluate((answer) => { waiting.shift()(answer); return true }, body)
+        page.waitFor(() => !moqui.formsSending.size && told.length > 0 && !!document.querySelector("#title").closest(".q-field--error"))
+        assert.equal(at("title"), "Write a title")
+        assert.equal(at("note"), "Write a title")
+        // the same words of a field the form has not are one line more, and not one of those above
+        assert.deepEqual(page.evaluate(() => told), [
+            ["The party is closed", "Give a reason", "Tick the box", "Write the page", "Write a title", "The order is closed"].join("\n")
+        ])
+        // a validation error of a field that is not seen is told once too, though errors has its line
+        const validation = {field: "hiddenReason", message: "Cannot be empty", fieldPretty: "Hidden Reason"}
+        page.evaluate((error) => {
+            told.length = 0
+            moqui.handleAjaxError({status: 400, json: moqui.placeFieldErrors(vm.$refs.edit, {errors: moqui.validationErrorText(error), validationErrors: [error]})})
+            return true
+        }, validation)
+        assert.deepEqual(page.evaluate(() => told), ["Cannot be empty (for field Hidden Reason)"])
+
+        page.evaluate(() => { answers.length = 0; sentTold.length = 0; vm.$refs.edit.submitForm(); return true })
+        page.waitFor(() => waiting.length === 1)
+        page.evaluate(() => { vm.$refs.edit.submitForm(); return true })
+        page.waitFor(() => waiting.length === 2)
+        page.evaluate(() => { waiting[0]({errors: "First"}); return true })
+        page.waitFor(() => answers.length === 1)
+        assert.equal(page.evaluate(() => moqui.formsSending.size), 1, "the second has no answer yet")
+        page.evaluate(() => { waiting[1]({errors: "Second"}); return true })
+        page.waitFor(() => answers.length === 2 && !moqui.formsSending.size)
+        assert.deepEqual(page.evaluate(() => answers), [[false, "First"], [false, "Second"]])
+        assert.deepEqual(page.evaluate(() => sentTold), [true, true, false])
+    },
+})
+
+// A browser whose numbers have a decimal point drops a comma from a number input without a word: 1,5 became 15. What is typed after
+// a refused comma would still make 15, so the form does not go until the user looks.
+feature("a comma typed or pasted in a number input is refused and the user told, and the form held until it is corrected, but where numbers have a decimal comma", {
+    expect() {
+        const page = browser.newPage({settleAfterAction: false})
+        page.allowProblems(/Write the number|is not focusable/)
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <m-form ref="edit" action="/edit" :fields-initial="{amount:''}"><button id="save" type="submit">Save</button>
+                <div :style="moqui.qvt.helpers.shown('a', kind)"><div :style="{display: open ? '' : 'none'}">
+                <m-text-line id="amount" name="amount" label="Amount" type="number" v-model="amount" :disable="off"></m-text-line></div></div></m-form>
+            <m-text-line id="words" name="words" label="Words" v-model="words"></m-text-line>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.told=[];window.sent=0;window.fetch=()=>{sent++;return new Promise(()=>{});};
+            const app=Vue.createApp({data(){return {amount:'',words:'',kind:'a',open:true,off:false,appRootPath:'',moquiSessionToken:'t',loading:0};},
+                methods:{getCsrfToken(){},setUrl(){},addNotify(message){told.push(message);}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-line'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => window.vm && document.querySelector("#amount"))
+        // whether the form would go: by its button, by Enter and by a script, each with the time a form that goes takes
+        const goes = (by) => {
+            page.evaluate(() => { sent = 0; return true })
+            if (by === "button") page.locator("#save").click()
+            else if (by === "Enter") page.locator("#amount").press("Enter")
+            else page.evaluate(() => { vm.$refs.edit.submitForm(); return true })
+            return page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(sent > 0), 150)))
+        }
+        const amount = () => page.evaluate(() => document.querySelector("#amount").value)
+        const told = () => page.evaluate(() => told.splice(0))
+        const words = "Write the number without a comma, and with a point before its decimals, as in 1.5"
+        page.locator("#words").click()
+        page.keyboard.type("1,5")
+        assert.equal(page.evaluate(() => vm.words), "1,5")
+        assert.deepEqual(told(), [])
+        page.keyboard.press("Control+A")
+        page.keyboard.press("Control+C")
+        page.locator("#amount").click()
+        page.keyboard.type("7.25")
+        assert.deepEqual(told(), [])
+        page.keyboard.press("Control+V")
+        page.waitFor(() => told.length === 1)
+        assert.equal(page.evaluate(() => String(vm.amount)), "7.25", "nothing of what was pasted is taken")
+        assert.deepEqual(told(), [words])
+        page.keyboard.type(",")
+        assert.deepEqual(told(), [words])
+        assert.equal(page.evaluate(() => String(vm.amount)), "7.25")
+        // typed on past the comma
+        const typeAnew = (text) => {
+            page.locator("#amount").click()
+            page.keyboard.press("Control+A")
+            page.keyboard.press("Delete")
+            page.keyboard.type(text)
+        }
+        typeAnew("1,5")
+        assert.equal(amount(), "15")
+        assert.deepEqual(told(), [words])
+        assert.deepEqual([goes("button"), goes("Enter"), goes("script")], [false, false, false])
+        page.keyboard.press("End")
+        page.keyboard.press("Backspace")
+        page.keyboard.type(".5")
+        assert.equal(amount(), "1.5")
+        assert.equal(goes("script"), true, "something was deleted")
+        typeAnew("1,234.5")
+        assert.equal(amount(), "1234.5")
+        assert.equal(goes("script"), true, "a point was typed")
+        typeAnew("1,5")
+        page.evaluate(async () => { vm.amount = "3"; await Vue.nextTick(); return true })
+        assert.equal(goes("script"), true, "the field was set")
+        typeAnew("1,5")
+        typeAnew("")
+        assert.equal(goes("script"), true, "the field was emptied")
+        // not by less than all that came after the comma, nor by a step
+        typeAnew("1,50")
+        page.keyboard.press("End")
+        page.keyboard.press("Backspace")
+        assert.equal(amount(), "15")
+        assert.equal(goes("script"), false, "one of two was deleted")
+        page.keyboard.press("End")
+        page.keyboard.press("Backspace")
+        assert.equal(amount(), "1")
+        assert.equal(goes("script"), true, "all after the comma was deleted")
+        typeAnew("1,5")
+        page.keyboard.press("ArrowUp")
+        assert.equal(amount(), "16")
+        assert.equal(goes("button"), false, "a step")
+        typeAnew(",5")
+        assert.equal(goes("script"), false, "a comma first")
+        page.keyboard.press("Control+A")
+        page.keyboard.type("7")
+        assert.equal(amount(), "7")
+        assert.equal(goes("script"), true, "typed over")
+        // a field that cannot be corrected does not hold its form, until it can be again; one in a closed box does, and is named
+        const set = (values) => page.evaluate(async (values) => { Object.assign(vm, values); await Vue.nextTick(); return true }, values)
+        typeAnew("1,5")
+        told()
+        for (const [away, back] of [[{ kind: "b" }, { kind: "a" }], [{ off: true }, { off: false }]]) {
+            set(away)
+            assert.deepEqual([goes("button"), goes("script")], [true, true])
+            set(back)
+            assert.deepEqual([goes("button"), goes("script")], [false, false])
+        }
+        assert.deepEqual(told(), [])
+        set({ open: false })
+        assert.equal(goes("button"), false)
+        assert.deepEqual(told(), ["Amount: " + words])
+        assert.equal(goes("script"), false)
+        assert.deepEqual(told(), ["Amount: " + words])
+        set({ open: true })
+        // an input method's text cannot be refused: it is held too, and told once
+        typeAnew("1")
+        const held = page.evaluate(() => {
+            const field = document.querySelector("#amount")
+            const composed = (data, value) => {
+                field.dispatchEvent(new InputEvent("beforeinput", {data, inputType: "insertCompositionText", bubbles: true, cancelable: false}))
+                field.value = value
+                field.dispatchEvent(new InputEvent("input", {data, inputType: "insertCompositionText", bubbles: true}))
+                return !field.validity.customError
+            }
+            return [composed("1,", "1"), composed("1,5", "15"), composed("1.5", "1.5")]
+        })
+        assert.deepEqual(held, [false, false, true])
+        assert.deepEqual(told(), [words])
+        // the browser is left to read its own where the user writes a decimal comma
+        page.evaluate(() => { moqui.decimalSeparator = ","; return true })
+        page.keyboard.type(",")
+        assert.deepEqual(told(), [])
+    },
+})

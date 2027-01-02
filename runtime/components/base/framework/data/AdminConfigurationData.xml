@@ -545,6 +545,11 @@ along with this software (see the LICENSE.md file). If not, see
             recipientPermission="ADMIN_OPERATION_MANAGE" sequenceNum="20"/>
     <moqui.server.JobParameterDefinition jobName="clean_ServiceJobRun_daily" parameterName="daysToKeep"
             title="Days of job runs kept" valueType="integer" minValue="1" maxValue="366" required="Y" sequenceNum="1"/>
+    <moqui.server.JobRegistration jobName="clean_UnsentNotices_daily" ownerApp="Framework" title="Clean the notices that could not be mailed"
+            description="Removes the notices in the mail queue that could not be mailed and whose text is not stored, older than the days kept. One that may have been sent stays until someone settles it"
+            scheduleEditable="Y" minIntervalMinutes="60" pauseEditable="Y" recipientPermission="ADMIN_OPERATION_MANAGE" sequenceNum="26"/>
+    <moqui.server.JobParameterDefinition jobName="clean_UnsentNotices_daily" parameterName="daysToKeep"
+            title="Days of notices that could not be mailed kept" valueType="integer" minValue="1" maxValue="366" required="Y" sequenceNum="1"/>
     <moqui.server.JobRegistration jobName="purge_Visit_daily" ownerApp="Framework" title="Purge old visits"
             description="Removes visits older than the days kept that no order, payment, login or other record refers to. Keeps every visit while the days are 0"
             scheduleEditable="Y" minIntervalMinutes="60" pauseEditable="Y" recipientPermission="ADMIN_OPERATION_MANAGE" sequenceNum="21"/>

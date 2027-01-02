@@ -381,7 +381,7 @@ fn a_dialog_a_dependent_drop_down_a_list_and_a_tui_text_are_one_document() {
                     <field name="pw"><default-field><password default-value="s3cret-value"/></default-field></field>
                 </form-single>
             </container-dialog>
-            <form-single name="Find">
+            <form-single name="Find" focus-field="countryGeoId">
                 <field name="countryGeoId"><default-field title="Country">
                     <drop-down><option key="US" text="United States"/></drop-down>
                 </default-field></field>
@@ -408,7 +408,8 @@ fn a_dialog_a_dependent_drop_down_a_list_and_a_tui_text_are_one_document() {
     assert!(!body.contains("s3cret-value"), "{body}");
     assert!(!body.contains("is not written yet"), "{body}");
     let doc = document(&output);
-    assert_eq!(doc["focus"], json!("NewForm.name"));
+    // the page's own focus-field: the dialog's is its form's, for when it opens
+    assert_eq!(doc["focus"], json!("Find.countryGeoId"));
     let dialog = nodes(&doc)
         .into_iter()
         .find(|node| node.get("t").and_then(Json::as_str) == Some("dialog"))
@@ -416,6 +417,7 @@ fn a_dialog_a_dependent_drop_down_a_list_and_a_tui_text_are_one_document() {
     assert_eq!(dialog["button"], json!("New"));
     assert_eq!(dialog["title"], json!("Create"));
     assert!(dialog["c"].to_string().contains("inside"), "{dialog:?}");
+    assert_eq!(dialog["c"][1]["focusField"], json!("name"), "{dialog:?}");
     let country = nodes(&doc)
         .into_iter()
         .find(|node| node.get("name").and_then(Json::as_str) == Some("countryGeoId"))

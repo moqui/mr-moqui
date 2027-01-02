@@ -20,30 +20,30 @@ along with this software (see the LICENSE.md file). If not, see
 
     <parameter name="userId"/>
 
-    <transition name="trace"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
-    <transition name="list"><default-response url="../List"/></transition>
-    <transition name="detail"><default-response url="../Detail"/></transition>
-    <transition name="sendMessage">
+    <transition name="trace" method="get"><default-response url="//apps/system/Monitor/TraceDetail"/></transition>
+    <transition name="list" method="get"><default-response url="../List"/></transition>
+    <transition name="detail" method="get"><default-response url="../Detail"/></transition>
+    <transition name="sendMessage" method="post">
         <actions><message>Gallery: a message to ${userId} would be sent from Comms; nothing is written.</message></actions>
         <default-response url="."/>
     </transition>
-    <transition name="resetPassword">
+    <transition name="resetPassword" method="post">
         <actions><message>Gallery: a password reset for ${userId} would be sent; nothing is written.</message></actions>
         <default-response url="."/>
     </transition>
-    <transition name="disableAccount">
+    <transition name="disableAccount" method="post">
         <actions><message>Gallery: ${userId} would be disabled; nothing is written.</message></actions>
         <default-response url="."/>
     </transition>
-    <transition name="addToGroup">
+    <transition name="addToGroup" method="post">
         <actions><message>Gallery: ${userId} would be added to a group; nothing is written.</message></actions>
         <default-response url="."/>
     </transition>
-    <transition name="loginAs">
+    <transition name="loginAs" method="post">
         <actions><message>Gallery: login as ${userId} is a no-op here.</message></actions>
         <default-response url="."/>
     </transition>
-    <transition name="postMessage">
+    <transition name="postMessage" method="post">
         <actions><message>Gallery: Chatter is not built yet; the message "${messageText}" was not saved.</message></actions>
         <default-response url="."/>
     </transition>

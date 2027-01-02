@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Customer" default-menu-index="1">
 
-    <transition name="saveCustomer"><actions><script><![CDATA[
+    <transition name="saveCustomer" method="post"><actions><script><![CDATA[
         if (!customerName || !String(customerName).trim()) ec.message.addValidationError(null, 'customerName', null, ec.l10n.localize('Enter the customer name'), null)
         if (emailAddress && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(emailAddress))) ec.message.addValidationError(null, 'emailAddress', null, ec.l10n.localize('Enter an email address'), null)
         if (ec.message.hasError()) return

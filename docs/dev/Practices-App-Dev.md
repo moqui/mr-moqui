@@ -594,7 +594,7 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   screen's parameters as they were posted, so "Assign to" posted as `assigneePartyId` then shows that assignee's rows alone. Post
   `toAssigneePartyId` and hand it on in the transition (`moqui lint --screens` fails the other).
 - **A transition names the HTTP method it takes**; any other is a 405 before its actions run (OWASP ASVS 3.5.3 and 4.1.4;
-  mr-boss's `InProcessProofs`, mr-pass's `SourceRules`, and mr-marble's and dev-aide's `TransitionMethods` refuse one that
+  mr-boss's `InProcessProofs`, mr-pass's `SourceRules`, and the `TransitionMethods` of mr-marble, dev-aide and the example refuse one that
   names none). A `get` one takes a HEAD too. One that names none takes GET, HEAD and POST; only `any` takes PUT, PATCH and
   DELETE, which the REST transitions dispatch by. Choose it by who calls it, not by its name:
 

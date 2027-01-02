@@ -68,6 +68,55 @@ fn found(text: &str, source: Source) -> (Vec<String>, usize) {
     (lines, unresolved)
 }
 
+/// A date-time of a row that a find answers, given to `new Date`: by the names the row goes by, and not where a name is
+/// bound to something else there.
+#[test]
+fn a_date_made_of_a_stored_time_is_found() {
+    let text = r#"const member = ec.entity.find("app.Member").condition({siteId, partyId}).one()
+new Date(member.fromDate) < cutoff
+new Date(member?.fromDate)
+new Date(member.partyId)
+new Date(member.fromDate + 5)
+new Date(ec.user.timestampMillis(member.fromDate))
+const members = Array.from(ec.entity.find("app.Member").disableAuthz().list())
+for (const row of members) {
+    new Date(row.fromDate)
+}
+members.filter(one => new Date(one.fromDate) > now).map((one, index) => index)
+ec.entity.find("app.Member").list().forEach((one) => { due = new Date(one.fromDate) })
+new Date(members[0].fromDate)
+new Date(one("app.Member", {siteId, partyId}).fromDate)
+given.forEach(member => new Date(member.fromDate))
+function at(member) { return new Date(member.fromDate) }
+const count = ec.entity.find("app.Member").count()
+new Date(count.fromDate)
+const party = member.party
+new Date(party.fromDate)
+const draft = one("app.Draft", {draftId})
+new Date(draft.fromDate)
+let times = ec.entity.find("app.Member").list()
+new Date(times[0].fromDate)
+times = times.map(one => ({fromDate: ec.user.timestampMillis(one.fromDate)}))
+times.forEach(one => new Date(one.fromDate))
+let first = ec.entity.find("app.Member").one()
+if (first.fromDate == null) first = {fromDate: 5}
+new Date(first.fromDate)
+const shown = {text(member) { return new Date(member.fromDate) }}
+if (member) { new Date(member.fromDate) }
+"#;
+    let (findings, _) = lint_text("app/Spec.js", text, Source::Js, &model());
+    assert!(findings.iter().all(|one| one.level == Level::Warning), "{findings:?}");
+    let lines: Vec<String> = findings
+        .iter()
+        .map(|one| format!("{} {}", one.key.replace("app/Spec.js ", ""), one.line))
+        .collect();
+    let expected: Vec<String> = [2, 3, 9, 11, 12, 13, 14, 24, 31]
+        .iter()
+        .map(|line| format!("new-date-of-stored-time app.Member fromDate {line}"))
+        .collect();
+    assert_eq!(lines, expected);
+}
+
 #[test]
 fn a_refusal_thrown_without_its_mark_is_found() {
     let text = r#"function denied() {

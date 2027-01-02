@@ -3,7 +3,7 @@
     "sides": "site: this server's own component, where changes go by default. developed: worked on here, changed in place. upstream: others' work, changed only when the user asks for that",
     "normalCommands": [
       "./moq test <component> --spec <Name>",
-      "./moq test-client <component>",
+      "./moq test-client <component> --serve",
       "./moq test-framework",
       "./moq build",
       "moqui test <component>",

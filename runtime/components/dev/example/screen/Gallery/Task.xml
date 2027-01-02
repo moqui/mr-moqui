@@ -22,19 +22,19 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="stepOnly"/>
     <parameter name="lineIndex"/>
 
-    <transition name="stepLoad"><default-response url="."/></transition>
-    <transition name="confirm"><actions>
+    <transition name="stepLoad" method="get"><default-response url="."/></transition>
+    <transition name="confirm" method="post"><actions>
         <message type="success">Confirmed ${scanInput || ''} of ${productId || ''} at ${locationId || ''} (gallery demo: nothing is written)</message>
     </actions><default-response type="none"/></transition>
     <!-- Short and Skip return to the whole screen, without the dynamic container's fragment flag. -->
-    <transition name="short"><actions>
+    <transition name="short" method="post"><actions>
         <set field="nextIndex" from="(Number(lineIndex) || 0) + 1"/>
         <message type="warning">Short: line ${lineSeq || ''} marked short (gallery demo: nothing is written)</message>
     </actions><default-response url=".">
         <parameter name="lineIndex" from="nextIndex"/>
         <parameter name="stepOnly" from="null"/>
     </default-response></transition>
-    <transition name="skip"><actions>
+    <transition name="skip" method="post"><actions>
         <set field="nextIndex" from="(Number(lineIndex) || 0) + 1"/>
         <message>Skipped line ${lineSeq || ''} (gallery demo: nothing is written)</message>
     </actions><default-response url=".">

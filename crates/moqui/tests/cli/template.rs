@@ -37,6 +37,36 @@ fn component_create(runtime: &Path, args: &[&str]) {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
+/// The transitions of the screens under `dir` that name no HTTP method, and how many there are in all.
+fn transitions_with_no_method(dir: &Path, none: &mut Vec<String>) -> usize {
+    let mut count = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            count += transitions_with_no_method(&path, none);
+        } else if path.extension().is_some_and(|extension| extension == "xml") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for tag in text.split("<transition ").skip(1) {
+                let tag = tag.split('>').next().unwrap_or_default();
+                count += 1;
+                if !tag.contains(" method=\"") {
+                    none.push(format!("{}: {tag}", path.display()));
+                }
+            }
+        }
+    }
+    count
+}
+
+/// A component starts with transitions that take one method each (OWASP ASVS 3.5.3 and 4.1.4), those of every kind.
+#[test]
+fn each_transition_of_the_template_names_its_method() {
+    let mut none = Vec::new();
+    let count = transitions_with_no_method(&repo().join("runtime/components/dev/template"), &mut none);
+    assert!(count > 4, "{count}");
+    assert_eq!(none, Vec::<String>::new());
+}
+
 #[test]
 fn a_component_from_the_template_passes_its_specs() {
     let Some(runtime) = test_runtime("template", &[]) else {

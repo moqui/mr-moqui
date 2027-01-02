@@ -1297,7 +1297,7 @@ impl ResourceFacade {
     }
 
     /// The line diff from version `lhs` to version `rhs` of a file; an empty name is the current text. A version that
-    /// does not exist is an error naming it, and one over [`MAX_DIFF_BYTES`] is refused before either is read.
+    /// does not exist or is not UTF-8 is an error naming it, and one over [`MAX_DIFF_BYTES`] is refused before either is read.
     pub fn version_diff(&self, location: &str, lhs: &str, rhs: &str) -> Result<TextDiff, Error> {
         let location = strip_hash(location);
         for name in [lhs, rhs] {
@@ -1314,8 +1314,10 @@ impl ResourceFacade {
             if name.is_empty() {
                 return self.get(location)?.read_text();
             }
-            self.version_text(location, name)?
-                .ok_or_else(|| Error::new(format!("version {name} not found: {location}")))
+            let bytes = self
+                .read_version(location, name)?
+                .ok_or_else(|| Error::new(format!("version {name} not found: {location}")))?;
+            String::from_utf8(bytes).map_err(|_| Error::new(format!("version {name} is not UTF-8: {location}")))
         };
         let (old, new) = (text(lhs)?, text(rhs)?);
         let name = |name: &str| {

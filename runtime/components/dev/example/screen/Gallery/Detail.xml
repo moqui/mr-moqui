@@ -23,23 +23,23 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- the status the status-bar shows, on the framework's EntitySync flow (the gallery writes nothing, so it is in the URL) -->
     <parameter name="syncStatusId"/>
 
-    <transition name="list"><default-response url="../List"/></transition>
-    <transition name="record360"><default-response url="../Record360"/></transition>
+    <transition name="list" method="get"><default-response url="../List"/></transition>
+    <transition name="record360" method="get"><default-response url="../Record360"/></transition>
     <!-- the status-bar's transition: it gets the new status in statusId and answers this screen with it -->
-    <transition name="setStatus">
+    <transition name="setStatus" method="post">
         <parameter name="statusId"/>
         <actions><message>Gallery: ${enumId} would move to ${statusId}; nothing is written.</message></actions>
         <default-response url="."><parameter name="enumId"/><parameter name="syncStatusId" from="statusId"/></default-response>
     </transition>
-    <transition name="holdRecord">
+    <transition name="holdRecord" method="post">
         <actions><message>Gallery: ${enumId} would be put on hold; nothing is written.</message></actions>
         <default-response url="."/>
     </transition>
-    <transition name="cloneRecord">
+    <transition name="cloneRecord" method="post">
         <actions><message>Gallery: ${enumId} would be cloned; nothing is written.</message></actions>
         <default-response url="."/>
     </transition>
-    <transition name="retireRecord">
+    <transition name="retireRecord" method="post">
         <actions><message>Gallery: ${enumId} would be retired; nothing is written.</message></actions>
         <default-response url="."/>
     </transition>

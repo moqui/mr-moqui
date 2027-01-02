@@ -750,6 +750,14 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
                     <actions><script>ec.message.addError('Item 2 is not in stock')
                         throw new Error(ec.message.errorsString)</script></actions>
                 </service>
+                <service verb="refuse" noun="Marked">
+                    <actions><script>ec.message.addError('Item 2 is not in stock')
+                        throw Object.assign(new Error(ec.message.errorsString), ec.message.errorMark())</script></actions>
+                </service>
+                <service verb="refuse" noun="Nested">
+                    <actions><script>ec.service.sync().name('refuse#Marked').call()
+                        throw Object.assign(new Error(ec.message.errorsString), ec.message.errorMark())</script></actions>
+                </service>
                 <service verb="refuse" noun="Inner">
                     <actions><script>ec.message.addError('Item 3 is on hold')</script></actions>
                 </service>
@@ -878,6 +886,15 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
     );
     let (fault, errors) = fault_of("refuse#ThenRestate");
     assert!(!fault, "a throw that restates the refusal is one: {errors}");
+    assert_eq!(errors, "Item 2 is not in stock", "recorded once");
+    for name in ["refuse#Marked", "refuse#Nested"] {
+        let (fault, errors) = fault_of(name);
+        assert!(!fault, "{name}: {errors}");
+        assert_eq!(
+            errors, "Item 2 is not in stock",
+            "{name}: once, over each service it passes"
+        );
+    }
     let (fault, errors) = fault_of("missing#Tool");
     assert!(!fault, "a tool not built in is a refusal: {errors}");
     // a script body whose inner service refused (marking the transaction) and then touches an entity: the rollback-only
@@ -893,12 +910,20 @@ fn a_failed_body_is_a_fault_unless_it_restates_its_refusals() {
     );
     let (fault, errors) = fault_of("refuse#Twice");
     assert!(!fault, "a throw restating several refusals: {errors}");
+    assert_eq!(
+        errors, "Item 1 is not in stock\nItem 2 is not in stock",
+        "each recorded once"
+    );
     let (fault, errors) = fault_of("refuse#TwiceRestateOne");
     assert!(fault, "a throw restating only one of two refusals: {errors}");
     let (fault, errors) = fault_of("refuse#Indented");
     assert!(
         !fault,
         "a restating line is compared with its whitespace collapsed: {errors}"
+    );
+    assert!(
+        errors.contains("Could not place the order"),
+        "what the throw adds is kept: {errors}"
     );
     let (fault, errors) = fault_of("refuse#Short");
     assert!(

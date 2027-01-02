@@ -1396,7 +1396,7 @@ repository (Smithy).
 
 Repositories › **Add hosted root** adds a repository of this server's git hosting at a branch as a root with no working
 tree. Its tree and files are read as you, so the repository's view right decides what you see, and a user who may not
-view it does not see the root at all. Each **Save** (its commit message asked), New file, New folder, move and delete is
+view it does not see the root at all. Each **Save** (its commit message asked; in the terminal a field beside Save), New file, New folder, move and delete is
 one commit to the branch as you, which the repository's update right and branch rules allow or refuse as they would a
 push; a branch moved past the file answers with Compare. Nothing of it is loaded or run, and status, staging, stashes
 and Replace across files are off. Remove takes the root away (who added it, or the full tier).

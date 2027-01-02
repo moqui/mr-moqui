@@ -33,7 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
         <if condition="pagePath === '\u00a0'"><set field="pagePath" from="''"/></if>
     </always-actions>
 
-    <transition name="savePage">
+    <transition name="savePage" method="post">
         <actions>
             <!-- Multipart posts normalize textarea line endings to CRLF. Markdown edited here has LF line endings. -->
             <set field="pageText" from="String(pageText ?? '').replace(/\r\n?/g, '\n')"/>
@@ -46,7 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the co-edited document as a version of the page, with the note (CollabServices.save#CollabDocument checks the
         user may update the page) -->
-    <transition name="saveTogether">
+    <transition name="saveTogether" method="post">
         <actions>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" in-map="{wikiSpaceId:wikiSpaceId, pagePath:pagePath}"
                     out-map="saveInfo"/>
@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="versionName" from="null"/><parameter name="versionNameLhs" from="null"/><parameter name="versionNameRhs" from="null"/></default-response>
     </transition>
     <!-- a restore writes the old text as a new version, so nothing in the history is lost -->
-    <transition name="restoreVersion">
+    <transition name="restoreVersion" method="post">
         <actions>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" in-map="{wikiSpaceId:wikiSpaceId, pagePath:pagePath}"
                     out-map="restoreInfo"/>
@@ -71,12 +71,12 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="wikiSpaceId"/><parameter name="pagePath" from="pagePath || '\u00a0'"/>
             <parameter name="versionName" from="null"/><parameter name="versionNameLhs" from="null"/><parameter name="versionNameRhs" from="null"/></default-response>
     </transition>
-    <transition name="publishVersion">
+    <transition name="publishVersion" method="post">
         <service-call name="org.moqui.resource.WikiServices.set#PublishedVersion"/>
         <default-response url="."><parameter name="wikiSpaceId"/><parameter name="pagePath" from="pagePath || '\u00a0'"/><parameter name="versionName"/>
             <parameter name="versionNameLhs" from="null"/><parameter name="versionNameRhs" from="null"/></default-response>
     </transition>
-    <transition name="createGitSpace">
+    <transition name="createGitSpace" method="post">
         <actions>
             <service-call name="org.moqui.resource.WikiServices.create#WikiSpace"
                     in-map="{wikiSpaceId:'EXGIT', description:'Example wiki (git)', rootPageDirectory:'git://example-wiki'}"/>

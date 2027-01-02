@@ -381,6 +381,92 @@ fn email_notification_sends_the_screen_body_and_stores_the_email_message_id() {
     assert_eq!(sink.sent().len(), 1);
 }
 
+/// A notice that could not be mailed is in the mail queue also when its topic stores no mail: whose it is and why, without
+/// its words, which may hold a code or a link. One that went is not stored, nor one of an instance with no mail server.
+#[test]
+fn a_notice_that_could_not_be_mailed_is_kept_without_its_words() {
+    let _lock = moqui_core::user::session::cookie_property_lock();
+    let (ctx, facade) = open(ServicePools::idle());
+    let _entered = ctx.enter();
+    moqui_core::service::load_definitions().unwrap();
+    let _authz = ctx.disable_authz();
+    let (mut server, topic) = mail_topic(&facade);
+    let user = unique("erin");
+    account(&facade, &user, "erin@example.com");
+    let notify = || {
+        let mut note = NotificationMessage::new();
+        note.topic(&topic)
+            .user_id(&user)
+            .title("Your code is 481516")
+            .persist(true)
+            .email_message_save(false)
+            .send()
+            .unwrap();
+        // the daily digest takes only a notice whose row names no mail
+        let on_its_row = facade
+            .find(MESSAGE_USER)
+            .unwrap()
+            .eq(
+                "notificationMessageId",
+                Value::string(note.notification_message_id().unwrap()),
+            )
+            .one()
+            .unwrap()
+            .unwrap();
+        assert_eq!(text(&on_its_row, "emailMessageId"), "");
+        assert!(note.email_message_id_by_user_id().is_empty());
+    };
+    let stored = || {
+        let found = facade.find("moqui.basic.email.EmailMessage").unwrap();
+        found.eq("toUserId", Value::string(&user)).list().unwrap()
+    };
+    {
+        let sink = crate::SinkGuard::install();
+        notify();
+        assert_eq!((stored().len(), sink.sent().len()), (0, 1), "sent, and not stored");
+    }
+    // nothing listens there any more
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    server.set("smtpHost", Value::string("127.0.0.1"));
+    server.set("smtpPort", Value::string(port.to_string()));
+    server.update(&facade).unwrap();
+    notify();
+    let kept = stored();
+    let row = kept.iter().next().expect("the failed mail is kept");
+    assert_eq!(
+        [
+            "statusId",
+            "sendOutcome",
+            "toAddresses",
+            "toUserId",
+            "emailServerId",
+            "emailTemplateId"
+        ]
+        .map(|name| text(row, name)),
+        [
+            "ES_READY",
+            "retryable",
+            "erin@example.com",
+            &user,
+            "NOTE_SMTP",
+            "NOTE_MAIL"
+        ]
+    );
+    assert!(!text(row, "sendError").is_empty());
+    for name in ["subject", "body", "bodyText"] {
+        assert_eq!(text(row, name), "", "{name}");
+    }
+    // no mail server set up is no failure
+    server.set("smtpHost", Value::string(""));
+    server.update(&facade).unwrap();
+    notify();
+    assert_eq!(stored().len(), 1);
+}
+
 /// The daily digest: one email per user of the unviewed notifications on the topics they get as a digest (the topic's
 /// default or their own choice), not those a topic emailed at once or an earlier digest carried; each row is marked.
 #[test]

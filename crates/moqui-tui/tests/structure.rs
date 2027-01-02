@@ -266,6 +266,39 @@ fn a_dialog_among_a_button_menus_items_opens_from_the_menu_and_is_no_stop_of_its
     assert_eq!(session.focus_id(), "AddThing.name");
 }
 
+/// A `row-selection` action posts the rows selected in the list. In a board, tree or lanes of it none can be selected, so its
+/// actions are there only with the list, as in the browser.
+#[test]
+fn the_actions_of_selected_rows_show_with_the_list_and_not_with_a_view_of_it() {
+    let json = r#"{ "v": 1, "screen": { "path": "/rows", "title": "Rows" }, "c": [
+      { "t": "formList", "id": "Rows", "name": "Rows", "columns": [{ "title": "Name" }],
+        "rowSelection": { "idField": "id", "parameter": "ids", "listMode": "true" },
+        "rows": [{ "id": "0", "key": "R1", "cells": ["One"] }],
+        "views": { "formId": "Rows", "chosen": "lanes", "kinds": ["list", "lanes"], "lanes": { "items": [], "lanes": [] } } },
+      { "t": "form", "id": "Cut", "name": "Cut", "transitionUrl": "/cut", "list": "Rows",
+        "c": [ { "t": "field", "id": "Cut.go", "name": "go", "title": "Cut", "w": { "kind": "submit", "text": "Cut" } } ] },
+      { "t": "dialog", "id": "CopyTo", "title": "Copy to", "button": "Copy to", "list": "Rows", "c": [] },
+      { "t": "link", "id": "after", "text": "After", "url": "/after" } ] }"#;
+    let link = FakeLink::from_json(&[json]).unwrap();
+    let mut session = Session::start("/rows");
+    session.run_now(&link);
+    let keys = |session: &Session| -> Vec<String> {
+        let order = session.focus_order().iter();
+        order.map(|item| item.key.clone()).collect()
+    };
+    assert_eq!(keys(&session), ["Rows~lanes", "after"]);
+    focus(&mut session, &link, "Rows~lanes");
+    press(&mut session, &link, Key::Char('v'));
+    assert_eq!(keys(&session), ["Rows", "Cut.go", "CopyTo", "after"]);
+    press(&mut session, &link, Key::Char('v'));
+    assert_eq!(keys(&session), ["Rows~lanes", "after"]);
+    press(&mut session, &link, Key::F(5));
+    assert_eq!(keys(&session), ["Rows~lanes", "after"]);
+    focus(&mut session, &link, "Rows~lanes");
+    press(&mut session, &link, Key::Char('v'));
+    assert_eq!(keys(&session), ["Rows", "Cut.go", "CopyTo", "after"]);
+}
+
 #[test]
 fn a_status_bar_shows_its_stages_and_its_transitions_ask_first() {
     let (mut session, link) = tree_session();

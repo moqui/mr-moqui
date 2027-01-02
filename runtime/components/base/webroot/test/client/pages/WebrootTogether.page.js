@@ -9,7 +9,7 @@ test("two pages come to the same values, whatever order they type and hear in", 
     const chance = (below) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % below; };
     const pages = ["a", "b", "c"].map((mark) => {
         const page = { mark, out: [], in: [], listeners: [] };
-        const stub = { on: true, tab: "tab-" + mark, now: () => 0, visible: () => true, partOf: () => null, control: () => null, state: { people: [], conflicts: [] }, formNow: (form) => form, textOf: () => "", drawPeople() {}, offered() {},
+        const stub = { on: true, tab: "tab-" + mark, now: () => 0, visible: () => true, partOf: () => null, control: () => null, state: { people: [], conflicts: [] }, formNow: (form) => form, textOf: () => "", drawPeople() {}, offered() {}, anyDialog: () => false,
             typedNames: (form) => Object.keys(form.fields).filter((name) => form.fields[name] !== form.fieldsOriginal[name] && !(form.watchAuto_ && form.watchAuto_[name] === form.fields[name])),
             saved(form, values) { Object.assign(form.fieldsOriginal, values); }, conflict(form, name) { page.asked = name; },
             client: { isOpen: () => true, registerListener(topic, fn) { page.listeners.push(fn); }, onState() {}, send(message) { page.out.push(JSON.parse(JSON.stringify(message))); } } };
@@ -106,6 +106,14 @@ test("a form others share is offered, and what was typed before is taken along o
     assert.ok(!room.log.some(([, message]) => message.field === "own"), "a field the server does not name stays here");
     assert.equal(room.members.size, 2);
     await until("the dialog closed", () => !$("[data-conflict=name]"));
+});
+
+// over a dialog: WebrootTogetherDialog.spec.js
+test("folded, the window is a chip", async () => {
+    watch.showPeople(false);
+    await settle();
+    assert.ok(button("people"));
+    await press("people");
 });
 
 test("a value goes as it is the same for all, and what another typed is not the user's own", async () => {

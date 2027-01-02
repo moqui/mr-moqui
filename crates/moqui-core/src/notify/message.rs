@@ -1060,6 +1060,7 @@ fn send_emails(
         params.insert("bodyParameters".to_string(), Value::Map(wrapped.clone()));
         params.insert("toUserId".to_string(), Value::string(user_id));
         params.insert("createEmailMessage".to_string(), Value::Bool(save));
+        params.insert("keepIfFailed".to_string(), Value::Bool(true));
         // A caller's error, or an earlier recipient's, must not suppress another independent send.
         let out = match crate::service::call::sync_with(
             EMAIL_SERVICE,
@@ -1077,7 +1078,8 @@ fn send_emails(
         };
         let email_message_id = out.get("emailMessageId").map(to_plain_string).unwrap_or_default();
         let delivered = out.get("messageId").is_some_and(|id| !to_plain_string(id).is_empty());
-        if email_message_id.is_empty() {
+        // one kept only as it failed is the mail queue's: the user's row without it may still go in a digest
+        if !save || email_message_id.is_empty() {
             continue;
         }
         if let Some(id) = notification_message_id.filter(|id| !id.is_empty()) {

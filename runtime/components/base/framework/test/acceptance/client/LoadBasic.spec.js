@@ -1,7 +1,7 @@
 // A basic load test of the framework's own screens and REST (plans/archive/ClientTestHarness.md 8), as the user test.load
 // that test/ClientFixtures.spec.js makes (VIEW on System, MOQUI_API and the Enumeration entity). By default 4 users for
 // 10 seconds, a smoke test of each --serve run; a real run is
-//     moqui test-client framework --spec LoadBasic --param users=50 --param duration=120
+//     moqui test-client framework --serve --acceptance --spec LoadBasic --param users=50 --param duration=120
 // with the JSON in <out>/load kept for comparison. Params: users, duration, maxP95 (ms, 2000 by default, loose so CI
 // does not flake), loadPassword.
 //

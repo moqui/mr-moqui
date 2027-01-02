@@ -61,7 +61,8 @@ url = { workspace = true }
 indexmap = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+# unbounded_depth: a script's syntax tree nests past the 128 levels read by default (src/script/parse.rs `estree`)
+serde_json = { workspace = true, features = ["unbounded_depth"] }
 rcgen = { workspace = true, optional = true }
 ironcalc = { workspace = true, optional = true }
 calamine = { workspace = true, optional = true }

@@ -1170,12 +1170,13 @@ pub(crate) fn told(text: String) -> String {
     }
 }
 
-/// [`told`] of all the errors of the request: one that only says the others again is left out.
-pub(crate) fn told_errors(errors: Vec<String>) -> Vec<String> {
+/// [`told`] of all the errors of the request: one that only says the others again is left out, and a page's transition has
+/// those whose codes name a field apart.
+pub(crate) fn told_errors(errors: Vec<String>) -> (Vec<String>, Vec<crate::context::ValidationError>) {
     if page_transition() {
-        refusal_codes::errors_in_words(&errors)
+        refusal_codes::errors_by_field(&errors)
     } else {
-        errors
+        (errors, Vec::new())
     }
 }
 
@@ -1507,8 +1508,13 @@ fn head_sent(web: &WebSlot, name: &str) -> bool {
 /// has its own or is a JSON-RPC answer, and the status is [`error_status`]'s: 400 for a refusal, 500 for a fault. A
 /// page's transition tells its refusals in words, with their codes in `reasonCodes` ([`refusal_codes`]).
 pub(crate) fn send_json_response(value: Value) {
+    send_json_with_status(200, value);
+}
+
+/// [`send_json_response`] with the status it has where there is no error.
+pub(crate) fn send_json_with_status(ok_status: u16, value: Value) {
     if let Value::String(text) = value {
-        send_bytes(200, "application/json", text.into_bytes());
+        send_bytes(ok_status, "application/json", text.into_bytes());
         return;
     }
     let mut codes = page_transition().then(refusal_codes::Codes::default);
@@ -1542,7 +1548,7 @@ pub(crate) fn send_json_response(value: Value) {
     }
     let errors = message_errors();
     let status = if errors.is_empty() {
-        200
+        ok_status
     } else {
         match &mut value {
             Value::Map(map) if !map.contains_key("errors") && !map.contains_key("jsonrpc") => {

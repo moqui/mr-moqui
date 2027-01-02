@@ -1194,6 +1194,7 @@ impl Termination {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{signal, SignalKind};
+            crate::echo::signals::answered();
             Self {
                 terminate: signal(SignalKind::terminate()).ok(),
                 interrupt: signal(SignalKind::interrupt()).ok(),

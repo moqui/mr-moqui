@@ -58,6 +58,32 @@ const TRANSITIONS: &str = r#"
         <actions><script>ec.message.addError('Write a title')</script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="ofFields" require-session-token="false">
+        <actions><script><![CDATA[
+            ec.message.addError('Error: VALUE_INVALID[title]: Write a title\nVALUE_INVALID[note]: Write a note\nORDER_CLOSED: The order is closed')
+        ]]></script></actions>
+        <default-response url="."/><error-response url="."/>
+    </transition>
+    <transition name="said" require-session-token="false">
+        <actions><script>ec.message.addMessage('Marked as read', 'success')</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="accepted" require-session-token="false">
+        <actions><script>ec.message.addMessage('Marked as read', 'success'); ec.web.response.setStatus(202)</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="empty" require-session-token="false">
+        <actions><script>ec.message.addMessage('Marked as read', 'success'); ec.web.response.setStatus(204)</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="quiet" require-session-token="false">
+        <actions><script>1</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="wrote" require-session-token="false">
+        <actions><script>ec.message.addMessage('Marked as read'); ec.web.sendTextResponse('3 rows')</script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="thrown" require-session-token="false">
         <actions><script>const error = new Error('ORDER_CLOSED: The order is closed'); error.moquiErrorKind = 'Conflict'; throw error</script></actions>
         <default-response url="."/>
@@ -199,6 +225,55 @@ fn a_pages_transition_tells_a_refusal_in_words_with_its_codes_beside_them() {
     // no code, no field for one
     let plain = json_of(&post("/none"));
     assert_eq!(plain, json!({"errorCode": 400, "errors": "Write a title"}));
+}
+
+/// The form that has the field shows its refusal there; the text has every line, for the other clients.
+#[test]
+fn a_refusal_whose_code_names_a_field_is_told_with_the_field() {
+    let site = Site::new("fields");
+    let world = World::open("");
+    let refused = json_of(&posted(&world, &site.page, "/ofFields", "application/json"));
+    assert_eq!(refused["errors"], "Write a title\nWrite a note\nThe order is closed");
+    assert_eq!(
+        refused["fieldRefusals"],
+        json!([{"field": "title", "message": "Write a title"}, {"field": "note", "message": "Write a note"}])
+    );
+    assert_eq!(refused["reasonCodes"], json!(["VALUE_INVALID", "ORDER_CLOSED"]));
+    // a validation error has its field already, also in the text a service threw on
+    for path in ["/refuse", "/own", "/again"] {
+        let refused = json_of(&posted(&world, &site.page, path, "application/json"));
+        assert!(refused.get("fieldRefusals").is_none(), "{path}: {refused}");
+    }
+}
+
+/// A background form shows what the transition it posts to has to say; with nothing to say the answer is empty.
+#[test]
+fn a_transition_with_no_response_answers_its_messages_to_a_json_request() {
+    let site = Site::new("said");
+    let world = World::open("");
+    let said = posted(&world, &site.page, "/said", "application/json");
+    assert_eq!(said.status, 200);
+    assert_eq!(
+        json_of(&said),
+        json!({"messageInfos": [{"message": "Marked as read", "type": "success"}], "messages": "Marked as read"})
+    );
+    // with the status the actions set, and no body where that has none
+    let accepted = posted(&world, &site.page, "/accepted", "application/json");
+    assert_eq!((accepted.status, json_of(&accepted)), (202, json_of(&said)));
+    let empty = posted(&world, &site.page, "/empty", "application/json");
+    assert_eq!((empty.status, empty.body_text().as_str()), (204, ""));
+    for (path, accept, body) in [
+        ("/said", "text/html", ""),
+        ("/quiet", "application/json", ""),
+        ("/wrote", "application/json", "3 rows"),
+    ] {
+        let answer = posted(&world, &site.page, path, accept);
+        assert_eq!(
+            (answer.status, answer.body_text().as_str()),
+            (200, body),
+            "{path} {accept}"
+        );
+    }
 }
 
 /// The plain html client goes on to the next page, which shows what the transition left.

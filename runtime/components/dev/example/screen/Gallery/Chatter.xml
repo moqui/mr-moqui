@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="hide"/>
 
     <!-- the @ list of the note editor: users whose name or username has the term, as [{id, label}] -->
-    <transition name="mentionSearch" read-only="true">
+    <transition name="mentionSearch" method="get" read-only="true">
         <actions>
             <entity-find entity-name="moqui.security.UserAccount" list="userList" limit="10">
                 <econditions combine="or">
@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the card of the record for m-record-card (docs/ui/Qvt-Client.md, Record cards); BOSS answers it from lookup#ById -->
-    <transition name="recordCard" read-only="true">
+    <transition name="recordCard" method="get" read-only="true">
         <actions>
             <entity-find-one entity-name="moqui.basic.Enumeration" value-field="enumeration">
                 <field-map field-name="enumId" from="recordId"/></entity-find-one>
@@ -60,7 +60,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- the Log note form: the HTML cleaned by a service parameter with allow-html="safe", answered as JSON so the panel stays -->
-    <transition name="logNote">
+    <transition name="logNote" method="post">
         <actions>
             <service-call name="example.ExampleServices.clean#GalleryNote" in-map="{noteText: noteText}" out-map="cleaned"/>
             <script><![CDATA[
