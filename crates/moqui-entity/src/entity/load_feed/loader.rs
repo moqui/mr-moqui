@@ -593,10 +593,9 @@ pub(super) fn refuse_account_identity(
     let Some(stored) = stored.filter(|stored| !is_unnamed_account(stored)) else {
         return Ok(());
     };
-    let text = |value: Option<&Value>| value.map(to_plain_string).unwrap_or_default();
     let changed = set
         .iter()
-        .find(|field| text(fields.get(**field)) != text(stored.get(field)));
+        .find(|field| !crate::entity::sensitive::same_account_value(fields.get(**field), stored.get(field)));
     if !options.keep_account_identity {
         return match changed {
             Some(field) => Err(Error::new(format!(

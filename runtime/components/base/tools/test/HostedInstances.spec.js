@@ -228,18 +228,22 @@ feature("Service Run sets no account's password and changes no existing account'
             return out
         }
         const password = run({ currentPassword: "spec-forged-hash", passwordHashType: "NONE" })
+        const cleared = run({ currentPassword: "" })
+        const age = run({ passwordSetDate: "2020-01-01 00:00:00" })
         const email = run({ emailAddress: "taken@spec.invalid" })
         const name = run({ userFullName: "Spec Renamed" })
         ec.artifactExecution.disableAuthz()
         const stored = ec.entity.find("moqui.security.UserAccount").condition("userId", "SPEC_HI_TARGET").useCache(false).one()
-        const out = { password, email, name, currentPassword: stored.currentPassword, emailAddress: stored.emailAddress,
+        const out = { password, cleared, age, email, name, currentPassword: stored.currentPassword, emailAddress: stored.emailAddress,
             userFullName: stored.userFullName }
         ec.entity.find("moqui.security.UserAccount").condition("userId", "SPEC_HI_TARGET").deleteAll()
         ec.artifactExecution.enableAuthz()
         return out
     },
-    then({ password, email, name, currentPassword, emailAddress, userFullName }) {
+    then({ password, cleared, age, email, name, currentPassword, emailAddress, userFullName }) {
         password.includes("is not taken by a generic call")
+        cleared.includes("is not taken by a generic call")
+        age.includes("is changed through the account services")
         email.includes("is changed through the account services")
         name.trim() == ""
         currentPassword == "spec-original-hash"

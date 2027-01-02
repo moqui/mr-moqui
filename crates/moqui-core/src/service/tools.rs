@@ -145,7 +145,7 @@ fn print_document(
     job.insert("document".to_string(), Value::Bytes(bytes));
     let mut send = BTreeMap::new();
     send.insert("printJob".to_string(), Value::Map(job.into_iter().collect()));
-    if matches!(parameters.get("connectionTest"), Some(Value::Bool(true))) {
+    if connection_test(parameters)? {
         send.insert("connectionTest".to_string(), Value::Bool(true));
     }
     let sent = call(SEND_INTERNAL, &send, &CallOptions::default());
@@ -153,6 +153,14 @@ fn print_document(
         out.insert("jobId".to_string(), job_id.clone());
     }
     Ok(out)
+}
+
+/// Whether a print is the test print of a printer that is disabled until one passes (`connectionTest`, which
+/// ConfigurationServices `test#Connection` sends): only from a holder of the permission that test needs. Anyone else's
+/// mark is left out, and the job is as any other.
+fn connection_test(parameters: &BTreeMap<String, Value>) -> Result<bool, LibError> {
+    Ok(matches!(parameters.get("connectionTest"), Some(Value::Bool(true)))
+        && crate::user::has_permission("ADMIN_CONNECTION_MANAGE").map_err(LibError::from)?)
 }
 
 /// Whether `print#ResourceDocument` reads `location`: a stored document, in the database (`dbresource://`) or the content
@@ -385,8 +393,7 @@ fn send_print_job_internal(
         .and_then(crate::script::value_map)
         .unwrap_or_default();
     let print_job_id = map_text(&job, "printJobId");
-    // the test print of a printer that is disabled until a test of it passes (ConfigurationServices test#Connection)
-    let testing = matches!(parameters.get("connectionTest"), Some(Value::Bool(true)));
+    let testing = connection_test(parameters)?;
     let (job_id, error) = match send_job(&job, facade, testing)? {
         Ok(result) => (result.job_id, result.error),
         Err(message) => (None, Some(message)),

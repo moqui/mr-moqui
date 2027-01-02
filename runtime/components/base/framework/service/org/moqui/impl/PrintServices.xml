@@ -58,7 +58,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="contentType"/>
             <parameter name="connectionTest" type="Boolean" default="false"><description>The test print of
                 org.moqui.admin.ConfigurationServices.test#Connection: sent to a printer that is disabled until a test
-                print passes, which takes no other job</description></parameter>
+                print passes, which takes no other job. Taken from a holder of ADMIN_CONNECTION_MANAGE, as that test
+                is, and left out for anyone else</description></parameter>
 
             <parameter name="inputStream" type="InputStream"><description>The document may be passed in this
                 parameter as an InputStream or in the serialBlob field as a wrapped byte[].</description></parameter>

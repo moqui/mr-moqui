@@ -2176,7 +2176,8 @@ pub fn generic_entity_refusal(
     Ok(None)
 }
 
-/// Why a generic call's entity-auto write of a `UserAccount` may not go, or None: it sets a password field, or changes
+/// Why a generic call's entity-auto write of a `UserAccount` may not go, or None: it sets or clears a password field (a
+/// blank one of a new account, as a form of every field sends it, clears nothing), or changes
 /// an identity field (`username`, `emailAddress`, `disabled` and the rest) of an account that is there, as the
 /// generic tools' `protectUserAccounts` refuses; a new account may be created with its identity fields. Identity and
 /// password changes go through the account services and screens, which check who may change whom
@@ -2198,8 +2199,12 @@ pub fn account_write_refusal(
     if verb == "delete" || !sensitive::is_user_account_entity(&full_name) {
         return Ok(None);
     }
-    let set = |field: &str| parameters.get(field).is_some_and(|value| !is_empty(value));
-    if let Some(field) = sensitive::USER_ACCOUNT_SECRET_FIELDS.iter().find(|field| set(field)) {
+    let given = |field: &str| {
+        parameters
+            .get(field)
+            .is_some_and(|value| verb != "create" || !is_empty(value))
+    };
+    if let Some(field) = sensitive::USER_ACCOUNT_SECRET_FIELDS.iter().find(|field| given(field)) {
         return Ok(Some(format!(
             "The {field} of {full_name} is not taken by a generic call of its entity-auto services"
         )));
@@ -2227,10 +2232,9 @@ pub fn account_write_refusal(
     let Some(stored) = stored else {
         return Ok(None);
     };
-    let text = |value: Option<&Value>| value.map(moqui_lib::object::to_plain_string).unwrap_or_default();
     Ok(named
         .into_iter()
-        .find(|field| text(parameters.get(*field)) != text(stored.get(field)))
+        .find(|field| !sensitive::same_account_value(parameters.get(*field), stored.get(field)))
         .map(|field| {
             format!(
                 "The {field} of an existing {full_name} is changed through the account services, not by a generic call"

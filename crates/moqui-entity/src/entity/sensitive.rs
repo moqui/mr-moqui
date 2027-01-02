@@ -34,7 +34,8 @@ pub const USER_ACCOUNT_SECRET_FIELDS: &[&str] = &[
 /// `UserAccount` fields that control authentication and identity: the sign-in name, where a reset is mailed, the
 /// provider link (`externalUserId`, `externalAuthFlowId`) and the key a key sign-in is checked by (`publicKey`), the
 /// flags and the counters, and what ends, marks or recovers an account (`terminateDate`, which a cleared one reopens an
-/// ended account by; `displayAccount`; `passwordHint`; `resetPasswordSetDate`; SEC-ADM-89), and the username's
+/// ended account by; `displayAccount`; `passwordHint`; `resetPasswordSetDate`; SEC-ADM-89), when the password was set,
+/// which the password's age is counted from (`passwordSetDate`), and the username's
 /// canonical form that every sign-in finds the account by (`canonicalUsername`, set only by its rule; Sealed-Secrets
 /// §3.6), and the party an application puts the account on (Mantle's `partyId`), whose organizations decide the records
 /// the user works with. No generic write takes them,
@@ -57,8 +58,25 @@ pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "displayAccount",
     "passwordHint",
     "resetPasswordSetDate",
+    "passwordSetDate",
     "partyId",
 ];
+
+/// Whether a write's value of an account field (`given`) is the one the account has (`stored`): as text, and a date as
+/// the time its text names.
+#[must_use]
+pub fn same_account_value(given: Option<&Value>, stored: Option<&Value>) -> bool {
+    let text = |value: Option<&Value>| value.map(moqui_lib::object::to_plain_string).unwrap_or_default();
+    if text(given) == text(stored) {
+        return true;
+    }
+    match (given, stored) {
+        (Some(given @ Value::String(_)), Some(Value::Timestamp(_))) => {
+            text(Some(&moqui_lib::object::basic_convert(given, "Timestamp").value)) == text(stored)
+        }
+        _ => false,
+    }
+}
 
 /// Identity-admin entities (not `UserAccount`), by simple name or short alias in lower case.
 const IDENTITY_ADMIN_ENTITY_KEYS: &[&str] = &[

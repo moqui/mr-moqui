@@ -136,7 +136,8 @@ impl crate::print::PrintClient for FakePrinter {
 }
 
 /// Admin P11: a printer that is disabled until a test print passes takes no job but that test print
-/// (`connectionTest`), which `org.moqui.admin.ConfigurationServices.test#Connection` sends.
+/// (`connectionTest`), which `org.moqui.admin.ConfigurationServices.test#Connection` sends, for a holder of the
+/// permission that test needs.
 #[test]
 fn a_disabled_printer_takes_only_its_connection_test() {
     let _print = crate::print::print_test_lock();
@@ -172,10 +173,44 @@ fn a_disabled_printer_takes_only_its_connection_test() {
 
     context.message().clear();
     call.insert("connectionTest".to_string(), Value::Bool(true));
+    crate::user::session::set_user("PRINT_USER", "print.user");
+    crate::service::sync("org.moqui.impl.PrintServices.print#Document", &call).unwrap();
+    assert!(
+        errors(&context).contains("is disabled until a test print passes"),
+        "{}",
+        errors(&context)
+    );
+
+    context.message().clear();
+    for (entity, fields) in [
+        ("moqui.security.UserGroup", vec![("userGroupId", "PRINT_ADMIN")]),
+        (
+            "moqui.security.UserGroupMember",
+            vec![("userGroupId", "PRINT_ADMIN"), ("userId", "PRINT_ADA")],
+        ),
+        (
+            "moqui.security.UserGroupPermission",
+            vec![
+                ("userGroupId", "PRINT_ADMIN"),
+                ("userPermissionId", "ADMIN_CONNECTION_MANAGE"),
+            ],
+        ),
+    ] {
+        let mut row = facade.make_value(entity).unwrap();
+        for (name, value) in &fields {
+            row.set(*name, Value::string(*value));
+        }
+        if fields.len() > 1 {
+            row.set("fromDate", crate::user::stamp_value(1));
+        }
+        row.create(&facade).unwrap();
+    }
+    crate::user::session::set_user("PRINT_ADA", "print.ada");
     let out = crate::service::sync("org.moqui.impl.PrintServices.print#Document", &call).unwrap();
     assert_eq!(errors(&context), "");
     assert_eq!(out.get("jobId"), Some(&Value::I32(42)));
     assert_eq!(printer.printed.lock().unwrap().len(), 1);
+    crate::user::session::clear_login();
     crate::print::clear_print_client();
 }
 
