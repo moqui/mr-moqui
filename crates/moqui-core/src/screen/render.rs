@@ -524,7 +524,7 @@ impl RenderState {
             mode_by_option: Cell::new(false),
             output_kind,
             binary,
-            xlsx: RefCell::new(super::xlsx::XlsxBook::default()),
+            xlsx: RefCell::new(super::xlsx::XlsxBook::new(facade.conf().xlsx_max_cells)),
             macro_location,
             screen_path_index: Cell::new(0),
             page_path: std::cell::OnceCell::new(),

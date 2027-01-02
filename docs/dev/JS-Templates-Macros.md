@@ -28,7 +28,7 @@ server beside these.
 | `text` | `text/plain` | `ScreenText.js` | Fixed-width columns |
 | `csv` | `text/csv` | `ScreenCsv.js` | A UTF-8 BOM, then a header line and a line per row for each form-list. The renderer writes the BOM as it opens the response (`sri::start_output`), so Excel reads the file as UTF-8 and not as the system code page; a screen whose actions sent their own response gets none |
 | `xml` | `text/xml` | `ScreenXml.js` | An element per screen, an entry per form-list row |
-| `xlsx` | the spreadsheet type | `ScreenXlsx.js` | A workbook with a sheet per form-list. A binary mode (`screen-output`): the unit fills the workbook with `sri.xlsx*` calls and writes no text |
+| `xlsx` | the spreadsheet type | `ScreenXlsx.js` | A workbook with a sheet per form-list. A binary mode (`screen-output`): the unit fills the workbook with `sri.xlsx*` calls and writes no text. Its cells are limited ([Screen-Output](../ui/Screen-Output.md#rows)) |
 
 Other files there:
 

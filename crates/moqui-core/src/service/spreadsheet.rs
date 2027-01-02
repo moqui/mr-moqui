@@ -1406,7 +1406,7 @@ mod tests {
             let qty_value = if id.is_empty() { Value::Null } else { Value::F64(qty) };
             book.cell(&[(id_value, String::new())], Default::default()).unwrap();
             book.cell(&[(qty_value, String::new())], Default::default()).unwrap();
-            book.end_row();
+            book.end_row().unwrap();
         }
         let bytes = book.to_bytes().unwrap();
         let mut parameters = BTreeMap::new();

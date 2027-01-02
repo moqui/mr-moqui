@@ -109,11 +109,11 @@
         const cells = fields.map((field) => S.hideGuard(field, cellCode(field))).join("");
         return js`
             {
-                const $info = sri.openFormList(${jsString(attr(node, "name"))});
+                // the rows come one at a time where the list has no aggregation (docs/ui/Screen-Output.md)
+                const $info = sri.openFormList(${jsString(attr(node, "name"))}, true);
                 sri.xlsxSheet(${S.expandNoL10nExpr(attr(node, "name"))});
                 ${headers}
-                for (let $index = 0; $index < $info.count; $index++) {
-                    sri.startFormListRow($info, $index);
+                for (let $index = 0; sri.startFormListRow($info, $index); $index++) {
                     try {
                         ${cells}
                         sri.xlsxEndRow();

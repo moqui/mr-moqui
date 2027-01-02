@@ -1397,7 +1397,7 @@ fn xlsx_cell_count(_: &mut Call<'_>) -> Result<Ret, HostError> {
 }
 
 fn xlsx_end_row(_: &mut Call<'_>) -> Result<Ret, HostError> {
-    read_render(|state| state.xlsx.borrow_mut().end_row())?;
+    in_render(|state| state.xlsx.borrow_mut().end_row())?;
     Ok(Ret::Undefined)
 }
 

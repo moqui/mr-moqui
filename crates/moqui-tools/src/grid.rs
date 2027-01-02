@@ -1807,7 +1807,7 @@ impl TableWriter {
                 )
                 .map_err(|err| Error::new(err.to_string()))?;
             }
-            book.end_row();
+            book.end_row()?;
         }
         self.rows += 1;
         Ok(())

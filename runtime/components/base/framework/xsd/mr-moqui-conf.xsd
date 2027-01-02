@@ -1953,6 +1953,10 @@ along with this software (see the LICENSE.md file). If not, see
                 form-list may draw with no page keys ({list}Count, {list}PageMaxIndex) before the log warns of it, once for
                 each screen's form; 0 never warns. Not for a csv or xlsx render or pageNoLimit, which ask for every row, nor
                 a list streamed from its cursor. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="xlsx-max-cells" type="xs:string" default="2000000"><xs:annotation><xs:documentation>The cells
+                an xlsx export of a screen may have in all its sheets, each 100 bytes of a text counted as one more; an
+                export past it fails with an error that says so, as the workbook is kept in memory until it is sent. 0 is no
+                limit but the format's own 1,048,576 rows in a sheet. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="default-autocomplete-rows" type="xs:string" default="10"/>
             <xs:attribute name="system-home-dashboard" type="xs:string"><xs:annotation><xs:documentation>The dashboard the System home shows as its Activity strip, by its definition id; empty for the shipped system-home.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="tx-cache" type="boolean" default="true"><xs:annotation><xs:documentation>A screen transition's transaction (and a screen's with begin-transaction) holds its writes in the transaction cache, as a service marked transaction="cache" does; false begins it as transaction="use". Read once.</xs:documentation></xs:annotation></xs:attribute>

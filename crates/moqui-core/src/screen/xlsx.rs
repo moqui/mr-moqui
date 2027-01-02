@@ -21,7 +21,9 @@
 //! The styles are the Java ones: a bold centered header on grey, the header row frozen, a string left-aligned and
 //! wrapped, a number centered (right-aligned with `align="right"`), a currency or `.00` format right-aligned with
 //! negatives in red, and dates as `yyyy-MM-dd`, times as `HH:mm:ss`, time stamps as `yyyy-MM-dd HH:mm`. Columns are
-//! fitted to their text. A date is an Excel serial number with a date format, as POI wrote it.
+//! fitted to their text. The rows come one at a time, but the workbook is kept whole until it is sent, so its cells are
+//! counted and an export past `screen-facade@xlsx-max-cells`, or past the format's rows in a sheet, fails. A date is an
+//! Excel serial number with a date format, as POI wrote it.
 
 use std::borrow::Cow;
 
@@ -29,7 +31,7 @@ use jiff::civil::{Date, DateTime, Time};
 use moqui_lib::format::ToPrimitive;
 use moqui_lib::object::Value;
 
-use crate::context::Error;
+use crate::context::{Error, ErrorKind};
 use crate::l10n;
 use crate::workbook::{Align, CellStyle, WorkbookWriter};
 
@@ -39,6 +41,11 @@ const HEADER_FILL: &str = "#969696";
 const SHEET_NAME_MAX: usize = 31;
 /// Excel's limit on the characters in one cell.
 const CELL_TEXT_MAX: usize = 32_767;
+
+/// Excel's limit on the rows of a sheet, the header row among them.
+const SHEET_ROWS_MAX: usize = 1_048_576;
+/// The bytes of text that count as one cell more against the workbook's limit of cells.
+const CELL_TEXT_UNIT: usize = 100;
 
 /// How a number cell is shown: the field's `align` and the widget's currency or `.00` format.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -75,9 +82,31 @@ struct Sheet {
 #[derive(Debug, Default)]
 pub struct XlsxBook {
     sheets: Vec<Sheet>,
+    /// The cells it may have; 0 is no limit.
+    max_cells: usize,
+    /// The cells so far, a long text counted as more than one.
+    cells: usize,
+    /// Why it took no more rows: an export cut short is never sent.
+    over: Option<String>,
 }
 
 impl XlsxBook {
+    /// A workbook of at most `max_cells` cells in all its sheets (0 is no limit), each [`CELL_TEXT_UNIT`] bytes of a text
+    /// counted as one more.
+    pub fn new(max_cells: usize) -> Self {
+        Self {
+            max_cells,
+            ..Self::default()
+        }
+    }
+
+    /// The error of a workbook past a limit, kept so that [`Self::to_bytes`] answers it too.
+    fn refuse(&mut self, message: String) -> Error {
+        self.sheets.clear();
+        self.over = Some(message.clone());
+        Error::of_kind(ErrorKind::BadRequest, message)
+    }
+
     /// Start the sheet of a form-list. Its rows follow.
     pub fn start_sheet(&mut self, name: &str) {
         self.sheets.push(Sheet {
@@ -99,7 +128,7 @@ impl XlsxBook {
     ///
     /// # Errors
     ///
-    /// Returns an error when a value cannot be formatted with its widget's format.
+    /// Returns an error when a value cannot be formatted with its widget's format, or the workbook has too many cells.
     pub fn cell(&mut self, values: &[(Value, String)], hints: CellHints) -> Result<(), Error> {
         let value = if values.is_empty() {
             CellValue::Empty
@@ -125,6 +154,18 @@ impl XlsxBook {
             }
             CellValue::Text(text)
         };
+        let text = if let CellValue::Text(text) = &value {
+            text.len()
+        } else {
+            0
+        };
+        self.cells = self.cells.saturating_add(1 + text / CELL_TEXT_UNIT);
+        if self.max_cells > 0 && self.cells > self.max_cells {
+            return Err(self.refuse(format!(
+                "The list is too large for a spreadsheet: it has more than {} cells. Find fewer rows, or export it as CSV.",
+                self.max_cells
+            )));
+        }
         if let Some(sheet) = self.sheets.last_mut() {
             sheet.row.push(Cell { value, hints });
         }
@@ -132,11 +173,24 @@ impl XlsxBook {
     }
 
     /// End the current row.
-    pub fn end_row(&mut self) {
-        if let Some(sheet) = self.sheets.last_mut() {
-            let row = std::mem::take(&mut sheet.row);
-            sheet.rows.push(row);
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the sheet has as many rows as the format allows.
+    pub fn end_row(&mut self) -> Result<(), Error> {
+        let Some(sheet) = self.sheets.last_mut() else {
+            return Ok(());
+        };
+        // the header is a row too
+        if sheet.rows.len() + 1 >= SHEET_ROWS_MAX {
+            return Err(self.refuse(format!(
+                "The list is too large for a spreadsheet: a sheet has at most {SHEET_ROWS_MAX} rows. Find fewer rows, or \
+                 export it as CSV."
+            )));
         }
+        let row = std::mem::take(&mut sheet.row);
+        sheet.rows.push(row);
+        Ok(())
     }
 
     /// The cells of the current row so far.
@@ -152,8 +206,12 @@ impl XlsxBook {
     ///
     /// # Errors
     ///
-    /// Returns "No sheets rendered" when the screen had no form-list, as in Java, or the writer's error.
+    /// Returns "No sheets rendered" when the screen had no form-list, as in Java, the error of a workbook past a limit, or
+    /// the writer's error.
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+        if let Some(message) = &self.over {
+            return Err(Error::of_kind(ErrorKind::BadRequest, message.clone()));
+        }
         if self.sheets.is_empty() {
             return Err(Error::new("No sheets rendered"));
         }
@@ -347,7 +405,7 @@ mod tests {
             CellHints::default(),
         )
         .unwrap();
-        book.end_row();
+        book.end_row().unwrap();
         book
     }
 
@@ -374,7 +432,7 @@ mod tests {
         let long = "\u{e9}".repeat(CELL_TEXT_MAX + 10);
         book.cell(&[(Value::string(long.as_str()), String::new())], CellHints::default())
             .unwrap();
-        book.end_row();
+        book.end_row().unwrap();
         let bytes = book.to_bytes().unwrap();
         let mut sheets = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).unwrap();
         use calamine::Reader;
@@ -383,6 +441,23 @@ mod tests {
         assert_eq!(text.chars().count(), CELL_TEXT_MAX);
         assert!(text.ends_with('\u{2026}'));
         assert_eq!(cell_text("short"), "short");
+    }
+
+    /// A workbook of as many cells as the limit is written; one more cell, or text that counts as one, is an error that
+    /// names the limit, and no file is made of what there was.
+    #[test]
+    fn a_workbook_has_at_most_its_limit_of_cells() {
+        let text = |length: usize| [(Value::string("x".repeat(length)), String::new())];
+        let mut book = XlsxBook::new(3);
+        book.start_sheet("A");
+        book.cell(&text(5), CellHints::default()).unwrap();
+        book.cell(&text(CELL_TEXT_UNIT), CellHints::default()).unwrap();
+        book.end_row().unwrap();
+        assert!(book.to_bytes().is_ok());
+        let err = book.cell(&text(5), CellHints::default()).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::BadRequest);
+        assert!(err.message().contains("more than 3 cells"), "{err}");
+        assert_eq!(book.to_bytes().unwrap_err().message(), err.message());
     }
 
     #[test]
