@@ -121,9 +121,9 @@ fn dkim_key(record: &str) -> Option<String> {
 enum SpfMatch {
     /// It does not.
     No,
-    /// By `mx`, `a:` its host, or a network with its address.
+    /// By `mx`, `a:` its host, a network with its address, or `include:` its host, whose own record lets it.
     Yes,
-    /// By `include:` its host, which then needs an SPF record of its own.
+    /// Not by its `include:` of its host, which has no SPF record of its own that lets the edge node send.
     Include,
 }
 
@@ -155,46 +155,99 @@ fn in_network(ip: &IpAddr, text: &str) -> bool {
     shift >= 128 || (ours >> shift) == (theirs >> shift)
 }
 
-/// How an SPF record lets the edge node send: `mx` counts only when the domain's MX is the edge node (`mx_ok`). With
-/// sender addresses ([`Expected::senders`]) each must be let send: by `ip4:`/`ip6:`, or by `mx` or `a:` the MX host for
-/// those among the MX host's addresses (`mx_ips`), so `mx` alone fails when the MX is a front node that does not send.
-fn spf_allows(record: &str, expected: &Expected, mx_ok: bool, mx_ips: &[IpAddr]) -> SpfMatch {
+/// Which addresses the SPF record of `domain` lets send: one answer a sender address ([`Expected::senders`]), or one in
+/// all when none are named (the MX host, or one of its addresses). `mx` counts only when the domain's MX is the edge node
+/// (`mx_ok`); with sender addresses `mx` and `a:` the MX host (`a` in that host's own record) count for those among the MX
+/// host's addresses (`mx_ips`), so `mx` alone is not enough when the MX is a front node that does not send. A term counts
+/// only when it passes: none with `?`, `~` or `-`. `host`: what the MX host's own record lets send, for an `include:` of it.
+fn spf_covers(
+    record: &str,
+    domain: &str,
+    expected: &Expected,
+    mx_ok: bool,
+    mx_ips: &[IpAddr],
+    host: &[bool],
+) -> Vec<bool> {
     let mx_host = bare(&expected.mx_host);
     let senders = &expected.senders;
-    let mut covered = vec![false; senders.len()];
-    let mut cover = |allowed: &dyn Fn(&IpAddr) -> bool| {
-        for (sender, done) in senders.iter().zip(covered.iter_mut()) {
-            *done |= allowed(sender);
-        }
-        covered.iter().all(|done| *done)
-    };
-    let mut found = SpfMatch::No;
+    let mut covered = vec![false; senders.len().max(1)];
     for term in record.split_whitespace().skip(1) {
-        let term = term.trim_start_matches(['+', '?']).to_ascii_lowercase();
+        let term = term.strip_prefix('+').unwrap_or(term).to_ascii_lowercase();
         let by_mx = (term == "mx" || term.starts_with("mx/")) && mx_ok;
-        let by_a = term
-            .strip_prefix("a:")
-            .is_some_and(|host| !mx_host.is_empty() && bare(host.split('/').next().unwrap_or_default()) == mx_host);
-        if (by_mx || by_a) && (senders.is_empty() || cover(&|sender| mx_ips.contains(sender))) {
-            return SpfMatch::Yes;
-        }
-        if let Some(host) = term.strip_prefix("include:") {
-            if !mx_host.is_empty() && bare(host) == mx_host {
-                found = SpfMatch::Include;
-            }
-        }
-        if let Some(network) = term.strip_prefix("ip4:").or_else(|| term.strip_prefix("ip6:")) {
-            let allowed = if senders.is_empty() {
-                expected.addresses.iter().any(|ip| in_network(ip, network))
-            } else {
-                cover(&|sender| in_network(sender, network))
-            };
-            if allowed {
-                return SpfMatch::Yes;
-            }
+        let of_host = |name: &str| !mx_host.is_empty() && bare(name.split('/').next().unwrap_or_default()) == mx_host;
+        let by_a =
+            term.strip_prefix("a:").is_some_and(of_host) || (term == "a" || term.starts_with("a/")) && of_host(domain);
+        let network = term.strip_prefix("ip4:").or_else(|| term.strip_prefix("ip6:"));
+        let includes = term.strip_prefix("include:").is_some_and(of_host);
+        for (at, done) in covered.iter_mut().enumerate() {
+            *done |= includes && host.get(at).copied().unwrap_or(false)
+                || match senders.get(at) {
+                    Some(sender) => {
+                        (by_mx || by_a) && mx_ips.contains(sender)
+                            || network.is_some_and(|network| in_network(sender, network))
+                    }
+                    None => {
+                        by_mx
+                            || by_a
+                            || network
+                                .is_some_and(|network| expected.addresses.iter().any(|ip| in_network(ip, network)))
+                    }
+                };
         }
     }
-    found
+    covered
+}
+
+/// How the SPF record of `domain` lets the edge node send, which each sender address must be let ([`spf_covers`]).
+fn spf_allows(
+    record: &str,
+    domain: &str,
+    expected: &Expected,
+    mx_ok: bool,
+    mx_ips: &[IpAddr],
+    host: &[bool],
+) -> SpfMatch {
+    if spf_covers(record, domain, expected, mx_ok, mx_ips, host)
+        .iter()
+        .all(|done| *done)
+    {
+        return SpfMatch::Yes;
+    }
+    if spf_includes(record, &bare(&expected.mx_host)) {
+        SpfMatch::Include
+    } else {
+        SpfMatch::No
+    }
+}
+
+/// Whether the SPF record includes that of `mx_host`, in a term that passes.
+fn spf_includes(record: &str, mx_host: &str) -> bool {
+    !mx_host.is_empty()
+        && record.split_whitespace().skip(1).any(|term| {
+            let term = term.strip_prefix('+').unwrap_or(term).to_ascii_lowercase();
+            term.strip_prefix("include:").is_some_and(|host| bare(host) == mx_host)
+        })
+}
+
+/// The SPF records among a name's texts.
+fn spf_records(texts: &[String]) -> Vec<&String> {
+    texts
+        .iter()
+        .filter(|text| text.trim_start().to_ascii_lowercase().starts_with("v=spf1"))
+        .collect()
+}
+
+/// What the MX host's own SPF record lets send, as [`spf_covers`]; nothing when it has none, or more than one.
+fn host_covers(mx_host: &str, expected: &Expected, mx_ips: &[IpAddr], lookup: &dyn Lookup) -> Vec<bool> {
+    let texts = lookup.txt(mx_host).unwrap_or_default();
+    let records = spf_records(&texts);
+    let [record] = records.as_slice() else {
+        return Vec::new();
+    };
+    let mx_ok = lookup
+        .mx(mx_host)
+        .is_ok_and(|hosts| hosts.iter().any(|(_, host)| bare(host) == mx_host));
+    spf_covers(record, mx_host, expected, mx_ok, mx_ips, &[])
 }
 
 /// The SPF record to set: `v=spf1 mx ~all` when the mail leaves from the MX host (no sender addresses, or the MX host's
@@ -223,6 +276,8 @@ pub fn check(domains: &[String], host_names: &[String], expected: &Expected, loo
     } else {
         lookup.ips(&mx_host).unwrap_or_default()
     };
+    // what the MX host's own SPF record lets send, looked up once, at the first record that includes it
+    let mut by_host: Option<Vec<bool>> = None;
     let mx_sends = expected.senders.iter().all(|sender| mx_ips.contains(sender));
     for domain in domains
         .iter()
@@ -250,20 +305,25 @@ pub fn check(domains: &[String], host_names: &[String], expected: &Expected, loo
         let mut spf = row("SPF", &domain, spf_suggestion(&expected.senders, &mx_ips));
         match &texts {
             Ok(texts) => {
-                let records: Vec<&String> = texts
-                    .iter()
-                    .filter(|text| text.trim_start().to_ascii_lowercase().starts_with("v=spf1"))
-                    .collect();
+                let records = spf_records(texts);
                 spf.found = records.iter().map(|text| text.as_str()).collect::<Vec<_>>().join(" | ");
                 let allows = match records.as_slice() {
-                    [record] => spf_allows(record, expected, mx_ok, &mx_ips),
+                    [record] => {
+                        if by_host.is_none() && spf_includes(record, &mx_host) {
+                            by_host = Some(host_covers(&mx_host, expected, &mx_ips, lookup));
+                        }
+                        let host = by_host.as_deref().unwrap_or_default();
+                        spf_allows(record, &domain, expected, mx_ok, &mx_ips, host)
+                    }
                     _ => SpfMatch::No,
                 };
-                spf.ok = allows != SpfMatch::No;
+                spf.ok = allows == SpfMatch::Yes;
                 if records.len() > 1 {
                     spf.note = "More than one SPF record: merge them into one".to_string();
                 } else if allows == SpfMatch::Include {
-                    spf.note = format!("include: works only when {mx_host} publishes an SPF record of its own");
+                    spf.note = format!(
+                        "include: works only when {mx_host} publishes an SPF record of its own that lets the edge node send"
+                    );
                 } else if records.len() == 1 && !spf.ok {
                     spf.note = if !mx_sends {
                         format!(

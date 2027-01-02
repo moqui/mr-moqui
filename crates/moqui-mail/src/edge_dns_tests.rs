@@ -369,38 +369,107 @@ fn a_fixed_srv_record_is_what_the_resolver_answers() {
 #[test]
 fn spf_allows_the_edge_node_by_its_mx_host_or_address_and_mx_only_once_the_mx_is_it() {
     let expected = expected();
-    assert_eq!(spf_allows("v=spf1 mx ~all", &expected, true, &[]), SpfMatch::Yes);
     assert_eq!(
-        spf_allows("v=spf1 mx ~all", &expected, false, &[]),
+        spf_allows("v=spf1 mx ~all", "example.com", &expected, true, &[], &[]),
+        SpfMatch::Yes
+    );
+    assert_eq!(
+        spf_allows("v=spf1 mx ~all", "example.com", &expected, false, &[], &[]),
         SpfMatch::No,
         "mx names the edge node only by the MX"
     );
     assert_eq!(
-        spf_allows("v=spf1 a:edge.example.net -all", &expected, false, &[]),
+        spf_allows(
+            "v=spf1 a:edge.example.net -all",
+            "example.com",
+            &expected,
+            false,
+            &[],
+            &[]
+        ),
         SpfMatch::Yes
     );
     assert_eq!(
-        spf_allows("v=spf1 include:EDGE.example.net -all", &expected, false, &[]),
+        spf_allows(
+            "v=spf1 include:EDGE.example.net -all",
+            "example.com",
+            &expected,
+            false,
+            &[],
+            &[]
+        ),
         SpfMatch::Include
     );
     assert_eq!(
-        spf_allows("v=spf1 ip4:203.0.113.5/32 -all", &expected, false, &[]),
+        spf_allows(
+            "v=spf1 include:edge.example.net -all",
+            "example.com",
+            &expected,
+            false,
+            &[],
+            &[true]
+        ),
+        SpfMatch::Yes,
+        "its own record lets it"
+    );
+    assert_eq!(
+        spf_allows("v=spf1 a -all", "edge.example.net", &expected, false, &[], &[]),
+        SpfMatch::Yes,
+        "a in the host's own record is the host"
+    );
+    assert_eq!(
+        spf_allows(
+            "v=spf1 +ip4:203.0.113.5 -all",
+            "example.com",
+            &expected,
+            false,
+            &[],
+            &[]
+        ),
         SpfMatch::Yes
     );
     assert_eq!(
-        spf_allows("v=spf1 ip4:203.0.113.0/24 -all", &expected, false, &[]),
+        spf_allows(
+            "v=spf1 ip4:203.0.113.5/32 -all",
+            "example.com",
+            &expected,
+            false,
+            &[],
+            &[]
+        ),
+        SpfMatch::Yes
+    );
+    assert_eq!(
+        spf_allows(
+            "v=spf1 ip4:203.0.113.0/24 -all",
+            "example.com",
+            &expected,
+            false,
+            &[],
+            &[]
+        ),
         SpfMatch::Yes,
         "a network"
     );
     assert_eq!(
-        spf_allows("v=spf1 ip4:203.0.112.0/24 -all", &expected, false, &[]),
+        spf_allows(
+            "v=spf1 ip4:203.0.112.0/24 -all",
+            "example.com",
+            &expected,
+            false,
+            &[],
+            &[]
+        ),
         SpfMatch::No
     );
     assert_eq!(
-        spf_allows("v=spf1 ip4:203.0.113.6 -all", &expected, false, &[]),
+        spf_allows("v=spf1 ip4:203.0.113.6 -all", "example.com", &expected, false, &[], &[]),
         SpfMatch::No
     );
-    assert_eq!(spf_allows("v=spf1 -all", &expected, true, &[]), SpfMatch::No);
+    assert_eq!(
+        spf_allows("v=spf1 -all", "example.com", &expected, true, &[], &[]),
+        SpfMatch::No
+    );
     assert!(in_network(&"2001:db8::5".parse().unwrap(), "2001:db8::/32"));
     assert!(!in_network(&"2001:db9::5".parse().unwrap(), "2001:db8::/32"));
     assert!(!in_network(&"203.0.113.5".parse().unwrap(), "2001:db8::/32"));
@@ -558,17 +627,34 @@ fn the_spf_to_set_is_mx_unless_the_senders_are_not_the_mx_hosts() {
         ..expected()
     };
     assert_eq!(
-        spf_allows("v=spf1 mx ip6:2001:db8::/32 ~all", &senders, true, &[a]),
+        spf_allows(
+            "v=spf1 mx ip6:2001:db8::/32 ~all",
+            "example.com",
+            &senders,
+            true,
+            &[a],
+            &[]
+        ),
         SpfMatch::Yes,
         "mx for the member the MX host is, ip6: for the other"
     );
-    assert_eq!(spf_allows("v=spf1 mx ~all", &senders, true, &[a]), SpfMatch::No);
     assert_eq!(
-        spf_allows("v=spf1 a:edge.example.net ~all", &senders, false, &[a, b]),
+        spf_allows("v=spf1 mx ~all", "example.com", &senders, true, &[a], &[]),
+        SpfMatch::No
+    );
+    assert_eq!(
+        spf_allows(
+            "v=spf1 a:edge.example.net ~all",
+            "example.com",
+            &senders,
+            false,
+            &[a, b],
+            &[]
+        ),
         SpfMatch::Yes
     );
     assert_eq!(
-        spf_allows("v=spf1 ip4:203.0.113.5 ~all", &senders, false, &[]),
+        spf_allows("v=spf1 ip4:203.0.113.5 ~all", "example.com", &senders, false, &[], &[]),
         SpfMatch::No,
         "with senders named, the edge node's own address is not enough"
     );
