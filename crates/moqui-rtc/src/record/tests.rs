@@ -442,8 +442,15 @@ fn tracks_and_the_mix_are_files_and_a_pause_starts_the_next_period() {
     assert_eq!((left[0].period, left[0].seq, left[0].track_ended), (2, 2, true));
     assert_eq!(left[0].start_offset_ms, 20);
     assert_eq!(left[0].from_ms, resumed_at + 20);
+    // and comes back in the same period: its track goes on with the next number
+    for n in 70..75u64 {
+        r.event(now, &audio("a", 1_000 + n * 960, &voice[n as usize])).unwrap();
+        r.tick(now).unwrap();
+        now += 20;
+    }
     r.finish(now).unwrap();
     let last = r.take_closed();
+    assert!(last.iter().any(|s| s.track.leg.as_deref() == Some("a") && s.seq == 3));
     assert!(last.iter().all(|s| s.period == 2 && s.track_ended));
     assert!(last.iter().any(|s| s.track.kind == TrackKind::Mix && s.seq == 2));
 }
