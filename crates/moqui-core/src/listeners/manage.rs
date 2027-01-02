@@ -919,11 +919,17 @@ impl Now<'_> {
         let configured = host_selector(name)
             .map(|selector| conf(self.factory, selector))
             .unwrap_or_default();
-        if configured.is_empty() && name == SSH_SWITCH.name {
-            "127.0.0.1".to_string()
-        } else {
-            configured
-        }
+        bound_host(name, configured)
+    }
+}
+
+/// Where the listener `name` binds with the address `configured` of its conf: SSH's empty address is 127.0.0.1, every
+/// other listener's is every address.
+pub(super) fn bound_host(name: &str, configured: String) -> String {
+    if configured.trim().is_empty() && name == SSH_SWITCH.name {
+        "127.0.0.1".to_string()
+    } else {
+        configured
     }
 }
 
@@ -1012,7 +1018,7 @@ fn ways(now: &Now, plan: &Plan, enabled: bool) -> (Vec<Way>, Vec<Way>) {
         };
         let host = host_selector(name)
             .and_then(|selector| plan.value(selector))
-            .map_or_else(|| was.host.clone(), str::to_string);
+            .map_or_else(|| was.host.clone(), |planned| bound_host(name, planned.to_string()));
         after.push(Way { name, on, host });
         before.push(was);
     }

@@ -263,6 +263,20 @@ fn only_the_settings_that_change_are_written_and_each_listener_reading_one_is_af
     assert_eq!(plan.settings, [("ssh-server@access", "key".to_string())]);
     assert!(!plan.switches());
     assert_eq!(affected(ec.factory(), &plan, None), ["SSH"]);
+    // SSH's empty address is this machine only, where another listener's is every address
+    let cleared = Plan {
+        entry: plan.entry,
+        settings: vec![("ssh-server@host", String::new())],
+        service: None,
+    };
+    let now = Now {
+        factory: ec.factory(),
+        rows: None,
+    };
+    let (_, after) = ways(&now, &cleared, true);
+    let ssh = after.iter().find(|way| way.name == "SSH").unwrap();
+    assert!(!reachable(ssh, false), "{ssh:?}");
+    assert_eq!(bound_host("HTTPS", String::new()), "");
     let same = validate(&Change {
         port: Some("2222".to_string()),
         ..access("open")

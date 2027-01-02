@@ -449,12 +449,7 @@ pub fn upgrade_warnings(conf: &MNode, overrides: &[Override], files: &[ConfFile]
             .or_else(|| in_files(selector).map(|(place, _)| place))
     };
     let ssh = &SSH_SWITCH;
-    let ssh_host = conf_env::conf_attribute(conf, SSH_HOST);
-    let ssh_host = if ssh_host.trim().is_empty() {
-        "127.0.0.1".to_string()
-    } else {
-        ssh_host
-    };
+    let ssh_host = manage::bound_host(ssh.name, conf_env::conf_attribute(conf, SSH_HOST));
     let ssh_public = manage::open_public(
         conf_env::switch_on(&conf_env::conf_attribute(conf, ssh.enabled)),
         &ssh_host,
