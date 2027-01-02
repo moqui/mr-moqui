@@ -148,8 +148,12 @@ fn run(targets: &[ToolTarget], runtime: &Path, request: &BackupRequest) -> Resul
         }
     }
     // Keep is what is on disk, including archives of a prefix that failed this run, so the mirror
-    // does not delete those remote copies.
-    let keep = scan_keep(&backup_dir);
+    // does not delete those remote copies. A directory that does not read keeps nothing, and the mirror then deletes nothing.
+    let keep = scan_keep(&backup_dir).unwrap_or_else(|err| {
+        tracing::error!("{err}");
+        errors.push(err.to_string());
+        Vec::new()
+    });
     Ok(BackupOutcome {
         skipped: false,
         backup_dir,
@@ -425,7 +429,7 @@ fn connect(target: &ToolTarget) -> Result<PostgresConn, Error> {
 
 fn physical_archives(dir: &Path, prefix: &str) -> Vec<Physical> {
     let mut found = Vec::new();
-    for (name, path) in archive_entries(dir) {
+    for (name, path) in archives_or_none(dir) {
         let Some(parsed) = parse_archive_name(&name) else {
             continue;
         };
@@ -490,7 +494,7 @@ fn fresh_stamp(dir: &Path, prefixes: &[&str], dump: bool) -> Timestamp {
 
 fn archives_for_retain(dir: &Path, prefix: &str) -> Vec<ArchiveIn> {
     let mut archives = Vec::new();
-    for (name, path) in archive_entries(dir) {
+    for (name, path) in archives_or_none(dir) {
         let Some(parsed) = parse_archive_name(&name) else {
             continue;
         };
@@ -503,13 +507,21 @@ fn archives_for_retain(dir: &Path, prefix: &str) -> Vec<ArchiveIn> {
     archives
 }
 
-fn archive_entries(dir: &Path) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        tracing::error!("could not list backup directory {}", dir.display());
-        return Vec::new();
-    };
+/// [`archive_entries`] for the work on this directory alone: with none the next backup is a full one and nothing is rotated.
+fn archives_or_none(dir: &Path) -> Vec<(String, PathBuf)> {
+    archive_entries(dir).unwrap_or_else(|err| {
+        tracing::error!("{err}");
+        Vec::new()
+    })
+}
+
+/// The archives in `dir`. A directory or an entry that cannot be read is an error, never a shorter list: the mirror deletes
+/// the remote copy of each archive that is not in it.
+fn archive_entries(dir: &Path) -> Result<Vec<(String, PathBuf)>, Error> {
+    let unread = |err| Error::new(format!("list backup directory {}", dir.display())).with_source(err);
     let mut found = Vec::new();
-    for entry in entries.flatten() {
+    for entry in std::fs::read_dir(dir).map_err(unread)? {
+        let entry = entry.map_err(unread)?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
@@ -518,16 +530,16 @@ fn archive_entries(dir: &Path) -> Vec<(String, PathBuf)> {
         }
         found.push((name, entry.path()));
     }
-    found
+    Ok(found)
 }
 
-fn scan_keep(dir: &Path) -> Vec<KeptArchive> {
-    let mut keep: Vec<KeptArchive> = archive_entries(dir)
+fn scan_keep(dir: &Path) -> Result<Vec<KeptArchive>, Error> {
+    let mut keep: Vec<KeptArchive> = archive_entries(dir)?
         .into_iter()
         .map(|(name, path)| KeptArchive { name, path })
         .collect();
     keep.sort_by(|left, right| left.name.cmp(&right.name));
-    keep
+    Ok(keep)
 }
 
 /// Renames, deletes and sidecar rewrites on disk. Returns what was renamed, removed and rewritten.

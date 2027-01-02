@@ -358,7 +358,8 @@ pub fn retain(archives: &[ArchiveIn], now: Timestamp, zone: &TimeZone, counts: &
 }
 
 /// Remote names against the local keep set. `renames` are this run's promotions and `rewritten` the kept archives
-/// whose sidecar this run changed. A remote name that is not an archive is left in place.
+/// whose sidecar this run changed. A remote name that is not an archive is left in place, and with nothing in `keep` every
+/// one is: a list with no archive is one that could not be read, not a reason to have no copies.
 #[must_use]
 pub fn mirror_plan(
     keep: &[String],
@@ -394,7 +395,7 @@ pub fn mirror_plan(
     plan.resends = resends;
     let mut deletes: Vec<String> = remote_set
         .into_iter()
-        .filter(|name| is_archive(name) && !keep_set.contains(name.as_str()))
+        .filter(|name| !keep.is_empty() && is_archive(name) && !keep_set.contains(name.as_str()))
         .collect();
     deletes.sort();
     plan.deletes = deletes;
