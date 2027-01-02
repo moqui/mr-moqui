@@ -175,6 +175,26 @@ fn option_errors_name_the_option() {
     );
 }
 
+/// The specs write to the server they run against, so it is never one that only happens to run here.
+#[test]
+fn a_run_with_no_server_named_is_refused_with_what_to_name() {
+    let dir = temp("unnamed");
+    let specs = component(&dir.0).join("test/client");
+    let (out, err, ok) = test_client(&dir.0, &dir.0, &[specs.to_str().unwrap()]);
+    assert!(!ok && !out.contains(" > "), "no spec ran: {out}");
+    for named in ["--serve ", "--server URL", "MOQUI_TEST_SERVER", "--offline "] {
+        assert!(err.contains(named), "{named}: {err}");
+    }
+    // specs that need none go on
+    std::fs::write(
+        specs.join("Alone.spec.js"),
+        "spec({ server: false })\nfeature('no server', { expect() { 1 == 1 } })\n",
+    )
+    .unwrap();
+    let (out, err, ok) = test_client(&dir.0, &dir.0, &[specs.to_str().unwrap(), "--spec", "Alone"]);
+    assert!(ok && out.contains("Alone > no server  PASSED"), "{out}{err}");
+}
+
 #[test]
 fn nothing_answering_ends_the_run_with_what_to_do() {
     let dir = temp("nothing");

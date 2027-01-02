@@ -241,4 +241,4 @@ package, `tree.rs` markup as a tree and written, `clean.rs` with `lists.rs`, `cs
 `looks.rs`, `sheets.rs` the imports, `refs.rs` the addresses, `search.rs`,
 `limits.rs`. Tests on fragments and books made there: `cargo test -p moqui-core --lib service::book`; the access of the services:
 `./moq test framework --spec BookReading`. The reader's page alone: `moqui test-client webroot --spec WebrootBookPage`; the whole reader:
-`./moq test-client example --spec BookReader`, and `BookReaderPdf` over a PDF.
+`./moq test-client example --serve --spec BookReader`, and `BookReaderPdf` over a PDF.

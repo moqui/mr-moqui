@@ -28,13 +28,12 @@ suite, needs `moqui test` and so the `embedded-postgres` build (not Enterprise).
 
 ```sh
 ./moq run                                              # a dev server, in one terminal
-./moq test-client framework                            # the framework's client specs against https://localhost:8443
-./moq test-client framework -p 8081                    # the server at http://localhost:8081
+./moq test-client framework -p 8443                    # the framework's client specs against https://localhost:8443
 moqui test-client framework --serve                    # start the server suite.js declares, run, stop it
 moqui test-client webroot --offline                   # client specs with no server and no listening port
 moqui test-client runtime/components/dev/dev-aide --offline
 moqui test-client mr-marble --serve --junit build/test-results
-moqui test-client framework --acceptance --spec LoadBasic --param users=50 --param duration=60
+moqui test-client framework --serve --acceptance --spec LoadBasic --param users=50 --param duration=60
 moqui test-client framework --proofs --serve           # the security proofs, with the summary by requirement
 MOQUI_TEST_PASSWORD=... moqui test-client framework --proofs --server https://test.example.com --param user=auditor
 moqui test-client mr-marble --serve --spec FindScreens --param screen=Survey/FindSurvey --headed
@@ -52,13 +51,16 @@ files and the binary but no runtime.
 
 Ctrl-C or SIGTERM ends a run with its browsers, and with the servers that `--serve` started.
 
+The specs write to the server they run against, so a run with specs that need one names it: with none of `--server` (`-p` of `./moq`),
+`MOQUI_TEST_SERVER`, `--serve` and `--offline` it is refused.
+
 The run first sends `GET /` with redirects off. Any HTTP answer means the server is up; a connection error ends the run
 with "nothing answers at https://localhost:8443: start a server (./moq run), or pass --server or --serve". `--wait`
 polls until it answers, for CI that starts the server in the background. Any failed feature exits 1.
 
 | Option | |
 |---|---|
-| `--server URL` | `https://localhost:8443` by default, or `MOQUI_TEST_SERVER`. Plain `http` goes only to this machine (`localhost`, `127.0.0.0/8`, `::1`) unless `--allow-http`, since a login over it crosses the network in the clear. `./moq test-client -p N` gives `https://localhost:N` |
+| `--server URL` | The server that runs, such as `https://localhost:8443`, or `MOQUI_TEST_SERVER`. Plain `http` goes only to this machine (`localhost`, `127.0.0.0/8`, `::1`) unless `--allow-http`, since a login over it crosses the network in the clear. `./moq test-client -p N` gives `https://localhost:N` |
 | `--ssh host:port` | Where `ssh.connect` goes when a spec names no host and port (`server.ssh`); a port alone is on the server's host. Or `MOQUI_TEST_SSH`. Not with `--serve`, which takes the started server's ([SSH](#ssh)) |
 | `--serve` | Start each suite's declared server as a child process and run against it (below). Not with `--server`, `--wait` or `--offline` |
 | `--offline` | Run only specs with `server: false`. Pages open at `https://moqui.test`. Nothing listens. Not with `--serve` |

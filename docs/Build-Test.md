@@ -1090,7 +1090,7 @@ help and their helpers, and `scripts/moq-test.sh` tests them all.
 ./moq run lint --screens       # moqui's own commands, with the same conf
 ./moq load                     # all data types; ./moq load seed seed-initial install
 ./moq test mr-mantle           # run a component's JavaScript specs; extra args go to moqui test (--spec, --db snapshot)
-./moq test-client framework    # a component's test/client specs against the running server (docs/dev/JS-Test-Client.md)
+./moq test-client framework -p 8443   # a component's test/client specs against the running server (docs/dev/JS-Test-Client.md)
 ./moq test-load mr-marble --script OrderToCash   # a load script against the running server (docs/tools/Load-Runner.md)
 ./moq gate mr-boss --data dir  # the app gate on a copy of production-scale data (docs/tools/Gate.md)
 ./moq test-apps                # the application specs under runtime/components/addon, no Rust tests

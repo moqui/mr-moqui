@@ -78,8 +78,10 @@ const PRELUDE: &str = include_str!("prelude.js");
 /// the run's server and fails where they differ.
 const COMPARE_PRELUDE: &str = concat!(include_str!("prelude.js"), include_str!("compare.js"));
 
-/// The server when neither `--server` nor `MOQUI_TEST_SERVER` names one.
+/// The server of `moqui test-load` and `moqui journey` when neither `--server` nor `MOQUI_TEST_SERVER` names one.
 const DEFAULT_SERVER: &str = "https://localhost:8443";
+const NO_SERVER_NAMED: &str = "name the server, as the specs write to it: --serve starts the one each suite declares, --server URL \
+     (or MOQUI_TEST_SERVER) is one that runs, such as --server https://localhost:8443, and --offline runs the specs that need none";
 
 /// A request's limit when its own `timeout` does not set one.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -369,23 +371,25 @@ fn stop_on_signals(with_parent: bool, out: Option<PathBuf>) {
 /// (or, with `--fail-on-skip`, was skipped).
 pub fn run(args: &ClientArgs, print: &mut dyn FnMut(&str)) -> Result<(), Error> {
     let (runtime, _framework) = crate::runtime_framework_dirs();
+    let named = args.server.clone().or_else(|| {
+        std::env::var("MOQUI_TEST_SERVER")
+            .ok()
+            .filter(|text| !text.trim().is_empty())
+    });
+    let is_named = named.is_some();
     let server = if args.serve {
         None
     } else {
-        let server_text = args
-            .server
-            .clone()
-            .or_else(|| {
-                std::env::var("MOQUI_TEST_SERVER")
-                    .ok()
-                    .filter(|text| !text.trim().is_empty())
-            })
-            .unwrap_or_else(|| DEFAULT_SERVER.to_string());
+        let server_text = named.unwrap_or_else(|| DEFAULT_SERVER.to_string());
         let server = Server::parse(&server_text, args.allow_http)?;
         let ssh = ssh_target(args.ssh.as_deref(), &server)?;
         Some(server.with_ssh(ssh))
     };
     let components = select(&runtime, args)?;
+    // the specs write to the server, so it is never one that only happens to run
+    if !args.serve && !is_named && !all_offline(&components) {
+        return Err(Error::new(NO_SERVER_NAMED));
+    }
     // a cycle in the dependsOn of the run is an error before any server starts
     run_order_in(&components, &args.trees())?;
     let out_dir = args.out.clone().unwrap_or_else(|| default_out_dir(&runtime));
@@ -511,6 +515,12 @@ fn new_host(args: &ClientArgs, server: Server, client: reqwest::blocking::Client
 /// Run the specs of `components` against `server`, once it answers (within `wait` seconds when given), each line of
 /// the report to `print`. The specs run in the order of `moqui test` ([`run_order_in`]): the components' order and each
 /// one's own, except that a spec runs after the specs its `dependsOn` names, in any of the components.
+/// Whether no spec of the run needs a server.
+fn all_offline(components: &[TestComponent]) -> bool {
+    let mut specs = components.iter().flat_map(|component| &component.specs);
+    specs.all(|spec| spec_offline(&spec.source))
+}
+
 fn run_against(
     args: &ClientArgs,
     server: Server,
@@ -523,10 +533,7 @@ fn run_against(
         tracing::warn!("--insecure: the certificate of {} is not checked", server.url);
     }
     let client = http_client(args.insecure)?;
-    let all_offline = components
-        .iter()
-        .all(|component| component.specs.iter().all(|spec| spec_offline(&spec.source)));
-    if !all_offline {
+    if !all_offline(components) {
         check_server(&client, &server, wait)?;
     }
     let encode_video = args.video && video_tools(args.chromium.as_deref());
