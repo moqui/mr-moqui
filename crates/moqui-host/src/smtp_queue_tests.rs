@@ -157,7 +157,11 @@ fn an_account_its_local_node_marked_full_is_answered_452() {
         active: nodes,
     };
     let answer = |address: &str| lookup_answer(copies.find(address, "+"));
-    assert_eq!(answer("sales@example.com"), RcptAnswer::Local("100".to_string()));
+    assert_eq!(
+        answer("sales@example.com"),
+        RcptAnswer::Local("node:node-a:100".to_string()),
+        "with its node, whose account ids are its own"
+    );
     assert_eq!(answer("full@example.com"), RcptAnswer::OverQuota);
     assert_eq!(answer("full+news@example.com"), RcptAnswer::OverQuota);
     assert_eq!(
@@ -200,6 +204,11 @@ fn an_address_two_pairings_hold_gets_451_and_each_other_goes_to_its_own() {
     };
     assert_eq!(copies.find("ann@a.example", "+"), found("node-a", "100"));
     assert_eq!(copies.find("bob+x@b.example", "+"), found("node-b", "100"));
+    // each node numbers its own accounts: the same id of two nodes is two accounts of the session
+    assert_ne!(
+        lookup_answer(copies.find("ann@a.example", "+")),
+        lookup_answer(copies.find("bob+x@b.example", "+"))
+    );
     let held = copies.find("info@shared.example", "+");
     assert_eq!(held, Lookup::Held(vec!["node-a".to_string(), "node-b".to_string()]));
     assert!(matches!(lookup_answer(held), RcptAnswer::TempFail(_)), "451, not 550");

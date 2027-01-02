@@ -207,8 +207,8 @@ fn bounce_node(facade: &EntityFacade, item: &str, active: &HashSet<String>) -> R
 
 /// The account of a bounce recipient in the session, for the item it is for: an account id never has this form.
 const BOUNCE_ACCOUNT: &str = "bounce:";
-/// The account of a paired node's recipient in an all-in-one node's session, `node:<node>:<account>`: an account id
-/// never has this form, so a paired node's account and the server's of the same id are two groups.
+/// The account of a paired node's recipient in a session, `node:<node>:<account>`: an account id never has this form, so
+/// accounts of the same id of two paired nodes, or of one and the server, are two groups.
 const NODE_ACCOUNT: &str = "node:";
 
 /// The session's account for paired node `node`'s account `account` ([`NODE_ACCOUNT`]).
@@ -286,8 +286,7 @@ fn lookup_answer(lookup: Lookup) -> RcptAnswer {
             tracing::error!("SMTP listener (edge mode): recipient refused, {text}");
             RcptAnswer::TempFail("the address is held by more than one pairing".to_string())
         }
-        Lookup::Found { full: true, .. } => RcptAnswer::OverQuota,
-        Lookup::Found { account, .. } => RcptAnswer::Local(account),
+        Lookup::Found { node, account, full } => paired_answer(&node, &account, full),
         Lookup::Unknown => RcptAnswer::Unknown,
         Lookup::NotPaired => RcptAnswer::TempFail("the local node of the address is not paired now".to_string()),
         Lookup::NotLoaded => {
@@ -367,7 +366,7 @@ fn choose(address: &str, own: Option<(String, Level)>, replica: (Lookup, Level))
     }
 }
 
-/// The answer for the paired node's account `account` on an all-in-one node: 452 when that node marked it full.
+/// The answer for the paired node's account `account`: 452 when that node marked it full.
 fn paired_answer(node: &str, account: &str, full: bool) -> RcptAnswer {
     if full {
         RcptAnswer::OverQuota
