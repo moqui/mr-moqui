@@ -3215,7 +3215,8 @@ made on any server. A `changed` past the sheet's own edit (or a save or refresh)
 and its cells again, after a cell being typed in is set, and says who (`You edited in another tab` for its own user's,
 unless one of its own edits is unanswered then; `Assist for Ana edited` for an agent's, whose `userId` is `assist:<userId>`); one with `reopen` means the room could not follow and was
 dropped, and the screen opens the document again. Presence is by document, across the rooms of every scope and server
-(cluster topic `calc-presence`); it carries names and places, never a value. The frames and the cluster topic
+(cluster topic `calc-presence`); it carries names and places, never a value. A view that joins again on another socket
+is still there when the one before closes. The frames and the cluster topic
 `calc-update` carry no cell. The terminal's `calcgrid` component ([TUI](TUI.md#components)) sends and takes the same
 frames: `moqui tui --server` on its own `/notws` socket (the push thread's; it joins its rooms again on each new
 socket, and the component sends its place again on `joined`), and a client in the server's process (SSH, the

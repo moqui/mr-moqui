@@ -511,9 +511,23 @@ pub fn opening_seq(
 struct Peer {
     user_id: String,
     name: String,
+    /// The membership the mark is of ([`View::membership`]).
+    membership: String,
     sheet: Option<u32>,
     area: Json,
     seen: Instant,
+}
+
+/// A view of a document, as its mark is set and taken away.
+#[derive(Clone, Copy, Debug)]
+pub struct View<'a> {
+    /// The id the browser made up for it.
+    pub client: &'a str,
+    pub user_id: &'a str,
+    pub name: &'a str,
+    /// The socket it joined on, on any server: what joins again with its client id has another, and its mark is not taken
+    /// away by the end of the one before. Empty when not known (a read, a server of an earlier version).
+    pub membership: &'a str,
 }
 
 /// Who has each document open and where, by the document (or a scratch room's id) and each view's client id.
@@ -529,24 +543,28 @@ impl Presence {
         factory.extension(|_| Self::default())
     }
 
-    /// `client` of `user_id` is at `area` (`row`, `column`, `width`, `height`) of `sheet` in `document`, or only there
-    /// with no sheet. Kept for [`PRESENCE_TTL`]. False, and nothing is kept, when another user's view has that client id
-    /// in the document and was seen within that time: a browser makes up the id, and its view is that user's.
+    /// `view` is at `area` (`row`, `column`, `width`, `height`) of `sheet` in `document`, or only there with no sheet.
+    /// Kept for [`PRESENCE_TTL`]; with no membership the mark stays of the one it has. False, and nothing is kept, when
+    /// another user's view has that client id in the document and was seen within that time: a browser makes up the id,
+    /// and its view is that user's.
     #[must_use]
-    pub fn set(&self, document: &str, client: &str, user_id: &str, name: &str, sheet: Option<u32>, area: Json) -> bool {
+    pub fn set(&self, document: &str, view: &View<'_>, sheet: Option<u32>, area: Json) -> bool {
         let mut all = lock(&self.by_document);
         let peers = all.entry(document.to_string()).or_default();
-        if peers
-            .get(client)
-            .is_some_and(|peer| peer.user_id != user_id && peer.seen.elapsed() < PRESENCE_TTL)
-        {
+        let held = peers.get(view.client);
+        if held.is_some_and(|peer| peer.user_id != view.user_id && peer.seen.elapsed() < PRESENCE_TTL) {
             return false;
         }
+        let membership = match held.filter(|peer| view.membership.is_empty() && peer.user_id == view.user_id) {
+            Some(peer) => peer.membership.clone(),
+            None => view.membership.to_string(),
+        };
         peers.insert(
-            client.to_string(),
+            view.client.to_string(),
             Peer {
-                user_id: user_id.to_string(),
-                name: name.to_string(),
+                user_id: view.user_id.to_string(),
+                name: view.name.to_string(),
+                membership,
                 sheet,
                 area,
                 seen: Instant::now(),
@@ -555,14 +573,21 @@ impl Presence {
         true
     }
 
-    /// `client` of `user_id` left `document`. False when the client id is another user's view there, which stays.
-    pub fn leave(&self, document: &str, client: &str, user_id: &str) -> bool {
+    /// `view` left `document`. False when the client id's mark there is another's, which stays: another user's view, or
+    /// the same user's that joined again on another socket.
+    pub fn leave(&self, document: &str, view: &View<'_>) -> bool {
         let mut all = lock(&self.by_document);
         if let Some(peers) = all.get_mut(document) {
-            if peers.get(client).is_some_and(|peer| peer.user_id != user_id) {
+            let another = |peer: &Peer| {
+                peer.user_id != view.user_id
+                    || (!peer.membership.is_empty()
+                        && !view.membership.is_empty()
+                        && peer.membership != view.membership)
+            };
+            if peers.get(view.client).is_some_and(another) {
                 return false;
             }
-            peers.remove(client);
+            peers.remove(view.client);
             if peers.is_empty() {
                 all.remove(document);
             }

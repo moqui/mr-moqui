@@ -577,16 +577,17 @@ fn a_room_opened_after_a_save_follows_rule_edits_and_their_undo_by_its_own_ids()
 #[test]
 fn the_others_in_a_document_are_seen_by_name_and_place_and_one_who_left_is_not() {
     let presence = Presence::default();
-    assert!(presence.set(
-        "doc-1",
-        "c1",
-        "ann",
-        "Ann",
-        Some(1),
-        json!({"row": 2, "column": 3, "width": 1, "height": 1}),
-    ));
-    assert!(presence.set("doc-1", "c2", "otto", "Otto", Some(0), json!(null)));
-    assert!(presence.set("doc-2", "c3", "vic", "Vic", None, json!(null)));
+    let of = |client, user_id, name, membership| View {
+        client,
+        user_id,
+        name,
+        membership,
+    };
+    let (ann, otto) = (of("c1", "ann", "Ann", ""), of("c2", "otto", "Otto", "s1"));
+    let place = json!({"row": 2, "column": 3, "width": 1, "height": 1});
+    assert!(presence.set("doc-1", &ann, Some(1), place));
+    assert!(presence.set("doc-1", &otto, Some(0), json!(null)));
+    assert!(presence.set("doc-2", &of("c3", "vic", "Vic", ""), None, json!(null)));
     let seen = presence.peers("doc-1", "c1");
     assert_eq!(seen.len(), 1, "not oneself, nor another document's");
     assert_eq!(seen[0]["name"], "Otto");
@@ -597,11 +598,15 @@ fn the_others_in_a_document_are_seen_by_name_and_place_and_one_who_left_is_not()
         (Some("ann"), Some(3))
     );
     // a client id is its user's in the document, who may take it again; in another document it is free
-    assert!(!presence.set("doc-1", "c2", "ann", "Ann", None, json!(null)));
-    assert!(presence.set("doc-1", "c2", "otto", "Otto", Some(2), json!(null)));
-    assert!(presence.set("doc-2", "c2", "ann", "Ann", None, json!(null)));
+    assert!(!presence.set("doc-1", &of("c2", "ann", "Ann", ""), None, json!(null)));
+    // joined again on another socket, whose mark the end of the one before leaves; a read keeps it that socket's
+    let again = of("c2", "otto", "Otto", "s2");
+    assert!(presence.set("doc-1", &again, Some(2), json!(null)));
+    assert!(presence.set("doc-1", &of("c2", "otto", "Otto", ""), Some(2), json!(null)));
+    assert!(!presence.leave("doc-1", &otto));
+    assert!(presence.set("doc-2", &of("c2", "ann", "Ann", ""), None, json!(null)));
     assert_eq!(presence.peers("doc-1", "c1")[0]["sheet"], 2);
-    presence.leave("doc-1", "c2", "otto");
+    assert!(presence.leave("doc-1", &again));
     assert!(presence.peers("doc-1", "c1").is_empty());
 }
 

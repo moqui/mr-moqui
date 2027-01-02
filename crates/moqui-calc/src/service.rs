@@ -1283,7 +1283,13 @@ fn get_calc_cells(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -
                 .get("selection")
                 .map_or(Json::Null, |selection| together::place_of(&to_json(selection)));
             // a client id that another person's view has keeps that one's place, and this view has none
-            let _ = presence.set(&key, &client, &user, &names::public(&user), Some(sheet), selection);
+            let view = together::View {
+                client: &client,
+                user_id: &user,
+                name: &names::public(&user),
+                membership: "",
+            };
+            let _ = presence.set(&key, &view, Some(sheet), selection);
             let peers = presence.peers(&key, &client);
             names::ask(&user, peers.iter().filter_map(|peer| peer["userId"].as_str()));
             let peers = json!({ "peers": peers });
