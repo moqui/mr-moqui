@@ -130,7 +130,10 @@ Without one it is a 204 with no entity tag, for a DELETE too: the to-do gets ano
 reads at its next sync what is so (Tasks.org sends no `If-Match`, and an error ends its sync of the whole account). The
 calendars that an app computes (`projected-<id>`, read only: `CalendarProjection`, each answered by its owner's service,
 `define#ProjectionOwner`) are there while the user has them on in their calendar, those of HOME's apps for every household
-the user is in, each with at most 1,000 events. Not
+the user is in, each with at most 1,000 events of the days that its owner answers a phone, whatever days are asked for. For
+somebody in more than one household an event has the household's name after its title. When a part of one cannot be read, a
+request for its events is a 409 and it is listed with an empty `getctag`, so the client keeps what it has and asks again; the
+other calendars are answered. Not
 carried: a to-do's alarms, attendees a client writes, and the instances a client removes from a series. CardDAV
 (`mantle.party.ContactDavServices`): each contact book the user may view, as vCard 3.0 from `export#Contacts`; a personal
 book is written (a new card a personal contact through `import#ContactRow`, a changed card replaces the names, the
