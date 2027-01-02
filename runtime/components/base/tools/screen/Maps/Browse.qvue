@@ -1329,13 +1329,14 @@ module.exports = {
             if (gone.length) this.liveGone = this.liveGone.concat(gone);
             this.live = shares;
         },
-        // the shares read again after a change of the user's own; m-map takes them without drawing the map again
-        refreshShares() {
+        // the shares read again after a change of the user's own, or by followNative (poll); m-map takes them without drawing
+        // the map again
+        refreshShares(poll) {
             const readAt = Date.now();
             return this.request('locationShares').then((json) => {
                 if (!this.effective || this.closed) return;
                 const mineFailed = json.mineFailed === true;
-                this.sharesReadFailed(mineFailed);
+                this.sharesReadFailed(mineFailed, poll);
                 const shares = this.mergeRead(this.stampShares(json.locationShares, Date.now()), mineFailed, json.theirsFailed === true);
                 this.mineReadFailed = mineFailed;
                 this.effective = Object.assign({}, this.effective, { locationShares: shares });
@@ -1343,12 +1344,15 @@ module.exports = {
             }, (err) => {
                 console.warn('Maps: the location shares were not read again', err);
                 // a read that did not answer is said as a failed one: read once more, then the notice to reload
-                if (!this.closed) this.sharesReadFailed(true);
+                if (!this.closed) this.sharesReadFailed(true, poll);
             });
         },
-        // a failed read of the user's own shares said above the map, and read again once after 5 s; a good read clears it
-        sharesReadFailed(failed) {
-            if (!failed) { this.sharesNotice = ''; return; }
+        // a failed read of the user's own shares said above the map, and read again once after 5 s; a good read clears it.
+        // While the phone sends a share followNative reads on, so a failed read of its own (poll) says nothing
+        sharesReadFailed(failed, poll) {
+            if (!failed) { this.sharesNotice = ''; this.sharesRetried = false; return; }
+            this.followNative();
+            if (poll) return;
             if (this.sharesRetried) { this.sharesNotice = t('Your location shares could not be read: reload the page to see them'); return; }
             this.sharesRetried = true;
             this.sharesNotice = t('Your location shares were not read: trying again');
@@ -1594,7 +1598,7 @@ module.exports = {
                 this.nativeSending = Array.isArray(list) ? list.map(String) : [];
                 this.noteSending();
                 this.followNative();
-            }, () => {});
+            }, () => this.followNative());
         },
         // a position is pushed to the share's audience, never to its owner, and one the app's service sends gives this page
         // no answer: the shares are read again while it sends any, soon while one has no position yet, then each minute
@@ -1607,7 +1611,7 @@ module.exports = {
             else this.nativeReads = (this.nativeReads || 0) + 1;
             const wait = this.nativeReads ? Math.min(60000, 2500 * 2 ** this.nativeReads) : 60000;
             // in the background nothing is read: the next time the page shows
-            this.nativeTimer = setTimeout(() => { if (document.hidden) this.followNative(); else this.refreshShares(); }, wait);
+            this.nativeTimer = setTimeout(() => { if (document.hidden) this.followNative(); else this.refreshShares(true); }, wait);
         },
         sentHere(shareId) { return this.sending.includes(shareId) || this.nativeSending.includes(shareId); },
         // where an own share is sent from, for its banner

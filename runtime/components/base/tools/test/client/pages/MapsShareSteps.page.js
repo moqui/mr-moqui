@@ -41,16 +41,23 @@ test("a first report that beats the share list reaches only the owner's row", as
 test("the owner's page reads a share the phone's service sends again, soon until it has a position", async () => {
     const {component} = await browseComponent()
     const waits = [], clock = window.setTimeout
-    let latest = null, sending = ["S1"], reads = 0
+    let latest = null, sending = ["S1"], reads = 0, answer = "good"
     const vm = {...component.methods, effective: {locationShares: []}, nativeSending: [], sending: [], noteSending() {},
         live: null, liveGone: [], now: Date.now(), nativeLocation: () => ({start() {}, status: async () => sending}),
+        sharesNotice: "", sharesRetried: false,
         get locationShares() { return component.computed.locationShares.call(this) },
         get myShares() { return component.computed.myShares.call(this) },
-        request: async () => { reads++; return {locationShares: [{role: "owner", shareId: "S1", latest}]} }}
+        request: async () => {
+            reads++
+            if (answer === "none") throw Error("no network")
+            return answer === "failed" ? {mineFailed: true, locationShares: []} : {locationShares: [{role: "owner", shareId: "S1", latest}]}
+        }}
     // the page's own waits alone, each run by hand
     window.setTimeout = (run, wait) => { waits.push({run, wait}); return 0 }
     const settle = () => new Promise((resolve) => clock(resolve, 0))
     const next = async () => { waits.pop().run(); await settle() }
+    // the page's warning of a read that did not answer is expected here
+    harness.allowProblems()
     try {
         await vm.refreshShares()
         await settle()
@@ -64,11 +71,30 @@ test("the owner's page reads a share the phone's service sends again, soon until
         assert.equal(reads, 3)
         assert.equal(waits.length, 1)
         assert.equal(waits[0].wait, 60000)
+        // the network is away over several reads: nothing is said, the share stays, and it is read each minute still
+        for (answer of ["none", "failed", "none"]) {
+            await next()
+            assert.equal(vm.sharesNotice, "")
+            assert.equal(vm.myShares.length, 1)
+            assert.deepEqual(waits.map((one) => one.wait), [60000])
+        }
+        answer = "good"
+        await next()
+        assert.equal(reads, 7)
         // the service sends nothing now: nothing is read again
         sending = []
         await next()
-        assert.equal(reads, 4)
+        assert.equal(reads, 8)
         assert.equal(waits.length, 0)
+        // a read after the owner's own act says that it failed, each time one does, and is tried once more
+        for (const time of [1, 2]) {
+            answer = "none"
+            await vm.refreshShares()
+            assert.ok(vm.sharesNotice.includes("trying again"), "time " + time + ": " + vm.sharesNotice)
+            answer = "good"
+            await next()
+            assert.equal(vm.sharesNotice, "")
+        }
     } finally { window.setTimeout = clock }
 })
 
