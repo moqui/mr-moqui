@@ -762,36 +762,58 @@ impl Sfu {
 
     /// In a screen-follow stage only the admitted guests receive the presenter's video.
     pub fn set_presentation(&mut self, room: &str, leg: Option<&str>, guest_screen_only: bool) {
-        if let Some(room) = self.rooms.get_mut(room) {
-            room.guest_screen_only = guest_screen_only;
-            room.screen_leg = leg.map(Arc::from);
-            for id in &room.peers {
-                if let Some(peer) = self.peers.get_mut(id) {
-                    peer.guest_screen_only = room.guest_screen_only;
-                    peer.screen_leg.clone_from(&room.screen_leg);
-                }
+        let Some(room) = self.rooms.get_mut(room) else { return };
+        if room.guest_screen_only == guest_screen_only && room.screen_leg.as_deref() == leg {
+            return;
+        }
+        room.guest_screen_only = guest_screen_only;
+        room.screen_leg = leg.map(Arc::from);
+        let screen_leg = room.screen_leg.clone();
+        for id in room.peers.clone() {
+            if let Some(peer) = self.peers.get_mut(&id) {
+                peer.guest_screen_only = guest_screen_only;
+                peer.screen_leg.clone_from(&screen_leg);
             }
+            self.layers_due(id);
         }
     }
 
     /// Whether only members, never guests, get the room's presenter screen (the Assist presenter,
     /// plans/archive/Assist-Presenter.md §2.10).
     pub fn set_members_screen_only(&mut self, room: &str, on: bool) {
-        if let Some(room) = self.rooms.get_mut(room) {
-            room.members_screen_only = on;
-            for id in &room.peers {
-                if let Some(peer) = self.peers.get_mut(id) {
-                    peer.members_screen_only = on;
-                }
+        let Some(room) = self.rooms.get_mut(room) else { return };
+        if room.members_screen_only == on {
+            return;
+        }
+        room.members_screen_only = on;
+        for id in room.peers.clone() {
+            if let Some(peer) = self.peers.get_mut(&id) {
+                peer.members_screen_only = on;
             }
+            self.layers_due(id);
         }
     }
 
     /// Mark a just-bound leg for guest pixel delivery using its socket identity.
     pub fn set_guest_video_recipient(&mut self, key: &LegKey, guest: bool) {
-        if let Some(peer) = self.by_leg.get(key).and_then(|id| self.peers.get_mut(id)) {
+        let Some(id) = self.by_leg.get(key).copied() else {
+            return;
+        };
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        if peer.guest_video_recipient != guest {
             peer.guest_video_recipient = guest;
+            self.layers_due(id);
         }
+    }
+
+    /// Has a peer's layers chosen again at the next [`Sfu::handle_timeout`], which is due at once: after all that is set
+    /// together.
+    fn layers_due(&mut self, id: PeerId) {
+        let Some(peer) = self.peers.get_mut(&id) else { return };
+        peer.set_layers_due();
+        let due = peer.next_own_deadline();
+        self.set_deadline(id, due);
+        self.next_timeout = Some(self.next_timeout.map_or(due, |next| next.min(due)));
     }
 
     /// What a leg's track at `mid` carries (camera, screen ...), from its `publish` frame.
